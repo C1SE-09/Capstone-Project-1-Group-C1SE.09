@@ -2389,6 +2389,12 @@ class AppLocalizationsVi extends AppLocalizations {
   String get searchByChildNameHint => 'Tìm theo tên bé…';
 
   @override
+  String get historyEmpty => 'Chưa có báo cáo.';
+
+  @override
+  String historyPartial(int count) => 'Chưa tải được báo cáo của $count trẻ.';
+
+  @override
   String get noReportsMatchFilter =>
       'Không có báo cáo nào khớp với bộ lọc này.';
 
