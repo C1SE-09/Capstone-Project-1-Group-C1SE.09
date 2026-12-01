@@ -22,8 +22,13 @@ void main() {
         theme: theme,
         home: const GardenVoiceScope(child: StatusBadge(ReportStatus.read)),
       ));
+      await tester.pumpAndSettle();
       final badge = find.byType(StatusBadge);
       final palette = tester.element(badge).k;
+      expect(palette.isGardenVoice, isTrue);
+      expect(palette.buttonHeight, 48);
+      expect(palette.buttonRadius, 24);
+      expect(palette.canvas, theme.scaffoldBackgroundColor);
       final background = _containerColor(_badgeContainers(tester, badge).first);
       final label = tester.widget<Text>(
         find.descendant(of: badge, matching: find.byType(Text)),
