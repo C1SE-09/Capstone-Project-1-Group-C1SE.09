@@ -284,7 +284,7 @@ class KPalette extends ThemeExtension<KPalette> {
     activityRowText: Color(0xFF2F6488),
     ink: Color(0xFF102737),
     inkSoft: Color(0xFF65727D),
-    inkFaint: Color(0xFF75838B),
+    inkFaint: Color(0xFF626F78),
     line: Color(0xFFE5E8EB),
     lineStrong: Color(0xFFB5D4CE),
     inputBorder: Color(0xFFC7DEDA),

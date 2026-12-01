@@ -252,7 +252,7 @@ class StatusBadge extends StatelessWidget {
           context.k.ok
         ),
       ReportStatus.read => (
-          context.k.okDot,
+          context.k.ok,
           context.k.surface,
           context.k.surface
         ),

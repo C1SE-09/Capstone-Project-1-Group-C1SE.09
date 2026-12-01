@@ -16,6 +16,30 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('Chữ phụ và nhãn đã đọc đạt tương phản 4.5:1', (tester) async {
+    for (final theme in [kinderTheme(), kinderThemeDark()]) {
+      await tester.pumpWidget(MaterialApp(
+        theme: theme,
+        home: const GardenVoiceScope(child: StatusBadge(ReportStatus.read)),
+      ));
+      final badge = find.byType(StatusBadge);
+      final palette = tester.element(badge).k;
+      final background = _containerColor(_badgeContainers(tester, badge).first);
+      final label = tester.widget<Text>(
+        find.descendant(of: badge, matching: find.byType(Text)),
+      );
+      for (final pair in [
+        (palette.inkFaint, palette.canvas),
+        (label.style!.color!, background!),
+      ]) {
+        final values = [pair.$1.computeLuminance(), pair.$2.computeLuminance()]
+          ..sort();
+        expect((values.last + .05) / (values.first + .05),
+            greaterThanOrEqualTo(4.5));
+      }
+    }
+  });
+
   testWidgets('GardenVoiceScope chỉ áp dụng font và token đã duyệt trong màn',
       (tester) async {
     KPalette? outerPalette;
