@@ -585,13 +585,15 @@ class HistoryScreen extends StatefulWidget {
 
 enum HistoryReportFilter { all, draft, submitted, read }
 
+typedef _HistoryResult = ({List<_HistoryRow> rows, List<Child> failed});
+
 class _HistoryScreenState extends State<HistoryScreen> {
   String query = '';
   HistoryReportFilter filter = HistoryReportFilter.all;
   final Set<String> _readResponseReportIds = <String>{};
   late final HttpDashboardRepository repository =
       widget.repository ?? HttpDashboardRepository();
-  late Future<List<_HistoryRow>> future;
+  late Future<_HistoryResult> future;
   @override
   void initState() {
     super.initState();
@@ -599,27 +601,37 @@ class _HistoryScreenState extends State<HistoryScreen> {
   }
 
   // Loads the latest report history for each roster child.
-  Future<List<_HistoryRow>> _load() async {
-    final validChildren =
+  void _reload([_HistoryResult? previous]) {
+    setState(() {
+      future = _load(previous);
+    });
+  }
+
+  Future<_HistoryResult> _load([_HistoryResult? previous]) async {
+    final validChildren = previous?.failed ??
         widget.children.where((c) => c.id.isNotEmpty).toList();
+    final failed = <Child>[];
     final childLists = await Future.wait(
       validChildren.map((child) async {
         try {
           final reports =
               await repository.getRecentReports(child.id, includeDraft: true);
           return reports.map((report) => _HistoryRow(child, report)).toList();
-        } catch (e) {
-          debugPrint('Error loading reports for child ${child.id}: $e');
+        } on Exception {
+          failed.add(child);
           return <_HistoryRow>[];
         }
       }),
     );
-    final rows = <_HistoryRow>[];
+    if (previous == null && failed.isNotEmpty && failed.length == validChildren.length) {
+      throw Exception('history_unavailable');
+    }
+    final rows = <_HistoryRow>[...?previous?.rows];
     for (final list in childLists) {
       rows.addAll(list);
     }
     rows.sort((a, b) => b.report.reportDate.compareTo(a.report.reportDate));
-    return rows;
+    return (rows: rows, failed: failed);
   }
 
   ReportStatus _rowStatus(_HistoryRow row) {
@@ -675,16 +687,18 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final content = FutureBuilder<List<_HistoryRow>>(
+    final content = FutureBuilder<_HistoryResult>(
       future: future,
       builder: (context, snapshot) {
-        if (snapshot.connectionState != ConnectionState.done) {
+        final loading = snapshot.connectionState != ConnectionState.done;
+        if (loading && !snapshot.hasData) {
           return const Center(child: CircularProgressIndicator());
         }
-        if (snapshot.hasError) {
+        final result = snapshot.data;
+        if (result == null) {
           return Center(
             child: TextButton(
-              onPressed: () => setState(() => future = _load()),
+              onPressed: loading ? null : () => _reload(),
               child: Text(context.l10n?.loadHistoryErrorRetry ?? 'Không tải được lịch sử · Thử lại'),
             ),
           );
@@ -692,7 +706,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
         final k = context.k;
         final l10n = context.l10n;
         final now = widget.referenceDate ?? DateTime.now();
-        final historyRows = snapshot.data ?? const <_HistoryRow>[];
+        final historyRows = result.rows;
         final groupsMap = <String, List<_HistoryRow>>{};
         for (final row in historyRows) {
           groupsMap
@@ -770,14 +784,30 @@ class _HistoryScreenState extends State<HistoryScreen> {
                             .toList(),
                       ),
                     ),
+                    if (result.failed.isNotEmpty)
+                      Semantics(
+                        liveRegion: true,
+                        child: Wrap(
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Text(l10n?.historyPartial(result.failed.length) ??
+                                'Chưa tải được báo cáo của ${result.failed.length} trẻ.'),
+                            TextButton(
+                              onPressed: loading ? null : () => _reload(result),
+                              child: Text(l10n?.commonRetry ?? 'Thử lại'),
+                            ),
+                          ],
+                        ),
+                      ),
                   ],
                 ),
               ),
               Expanded(
                 child: RefreshIndicator(
                   onRefresh: () async {
-                    final r = await _load();
-                    if (mounted) setState(() => future = Future.value(r));
+                    if (!loading) _reload();
+                    // FutureBuilder hiển thị lỗi; RefreshIndicator chỉ chờ tải xong.
+                    await future.then<void>((_) {}, onError: (Object _) {});
                   },
                   child: groups.isEmpty
                       ? LayoutBuilder(
@@ -789,7 +819,11 @@ class _HistoryScreenState extends State<HistoryScreen> {
                                   minHeight: constraints.maxHeight),
                               child: Center(
                                 child: Text(
-                                  l10n?.noReportsMatchFilter ?? 'Không có báo cáo nào khớp với bộ lọc này.',
+                                  historyRows.isEmpty && result.failed.isNotEmpty
+                                      ? ''
+                                      : historyRows.isEmpty
+                                          ? l10n?.historyEmpty ?? 'Chưa có báo cáo.'
+                                          : l10n?.noReportsMatchFilter ?? 'Không có báo cáo nào khớp với bộ lọc này.',
                                   style: TextStyle(color: k.inkFaint),
                                 ),
                               ),

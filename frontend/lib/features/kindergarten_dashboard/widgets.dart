@@ -252,7 +252,7 @@ class StatusBadge extends StatelessWidget {
           context.k.ok
         ),
       ReportStatus.read => (
-          context.k.okDot,
+          context.k.ok,
           context.k.surface,
           context.k.surface
         ),
@@ -380,7 +380,10 @@ class SearchField extends StatelessWidget {
       ),
     );
     if (!isGardenVoice) return field;
-    return SizedBox(height: 48, child: field);
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: kMinInteractiveDimension),
+      child: field,
+    );
   }
 }
 

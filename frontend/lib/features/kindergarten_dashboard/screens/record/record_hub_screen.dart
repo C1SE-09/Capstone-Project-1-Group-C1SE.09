@@ -228,11 +228,11 @@ class _RecordHubScreenState extends State<RecordHubScreen> {
                           contentPadding:
                               const EdgeInsets.symmetric(horizontal: 14),
                           filled: true,
-                          fillColor: const Color(0xFFEDF4F7),
+                          fillColor: k.surfaceSunken,
                           enabledBorder: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(12),
                             borderSide:
-                                const BorderSide(color: Color(0xFF9FC3CF)),
+                                BorderSide(color: k.inputBorder),
                           ),
                           focusedBorder: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(12),
@@ -270,7 +270,7 @@ class _RecordHubScreenState extends State<RecordHubScreen> {
                       child: Container(
                         clipBehavior: Clip.antiAlias,
                         decoration: BoxDecoration(
-                          color: const Color(0xFFF9FCFB),
+                          color: k.reviewSurface,
                           border: Border.all(color: k.lineStrong),
                           borderRadius: BorderRadius.circular(16),
                           boxShadow: [

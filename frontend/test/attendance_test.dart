@@ -349,7 +349,15 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      expect(find.text('Danh sách điểm danh'), findsOneWidget);
+      for (final label in ['Ngày trước', 'Ngày sau']) {
+        final size = tester.getSize(find.byTooltip(label));
+        expect(size.width, greaterThanOrEqualTo(48));
+        expect(size.height, greaterThanOrEqualTo(48));
+      }
+      final heading = find.text('Danh sách điểm danh');
+      await tester.scrollUntilVisible(heading, 120,
+          scrollable: find.byType(Scrollable).first);
+      expect(heading, findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 

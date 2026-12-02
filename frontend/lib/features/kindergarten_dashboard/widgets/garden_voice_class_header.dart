@@ -31,7 +31,6 @@ class GardenVoiceClassHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final k = context.k;
     final largeText = MediaQuery.textScalerOf(context).scale(14) >= 24;
-    final tabRowHeight = largeText ? 50.0 : 37.0;
     return ColoredBox(
       color: k.canvas,
       child: Column(
@@ -105,53 +104,51 @@ class GardenVoiceClassHeader extends StatelessWidget {
               ],
             ),
           ),
-          SizedBox(
-            height: tabRowHeight + 17,
-            child: Column(
-              children: [
-                SizedBox(
-                  height: tabRowHeight,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 14),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        _ClassTabItem(
-                          label: context.l10n?.classListTab ?? 'Danh sách',
-                          selected: selectedTab == GardenVoiceClassTab.roster,
-                          onTap: () =>
-                              onTabSelected(GardenVoiceClassTab.roster),
-                        ),
-                        _ClassTabItem(
-                          label: context.l10n?.teacherNavAttendance ?? 'Điểm danh',
-                          selected:
-                              selectedTab == GardenVoiceClassTab.attendance,
-                          onTap: () =>
-                              onTabSelected(GardenVoiceClassTab.attendance),
-                        ),
-                        _ClassTabItem(
-                          label: context.l10n?.filterLeaveRequests ?? 'Đơn nghỉ',
-                          selected:
-                              selectedTab == GardenVoiceClassTab.leaveRequests,
-                          badgeCount: pendingLeaveCount,
-                          onTap: () =>
-                              onTabSelected(GardenVoiceClassTab.leaveRequests),
-                        ),
-                        _ClassTabItem(
-                          label: context.l10n?.parentTimetableShortcut ?? 'Lịch học',
-                          selected:
-                              selectedTab == GardenVoiceClassTab.timetable,
-                          onTap: () =>
-                              onTabSelected(GardenVoiceClassTab.timetable),
-                        ),
-                      ],
-                    ),
-                  ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            child: LayoutBuilder(builder: (context, constraints) {
+              final tabs = [
+                _ClassTabItem(
+                  label: context.l10n?.classListTab ?? 'Danh sách',
+                  selected: selectedTab == GardenVoiceClassTab.roster,
+                  onTap: () => onTabSelected(GardenVoiceClassTab.roster),
                 ),
-                Container(height: 0.6, color: k.line),
-              ],
-            ),
+                _ClassTabItem(
+                  label: context.l10n?.teacherNavAttendance ?? 'Điểm danh',
+                  selected: selectedTab == GardenVoiceClassTab.attendance,
+                  onTap: () => onTabSelected(GardenVoiceClassTab.attendance),
+                ),
+                _ClassTabItem(
+                  label: context.l10n?.filterLeaveRequests ?? 'Đơn nghỉ',
+                  selected: selectedTab == GardenVoiceClassTab.leaveRequests,
+                  badgeCount: pendingLeaveCount,
+                  onTap: () => onTabSelected(GardenVoiceClassTab.leaveRequests),
+                ),
+                _ClassTabItem(
+                  label: context.l10n?.parentTimetableShortcut ?? 'Lịch học',
+                  selected: selectedTab == GardenVoiceClassTab.timetable,
+                  onTap: () => onTabSelected(GardenVoiceClassTab.timetable),
+                ),
+              ];
+              final columns = largeText && constraints.maxWidth < 600 ? 2 : 4;
+              return Wrap(
+                crossAxisAlignment: WrapCrossAlignment.end,
+                children: [
+                  for (final tab in tabs)
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        minHeight: largeText ? 48 : 37,
+                        minWidth: constraints.maxWidth / columns,
+                        maxWidth: constraints.maxWidth / columns,
+                      ),
+                      child: tab,
+                    ),
+                ],
+              );
+            }),
           ),
+          Container(height: 0.6, color: k.line),
+          const SizedBox(height: 16.4),
         ],
       ),
     );
@@ -171,7 +168,8 @@ class _ClassNotifications extends StatelessWidget {
     return Semantics(
       button: onTap != null,
       label: unread > 0
-          ? (context.l10n?.notificationsWithUnreadCount(unread) ?? 'Thông báo, $unread chưa đọc')
+          ? (context.l10n?.notificationsWithUnreadCount(unread) ??
+              'Thông báo, $unread chưa đọc')
           : (context.l10n?.navNotifications ?? 'Thông báo'),
       child: Material(
         color: k.activityRowTint,
@@ -180,8 +178,8 @@ class _ClassNotifications extends StatelessWidget {
           onTap: onTap,
           borderRadius: BorderRadius.circular(19),
           child: SizedBox(
-            width: 46,
-            height: 46,
+            width: kMinInteractiveDimension,
+            height: kMinInteractiveDimension,
             child: Stack(
               clipBehavior: Clip.none,
               alignment: Alignment.center,
@@ -240,67 +238,63 @@ class _ClassTabItem extends StatelessWidget {
   Widget build(BuildContext context) {
     final k = context.k;
     final count = badgeCount ?? 0;
-    return Expanded(
-      child: Semantics(
-        button: true,
-        selected: selected,
-        label: label,
-        child: InkWell(
-          onTap: onTap,
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Flexible(
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: label,
+      child: InkWell(
+        onTap: onTap,
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Flexible(
+                  child: Text(
+                    label,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 14.2,
+                      fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                      height: 1.24,
+                      color: selected ? k.brand : k.inkSoft,
+                    ),
+                  ),
+                ),
+                if (count > 0) ...[
+                  const SizedBox(width: 4),
+                  Container(
+                    constraints:
+                        const BoxConstraints(minWidth: 15, minHeight: 15),
+                    decoration: BoxDecoration(
+                      color: k.accent,
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    alignment: Alignment.center,
                     child: Text(
-                      label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                      count > 99 ? '99' : '$count',
                       style: TextStyle(
-                        fontSize: 14.2,
-                        fontWeight:
-                            selected ? FontWeight.w700 : FontWeight.w600,
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w700,
                         height: 1.24,
-                        color: selected ? k.brand : k.inkSoft,
+                        color: k.ink,
                       ),
                     ),
                   ),
-                  if (count > 0) ...[
-                    const SizedBox(width: 4),
-                    Container(
-                      width: 15,
-                      height: 15,
-                      decoration: BoxDecoration(
-                        color: k.accent,
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      alignment: Alignment.center,
-                      child: Text(
-                        count > 99 ? '99' : '$count',
-                        style: TextStyle(
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w700,
-                          height: 1.24,
-                          color: k.ink,
-                        ),
-                      ),
-                    ),
-                  ],
                 ],
+              ],
+            ),
+            const SizedBox(height: 8),
+            Container(
+              height: 5,
+              width: selected ? 84 : double.infinity,
+              decoration: BoxDecoration(
+                color: selected ? k.brand : Colors.transparent,
+                borderRadius: BorderRadius.circular(3),
               ),
-              const SizedBox(height: 8),
-              Container(
-                height: 5,
-                width: selected ? 84 : double.infinity,
-                decoration: BoxDecoration(
-                  color: selected ? k.brand : Colors.transparent,
-                  borderRadius: BorderRadius.circular(3),
-                ),
-              ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );

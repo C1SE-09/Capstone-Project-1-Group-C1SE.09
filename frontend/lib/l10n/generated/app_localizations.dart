@@ -4550,6 +4550,10 @@ abstract class AppLocalizations {
   /// **'No reports match this filter.'**
   String get noReportsMatchFilter;
 
+  String get historyEmpty;
+
+  String historyPartial(int count);
+
   /// No description provided for @dailyReportDateRow.
   ///
   /// In en, this message translates to:

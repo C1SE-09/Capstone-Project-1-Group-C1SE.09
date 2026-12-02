@@ -284,7 +284,7 @@ class KPalette extends ThemeExtension<KPalette> {
     activityRowText: Color(0xFF2F6488),
     ink: Color(0xFF102737),
     inkSoft: Color(0xFF65727D),
-    inkFaint: Color(0xFF75838B),
+    inkFaint: Color(0xFF626F78),
     line: Color(0xFFE5E8EB),
     lineStrong: Color(0xFFB5D4CE),
     inputBorder: Color(0xFFC7DEDA),
@@ -315,6 +315,16 @@ class KPalette extends ThemeExtension<KPalette> {
     navigationSelectedBorder: Color(0xFFA1CFC0),
     navigationPortrait: Color(0xFFF4F5F9),
     navigationShadow: Color(0x1A0D1F1C),
+  );
+
+  static final gardenVoiceDark = dark.copyWith(
+    isGardenVoice: true,
+    brand: const Color(0xFF80D5C4),
+    brandStrong: const Color(0xFFA5E6D8),
+    brandTint: const Color(0xFF203D37),
+    navigationSelected: const Color(0xFF25463E),
+    buttonHeight: gardenVoice.buttonHeight,
+    buttonRadius: gardenVoice.buttonRadius,
   );
 
   @override
@@ -470,11 +480,10 @@ extension KThemeContext on BuildContext {
       Theme.of(this).extension<KPalette>() ?? KPalette.gardenVoice;
 }
 
-// Chỉ thanh điều hướng theo theme tối; không đổi palette của các màn GV khác.
 ThemeData gardenVoiceNavigationTheme(ThemeData base) {
   final inherited = base.extension<KPalette>();
   final palette = base.brightness == Brightness.dark
-      ? (inherited?.isGardenVoice == false ? inherited! : KPalette.dark)
+      ? KPalette.gardenVoiceDark
       : (inherited?.isGardenVoice == true ? inherited! : KPalette.gardenVoice);
   return base.copyWith(extensions: [
     ...base.extensions.values.where((extension) => extension is! KPalette),
@@ -490,8 +499,10 @@ class GardenVoiceScope extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    const palette = KPalette.gardenVoice;
     final base = Theme.of(context);
+    final palette = base.brightness == Brightness.dark
+        ? KPalette.gardenVoiceDark
+        : KPalette.gardenVoice;
     return Theme(
       data: base.copyWith(
         colorScheme: base.colorScheme.copyWith(
@@ -550,7 +561,10 @@ class GardenVoiceScope extends StatelessWidget {
                 height: 1.4,
               ),
             ),
-        extensions: const [palette],
+        extensions: [
+          ...base.extensions.values.where((extension) => extension is! KPalette),
+          palette,
+        ],
         cardTheme: CardThemeData(
           margin: EdgeInsets.zero,
           elevation: 0,

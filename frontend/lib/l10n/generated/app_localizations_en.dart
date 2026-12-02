@@ -2408,6 +2408,14 @@ class AppLocalizationsEn extends AppLocalizations {
   String get noReportsMatchFilter => 'No reports match this filter.';
 
   @override
+  String get historyEmpty => 'No reports yet.';
+
+  @override
+  String historyPartial(int count) => count == 1
+      ? 'Could not load reports for one child.'
+      : 'Could not load reports for $count children.';
+
+  @override
   String dailyReportDateRow(Object time) {
     return 'Daily report · $time';
   }

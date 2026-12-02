@@ -16,6 +16,56 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('Ô tìm kiếm giãn theo chữ 200% khi nhập ở màn 320dp',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 844);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 280);
+    addTearDown(tester.view.reset);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    var query = '';
+    await tester.pumpWidget(MaterialApp(
+      theme: kinderTheme(),
+      home: Scaffold(body: SearchField(onChanged: (value) => query = value)),
+    ));
+    final field = find.byType(TextField);
+    await tester.showKeyboard(field);
+    await tester.enterText(field, 'Bảo Châu');
+    expect(query, 'Bảo Châu');
+    expect(tester.getSize(field).height, greaterThan(48));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Chữ phụ và nhãn đã đọc đạt tương phản 4.5:1', (tester) async {
+    for (final theme in [kinderTheme(), kinderThemeDark()]) {
+      await tester.pumpWidget(MaterialApp(
+        theme: theme,
+        home: const GardenVoiceScope(child: StatusBadge(ReportStatus.read)),
+      ));
+      await tester.pumpAndSettle();
+      final badge = find.byType(StatusBadge);
+      final palette = tester.element(badge).k;
+      expect(palette.isGardenVoice, isTrue);
+      expect(palette.buttonHeight, 48);
+      expect(palette.buttonRadius, 24);
+      expect(palette.canvas, theme.scaffoldBackgroundColor);
+      final background = _containerColor(_badgeContainers(tester, badge).first);
+      final label = tester.widget<Text>(
+        find.descendant(of: badge, matching: find.byType(Text)),
+      );
+      for (final pair in [
+        (palette.inkFaint, palette.canvas),
+        (label.style!.color!, background!),
+      ]) {
+        final values = [pair.$1.computeLuminance(), pair.$2.computeLuminance()]
+          ..sort();
+        expect((values.last + .05) / (values.first + .05),
+            greaterThanOrEqualTo(4.5));
+      }
+    }
+  });
+
   testWidgets('GardenVoiceScope chỉ áp dụng font và token đã duyệt trong màn',
       (tester) async {
     KPalette? outerPalette;

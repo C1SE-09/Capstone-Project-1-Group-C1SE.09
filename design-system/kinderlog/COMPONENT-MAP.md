@@ -9,6 +9,12 @@ Chi tiết chữ ký widget và bảng tra hex → `context.k.*` xem thêm tại
 
 ## Component dùng lại
 
+Garden Voice dùng `KPalette.gardenVoiceDark` khi theme tối: giữ Nunito,
+chiều cao nút 48dp và radius 24dp như bản sáng. Thanh điều hướng dùng cùng
+bảng màu với nội dung. Đây là hành vi Flutter, chưa đối chiếu frame Figma tối.
+Ở bản sáng, `inkFaint` là `#626F78`; `StatusBadge` trạng thái đã đọc dùng
+`ok` làm nền, `surface` làm màu chữ (không dùng màu chấm `okDot` làm nền).
+
 | Component Figma / node | Variant hoặc state đã thấy | Flutter cần đọc / khác biệt |
 |---|---|---|
 | [KButton · 142:42](https://www.figma.com/design/9RurF0HiJlYLVDV7ljp2bH/KinderLog?node-id=142-42) | Primary / Secondary / Ghost / Destructive × Default / Pressed / Disabled / Loading | `widgets.dart` → `KButton`. `secondary`, `ghost`, `danger`; disabled qua `onPressed: null`. Chưa có API loading. Cao tối thiểu 44; Figma 48. |

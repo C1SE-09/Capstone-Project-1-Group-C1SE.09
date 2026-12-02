@@ -148,7 +148,7 @@ void main() {
       expect(
         loader.colorMapper!
             .substitute(null, 'path', 'stroke', KPalette.gardenVoice.brand),
-        KPalette.dark.brand,
+        KPalette.gardenVoiceDark.brand,
       );
       expect(tester.takeException(), isNull);
     });

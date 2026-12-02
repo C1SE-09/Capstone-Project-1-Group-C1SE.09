@@ -13,6 +13,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class MockDashboardRepository extends HttpDashboardRepository {
+  final failed = <String>{};
+  final calls = <String>[];
   @override
   Future<Teacher> getCurrentTeacher() async {
     return const Teacher(
@@ -50,6 +52,8 @@ class MockDashboardRepository extends HttpDashboardRepository {
     int limit = 7,
     bool includeDraft = true,
   }) async {
+    calls.add(childId);
+    if (failed.contains(childId)) throw Exception('offline');
     return [
       DailyReport(
         dailyReportId: 'draft-1',
@@ -90,6 +94,45 @@ class MockClassDataRepository extends HttpClassDataRepository {
 }
 
 void main() {
+  testWidgets('Lịch sử phân biệt lỗi toàn bộ, lỗi một phần và thử lại đúng trẻ',
+      (tester) async {
+    final repo = MockDashboardRepository()..failed.addAll(['a', 'b']);
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: HistoryScreen(
+      children: [
+        for (final id in ['a', 'b'])
+          ui.Child(id: id, name: 'Bé $id', status: ui.ReportStatus.draft,
+              severity: ui.Severity.none, present: true, time: ''),
+      ],
+      repository: repo,
+      onOpenReport: (_, __) {},
+    ))));
+    await tester.pumpAndSettle();
+    final retryAll = find.text('Không tải được lịch sử · Thử lại');
+    expect(retryAll, findsOneWidget);
+    repo.failed.remove('a');
+    await tester.tap(retryAll);
+    await tester.pumpAndSettle();
+    expect(find.text('Bé a'), findsNWidgets(2));
+    await tester.tap(find.widgetWithText(FilterChipButton, 'Bản nháp'));
+    await tester.enterText(find.byType(TextField), 'Bé b');
+    await tester.pumpAndSettle();
+    expect(find.text('Chưa tải được báo cáo của 1 trẻ.'), findsOneWidget);
+    repo.failed.clear();
+    await tester.tap(find.text('Thử lại'));
+    await tester.pumpAndSettle();
+    expect(repo.calls, ['a', 'b', 'a', 'b', 'b']);
+    expect(find.text('Thử lại'), findsNothing);
+    expect(find.widgetWithText(InkWell, 'Bé b'), findsOneWidget);
+    expect(find.text('Bé a'), findsNothing);
+
+    repo.failed.addAll(['a', 'b']);
+    await tester.widget<RefreshIndicator>(find.byType(RefreshIndicator)).onRefresh();
+    await tester.pumpAndSettle();
+    expect(repo.calls, ['a', 'b', 'a', 'b', 'b', 'a', 'b']);
+    expect(retryAll, findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('ReportEditorScreen matches the GV draft frame and keeps both actions',
       (WidgetTester tester) async {
     tester.view.physicalSize = const Size(390, 844);
