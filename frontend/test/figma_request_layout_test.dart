@@ -1105,6 +1105,14 @@ void main() {
     tester.view.physicalSize = const Size(320, 844);
     await pumpAttendance(2);
     await tester.pumpAndSettle();
+    for (final label in [
+      'Danh sách', 'Điểm danh', 'Đơn nghỉ', 'Lịch học', '5/5 bé đã đến lớp',
+    ]) {
+      final text = find.text(label).first;
+      final paragraph = tester.renderObject<RenderParagraph>(text);
+      expect(paragraph.didExceedMaxLines, isFalse, reason: label);
+      expect(tester.getRect(text).right, lessThanOrEqualTo(320), reason: label);
+    }
     await captureUi(tester, 'teacher-attendance-320-text200');
     expect(tester.takeException(), isNull);
   });

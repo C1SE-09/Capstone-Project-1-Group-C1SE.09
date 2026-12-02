@@ -602,8 +602,8 @@ class _AttendanceSummary extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      SizedBox(
-                        height: 35,
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(minHeight: 35),
                         child: Row(
                           children: [
                             SvgPicture.asset(
@@ -616,8 +616,6 @@ class _AttendanceSummary extends StatelessWidget {
                               child: Text(
                                 l10n?.studentsArrivedCount(arrived, total) ??
                                     '$arrived/$total bé đã đến lớp',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
                                   fontSize: 20,
                                   height: 1.24,
