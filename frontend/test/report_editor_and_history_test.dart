@@ -124,6 +124,13 @@ void main() {
     expect(find.text('Thử lại'), findsNothing);
     expect(find.widgetWithText(InkWell, 'Bé b'), findsOneWidget);
     expect(find.text('Bé a'), findsNothing);
+
+    repo.failed.addAll(['a', 'b']);
+    await tester.widget<RefreshIndicator>(find.byType(RefreshIndicator)).onRefresh();
+    await tester.pumpAndSettle();
+    expect(repo.calls, ['a', 'b', 'a', 'b', 'b', 'a', 'b']);
+    expect(retryAll, findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('ReportEditorScreen matches the GV draft frame and keeps both actions',

@@ -601,6 +601,12 @@ class _HistoryScreenState extends State<HistoryScreen> {
   }
 
   // Loads the latest report history for each roster child.
+  void _reload([_HistoryResult? previous]) {
+    setState(() {
+      future = _load(previous);
+    });
+  }
+
   Future<_HistoryResult> _load([_HistoryResult? previous]) async {
     final validChildren = previous?.failed ??
         widget.children.where((c) => c.id.isNotEmpty).toList();
@@ -692,7 +698,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
         if (result == null) {
           return Center(
             child: TextButton(
-              onPressed: loading ? null : () => setState(() => future = _load()),
+              onPressed: loading ? null : () => _reload(),
               child: Text(context.l10n?.loadHistoryErrorRetry ?? 'Không tải được lịch sử · Thử lại'),
             ),
           );
@@ -787,8 +793,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                             Text(l10n?.historyPartial(result.failed.length) ??
                                 'Chưa tải được báo cáo của ${result.failed.length} trẻ.'),
                             TextButton(
-                              onPressed: loading ? null : () =>
-                                  setState(() => future = _load(result)),
+                              onPressed: loading ? null : () => _reload(result),
                               child: Text(l10n?.commonRetry ?? 'Thử lại'),
                             ),
                           ],
@@ -800,8 +805,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
               Expanded(
                 child: RefreshIndicator(
                   onRefresh: () async {
-                    if (!loading) setState(() => future = _load());
-                    await future;
+                    if (!loading) _reload();
+                    // FutureBuilder hiển thị lỗi; RefreshIndicator chỉ chờ tải xong.
+                    await future.then<void>((_) {}, onError: (Object _) {});
                   },
                   child: groups.isEmpty
                       ? LayoutBuilder(
