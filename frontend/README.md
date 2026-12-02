@@ -25,6 +25,18 @@ capture nằm trong visual QA. Test này dùng dữ liệu giả, không cần b
 đổi behavior, chạy thêm test màn tương ứng và `flutter test --no-pub`; không coi
 layout test này là full suite hoặc bằng chứng đã khớp Figma.
 
+## Đường dẫn SDK khi build Android
+
+Mỗi thành viên cài SDK ở vị trí riêng. Thêm thư mục `bin` của Flutter vào
+`PATH` và đặt `ANDROID_HOME` trỏ tới **Android SDK Location** trong SDK Manager
+của Android Studio. Mở terminal mới, chạy `flutter doctor -v` để kiểm tra
+đường dẫn, rồi chạy `flutter build apk --debug` từ `frontend/`.
+
+Flutter tạo `android/local.properties` khi build. File này đã được Git bỏ qua;
+không sao chép từ máy khác hoặc đưa vào commit. Nếu vừa di chuyển SDK và
+Gradle vẫn báo đường dẫn cũ, cập nhật riêng dòng `sdk.dir` trong file này
+cho khớp `ANDROID_HOME` (trên Windows có thể dùng dấu `/`), rồi build lại.
+
 ## Chạy app để review
 
 ```powershell
