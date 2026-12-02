@@ -8,6 +8,7 @@ import 'package:adark_frontend/domain/entities/class/class_dashboard_summary.dar
 import 'package:adark_frontend/features/kindergarten_dashboard/models.dart'
     as ui;
 import 'package:adark_frontend/features/kindergarten_dashboard/theme.dart';
+import 'package:adark_frontend/features/kindergarten_dashboard/widgets/garden_voice_navigation_scroll.dart';
 import 'package:adark_frontend/features/kindergarten_dashboard/widgets/garden_voice_teacher_navigation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -343,6 +344,8 @@ class _TeacherNotificationsScreenState
           style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700)),
     );
     return ParentRequestLayout(
+        autoHideBottomNav: true,
+        activeNavTab: _filter,
         bottomNavigationBar: GardenVoiceTeacherNavigation(
           selected: GardenVoiceTeacherDestination.home,
           onSelected: (destination) {
@@ -353,14 +356,21 @@ class _TeacherNotificationsScreenState
             }
           },
         ),
-        child: ColoredBox(
-          key: const ValueKey('teacher-notifications-canvas'),
-          color: k.canvas,
-          child: RefreshIndicator(
-            onRefresh: _load,
-            child: ListView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.fromLTRB(20, 20, 20, 20),
+        child: Builder(
+          builder: (bodyContext) => ColoredBox(
+            key: const ValueKey('teacher-notifications-canvas'),
+            color: k.canvas,
+            child: RefreshIndicator(
+              onRefresh: _load,
+              child: ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: EdgeInsets.fromLTRB(
+                  20,
+                  20,
+                  20,
+                  20 +
+                      GardenVoiceNavigationFrame.bottomPaddingOf(bodyContext),
+                ),
               children: [
                 LayoutBuilder(
                   builder: (context, constraints) {
@@ -502,7 +512,9 @@ class _TeacherNotificationsScreenState
               ],
             ),
           ),
-        ));
+        ),
+      ),
+    );
   }
 }
 

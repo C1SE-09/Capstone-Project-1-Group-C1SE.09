@@ -16,6 +16,7 @@ import 'package:adark_frontend/features/kindergarten_dashboard/adapters/severity
 import 'package:adark_frontend/features/kindergarten_dashboard/models.dart';
 import 'package:adark_frontend/features/kindergarten_dashboard/theme.dart';
 import 'package:adark_frontend/features/kindergarten_dashboard/widgets.dart';
+import 'package:adark_frontend/features/kindergarten_dashboard/widgets/garden_voice_navigation_scroll.dart';
 import 'package:adark_frontend/features/kindergarten_dashboard/widgets/garden_voice_teacher_navigation.dart';
 
 import 'package:adark_frontend/features/kindergarten_dashboard/screens/record/record_models.dart';
@@ -114,9 +115,21 @@ class _RecordHubScreenState extends State<RecordHubScreen> {
             final k = context.k;
             final l10n = context.l10n;
             return Scaffold(
-              body: SafeArea(
-                child: ListView(
-                  padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+              body: GardenVoiceNavigationFrame(
+                activeTab: 'record_hub',
+                autoHide: true,
+                body: Builder(
+                  builder: (bodyContext) => SafeArea(
+                    bottom: false,
+                    child: ListView(
+                      padding: EdgeInsets.fromLTRB(
+                        20,
+                        16,
+                        20,
+                        20 +
+                            GardenVoiceNavigationFrame.bottomPaddingOf(
+                                bodyContext),
+                      ),
                   children: [
                     GardenVoiceRecordHeader(
                       title: l10n?.sttRecordActivityTitle ?? 'Ghi nhận hoạt động',
@@ -347,18 +360,20 @@ class _RecordHubScreenState extends State<RecordHubScreen> {
                   ],
                 ),
               ),
-              bottomNavigationBar: GardenVoiceTeacherNavigation(
-                selected: GardenVoiceTeacherDestination.record,
-                onSelected: (destination) {
-                  if (destination == GardenVoiceTeacherDestination.record) {
-                    return;
-                  }
-                  if (widget.onNavigationSelected != null) {
-                    widget.onNavigationSelected!(destination);
-                  } else {
-                    Navigator.of(context).pop();
-                  }
-                },
+              ),
+                navigation: GardenVoiceTeacherNavigation(
+                  selected: GardenVoiceTeacherDestination.record,
+                  onSelected: (destination) {
+                    if (destination == GardenVoiceTeacherDestination.record) {
+                      return;
+                    }
+                    if (widget.onNavigationSelected != null) {
+                      widget.onNavigationSelected!(destination);
+                    } else {
+                      Navigator.of(context).pop();
+                    }
+                  },
+                ),
               ),
             );
           },

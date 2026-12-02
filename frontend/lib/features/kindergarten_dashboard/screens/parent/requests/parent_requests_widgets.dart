@@ -7,6 +7,7 @@ import 'package:intl/intl.dart';
 import 'package:adark_frontend/features/kindergarten_dashboard/theme.dart';
 import 'package:adark_frontend/features/kindergarten_dashboard/widgets.dart'
     show kWeekdayLabel;
+import 'package:adark_frontend/features/kindergarten_dashboard/widgets/garden_voice_navigation_scroll.dart';
 
 enum ParentRequestDestination { history, home }
 
@@ -82,6 +83,8 @@ class ParentRequestLayout extends StatelessWidget {
     required this.child,
     this.actions,
     this.bottomNavigationBar,
+    this.autoHideBottomNav = false,
+    this.activeNavTab = 0,
     this.onBack,
     this.gardenVoice = false,
   });
@@ -90,11 +93,26 @@ class ParentRequestLayout extends StatelessWidget {
   final Widget child;
   final List<Widget>? actions;
   final Widget? bottomNavigationBar;
+  final bool autoHideBottomNav;
+  final Object activeNavTab;
   final VoidCallback? onBack;
   final bool gardenVoice;
 
   @override
-  Widget build(BuildContext context) => ColoredBox(
+  Widget build(BuildContext context) {
+    final useAutoHide = autoHideBottomNav && bottomNavigationBar != null;
+    final bodyContent = SafeArea(
+      top: title == null,
+      bottom: !useAutoHide,
+      child: DefaultTextStyle.merge(
+        style: TextStyle(
+            fontSize: gardenVoice ? 14 : 13,
+            height: 1.4,
+            color: context.k.ink),
+        child: child,
+      ),
+    );
+    return ColoredBox(
         color: context.k.canvas,
         child: Align(
           alignment: Alignment.topCenter,
@@ -102,7 +120,7 @@ class ParentRequestLayout extends StatelessWidget {
             constraints: const BoxConstraints(maxWidth: 480),
             child: Scaffold(
               backgroundColor: context.k.canvas,
-              bottomNavigationBar: bottomNavigationBar,
+              bottomNavigationBar: useAutoHide ? null : bottomNavigationBar,
               appBar: title == null
                   ? null
                   : AppBar(
@@ -144,20 +162,19 @@ class ParentRequestLayout extends StatelessWidget {
                               size: gardenVoice ? 24 : 28)),
                       actions: actions,
                     ),
-              body: SafeArea(
-                top: title == null,
-                child: DefaultTextStyle.merge(
-                  style: TextStyle(
-                      fontSize: gardenVoice ? 14 : 13,
-                      height: 1.4,
-                      color: context.k.ink),
-                  child: child,
-                ),
-              ),
+              body: useAutoHide
+                  ? GardenVoiceNavigationFrame(
+                      activeTab: activeNavTab,
+                      autoHide: true,
+                      body: bodyContent,
+                      navigation: bottomNavigationBar!,
+                    )
+                  : bodyContent,
             ),
           ),
         ),
       );
+  }
 }
 
 class ParentRequestCard extends StatelessWidget {
