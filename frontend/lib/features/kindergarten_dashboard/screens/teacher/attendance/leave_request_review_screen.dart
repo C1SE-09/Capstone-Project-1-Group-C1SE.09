@@ -18,6 +18,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:intl/intl.dart';
 import 'package:adark_frontend/features/kindergarten_dashboard/screens/parent/requests/parent_requests_widgets.dart';
 import 'package:adark_frontend/features/kindergarten_dashboard/widgets/garden_voice_class_header.dart';
+import 'package:adark_frontend/features/kindergarten_dashboard/widgets/garden_voice_navigation_scroll.dart';
 import 'package:adark_frontend/features/kindergarten_dashboard/widgets/garden_voice_teacher_navigation.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -385,46 +386,50 @@ class _LeaveRequestReviewScreenState extends State<LeaveRequestReviewScreen>
 
     return Scaffold(
       backgroundColor: k.canvas,
-      body: SafeArea(
-        bottom: false,
-        child: Column(
-          children: [
-            GardenVoiceClassHeader(
-              className: widget.className ??
-                  (LocaleController.instance.isEnglish ? 'Classroom' : 'Lớp học'),
-              subtitle: widget.teacherName ?? '',
-              selectedTab: GardenVoiceClassTab.leaveRequests,
-              notificationCount: widget.notificationCount,
-              pendingLeaveCount: _pendingCount,
-              onSelectClass: widget.onSelectClass,
-              onOpenNotifications: widget.onOpenNotifications,
-              onTabSelected: (tab) {
-                switch (tab) {
-                  case GardenVoiceClassTab.roster:
-                    Navigator.of(context).maybePop();
-                    widget.onOpenClassList?.call();
-                  case GardenVoiceClassTab.attendance:
-                    Navigator.of(context).maybePop();
-                    widget.onOpenAttendance?.call();
-                  case GardenVoiceClassTab.leaveRequests:
-                    break;
-                  case GardenVoiceClassTab.timetable:
-                    Navigator.of(context).maybePop();
-                    widget.onOpenTimetable?.call();
-                }
-              },
-            ),
-            Expanded(child: _buildBody(k)),
-          ],
+      body: GardenVoiceNavigationFrame(
+        activeTab: _tabController.index,
+        autoHide: true,
+        body: SafeArea(
+          bottom: false,
+          child: Column(
+            children: [
+              GardenVoiceClassHeader(
+                className: widget.className ??
+                    (LocaleController.instance.isEnglish ? 'Classroom' : 'Lớp học'),
+                subtitle: widget.teacherName ?? '',
+                selectedTab: GardenVoiceClassTab.leaveRequests,
+                notificationCount: widget.notificationCount,
+                pendingLeaveCount: _pendingCount,
+                onSelectClass: widget.onSelectClass,
+                onOpenNotifications: widget.onOpenNotifications,
+                onTabSelected: (tab) {
+                  switch (tab) {
+                    case GardenVoiceClassTab.roster:
+                      Navigator.of(context).maybePop();
+                      widget.onOpenClassList?.call();
+                    case GardenVoiceClassTab.attendance:
+                      Navigator.of(context).maybePop();
+                      widget.onOpenAttendance?.call();
+                    case GardenVoiceClassTab.leaveRequests:
+                      break;
+                    case GardenVoiceClassTab.timetable:
+                      Navigator.of(context).maybePop();
+                      widget.onOpenTimetable?.call();
+                  }
+                },
+              ),
+              Expanded(child: Builder(builder: (bodyContext) => _buildBody(bodyContext, k))),
+            ],
+          ),
         ),
-      ),
-      bottomNavigationBar: GardenVoiceTeacherNavigation(
-        selected: GardenVoiceTeacherDestination.classList,
-        onSelected: (destination) {
-          if (widget.onNavigationSelected != null) {
-            widget.onNavigationSelected!(destination);
-          }
-        },
+        navigation: GardenVoiceTeacherNavigation(
+          selected: GardenVoiceTeacherDestination.classList,
+          onSelected: (destination) {
+            if (widget.onNavigationSelected != null) {
+              widget.onNavigationSelected!(destination);
+            }
+          },
+        ),
       ),
     );
   }
@@ -735,7 +740,7 @@ class _LeaveRequestReviewScreenState extends State<LeaveRequestReviewScreen>
     }
   }
 
-  Widget _buildBody(KPalette k) {
+  Widget _buildBody(BuildContext context, KPalette k) {
     final l10n = context.l10n;
     if (_isLoading) {
       return Center(child: CircularProgressIndicator(color: k.brand));
@@ -780,7 +785,12 @@ class _LeaveRequestReviewScreenState extends State<LeaveRequestReviewScreen>
         tab: pending ? 'pending' : 'reviewed',
       ),
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+        padding: EdgeInsets.fromLTRB(
+          20,
+          0,
+          20,
+          24 + GardenVoiceNavigationFrame.bottomPaddingOf(context),
+        ),
         children: [
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
