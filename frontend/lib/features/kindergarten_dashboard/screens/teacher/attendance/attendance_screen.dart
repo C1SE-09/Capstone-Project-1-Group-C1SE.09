@@ -531,8 +531,8 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
         child: Column(
           children: [
             for (var index = 0; index < _filteredRoster.length; index++) ...[
-              SizedBox(
-                height: 57,
+              ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 57),
                 child: _AttendanceRow(
                   student: _filteredRoster[index],
                   status: _draft[_filteredRoster[index].id] ??
@@ -764,7 +764,7 @@ class _AttendanceDateLabel extends StatelessWidget {
         '${parsed.day.toString().padLeft(2, '0')}/${parsed.month.toString().padLeft(2, '0')}';
 
     return Container(
-      height: 37,
+      constraints: const BoxConstraints(minHeight: kMinInteractiveDimension),
       decoration: BoxDecoration(
         color: context.k.okTint,
         borderRadius: BorderRadius.circular(18),
@@ -774,9 +774,10 @@ class _AttendanceDateLabel extends StatelessWidget {
           IconButton(
             tooltip: l10n?.attendancePrevDay ?? 'Ngày trước',
             onPressed: onPrevious,
-            visualDensity: VisualDensity.compact,
+            visualDensity: VisualDensity.standard,
             padding: EdgeInsets.zero,
-            constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+            constraints: const BoxConstraints.tightFor(
+                width: kMinInteractiveDimension, height: kMinInteractiveDimension),
             icon: SvgPicture.asset(
               'assets/garden_voice/attendance_chevron_left.svg',
               width: 23,
@@ -798,9 +799,10 @@ class _AttendanceDateLabel extends StatelessWidget {
           IconButton(
             tooltip: l10n?.attendanceNextDay ?? 'Ngày sau',
             onPressed: canGoNext ? onNext : null,
-            visualDensity: VisualDensity.compact,
+            visualDensity: VisualDensity.standard,
             padding: EdgeInsets.zero,
-            constraints: const BoxConstraints.tightFor(width: 32, height: 32),
+            constraints: const BoxConstraints.tightFor(
+                width: kMinInteractiveDimension, height: kMinInteractiveDimension),
             icon: Opacity(
               opacity: canGoNext ? 1.0 : 0.25,
               child: SvgPicture.asset(

@@ -380,7 +380,10 @@ class SearchField extends StatelessWidget {
       ),
     );
     if (!isGardenVoice) return field;
-    return SizedBox(height: 48, child: field);
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: kMinInteractiveDimension),
+      child: field,
+    );
   }
 }
 

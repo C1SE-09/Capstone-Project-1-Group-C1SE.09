@@ -180,8 +180,8 @@ class _ClassNotifications extends StatelessWidget {
           onTap: onTap,
           borderRadius: BorderRadius.circular(19),
           child: SizedBox(
-            width: 46,
-            height: 46,
+            width: kMinInteractiveDimension,
+            height: kMinInteractiveDimension,
             child: Stack(
               clipBehavior: Clip.none,
               alignment: Alignment.center,

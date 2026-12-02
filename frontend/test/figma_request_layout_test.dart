@@ -1054,9 +1054,7 @@ void main() {
         severity: ui.Severity.none,
       ),
     ];
-    await tester.pumpWidget(RepaintBoundary(
-      key: const ValueKey('capture'),
-      child: app(GardenVoiceScope(
+    final screen = GardenVoiceScope(
         child: AttendanceScreen(
           classId: 'class-1',
           className: 'Lớp Mầm 1',
@@ -1094,13 +1092,20 @@ void main() {
                 checkInTime: '07:30'),
           },
         ),
-      )),
-    ));
+      );
+    Future<void> pumpAttendance(double scale) => tester.pumpWidget(
+        RepaintBoundary(key: const ValueKey('capture'),
+            child: app(screen, textScale: scale)));
+    await pumpAttendance(1);
     await tester.pumpAndSettle();
 
     expect(find.text('Danh sách'), findsOneWidget);
     expect(find.text('5/5 bé đã đến lớp'), findsOneWidget);
     await captureUi(tester, 'teacher-attendance-gv');
+    tester.view.physicalSize = const Size(320, 844);
+    await pumpAttendance(2);
+    await tester.pumpAndSettle();
+    await captureUi(tester, 'teacher-attendance-320-text200');
     expect(tester.takeException(), isNull);
   });
 
