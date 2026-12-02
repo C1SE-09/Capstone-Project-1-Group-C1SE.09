@@ -7,6 +7,7 @@ import 'package:adark_frontend/features/kindergarten_dashboard/theme.dart';
 import 'package:adark_frontend/features/kindergarten_dashboard/widgets.dart'
     show Avatar;
 import 'package:adark_frontend/features/kindergarten_dashboard/widgets/garden_voice_class_header.dart';
+import 'package:adark_frontend/features/kindergarten_dashboard/widgets/garden_voice_navigation_scroll.dart';
 import 'package:adark_frontend/features/kindergarten_dashboard/widgets/garden_voice_teacher_navigation.dart';
 
 class AttendanceScreen extends StatefulWidget {
@@ -346,111 +347,124 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
       },
       child: Scaffold(
         backgroundColor: context.k.canvas,
-        body: SafeArea(
-          bottom: false,
-          child: Column(
-            children: [
-              GardenVoiceClassHeader(
-                className: widget.className,
-                subtitle: widget.teacherName ?? '',
-                selectedTab: GardenVoiceClassTab.attendance,
-                notificationCount: widget.notificationCount,
-                pendingLeaveCount: widget.pendingLeaveCount,
-                onOpenNotifications: widget.onOpenNotifications,
-                onTabSelected: (tab) {
-                  switch (tab) {
-                    case GardenVoiceClassTab.roster:
-                      widget.onOpenClassList?.call();
-                    case GardenVoiceClassTab.attendance:
-                      break;
-                    case GardenVoiceClassTab.leaveRequests:
-                      widget.onOpenLeaveRequests?.call();
-                    case GardenVoiceClassTab.timetable:
-                      widget.onOpenTimetable?.call();
-                  }
-                },
-              ),
-              Expanded(
-                child: _loading
-                    ? Center(
-                        child: CircularProgressIndicator(
-                          color: context.k.brand,
-                        ),
-                      )
-                    : RefreshIndicator(
-                        onRefresh: _fetchLatest,
-                        color: context.k.brand,
-                        child: ListView(
-                          physics: const AlwaysScrollableScrollPhysics(),
-                          padding: const EdgeInsets.fromLTRB(14, 2, 14, 16),
-                          children: [
-                            _AttendanceDateLabel(
-                              date: _selectedDate,
-                              onPrevious: () => _changeDate(-1),
-                              onNext: () => _changeDate(1),
+        body: GardenVoiceNavigationFrame(
+          activeTab: _selectedDate,
+          autoHide: true,
+          body: Builder(
+            builder: (context) => SafeArea(
+              bottom: false,
+              child: Column(
+                children: [
+                  GardenVoiceClassHeader(
+                    className: widget.className,
+                    subtitle: widget.teacherName ?? '',
+                    selectedTab: GardenVoiceClassTab.attendance,
+                    notificationCount: widget.notificationCount,
+                    pendingLeaveCount: widget.pendingLeaveCount,
+                    onOpenNotifications: widget.onOpenNotifications,
+                    onTabSelected: (tab) {
+                      switch (tab) {
+                        case GardenVoiceClassTab.roster:
+                          widget.onOpenClassList?.call();
+                        case GardenVoiceClassTab.attendance:
+                          break;
+                        case GardenVoiceClassTab.leaveRequests:
+                          widget.onOpenLeaveRequests?.call();
+                        case GardenVoiceClassTab.timetable:
+                          widget.onOpenTimetable?.call();
+                      }
+                    },
+                  ),
+                  Expanded(
+                    child: _loading
+                        ? Center(
+                            child: CircularProgressIndicator(
+                              color: context.k.brand,
                             ),
-                            const SizedBox(height: 19),
-                            _AttendanceSummary(
-                              total: widget.roster.length,
-                              arrived: _arrivedCount,
-                              absent: _absentCount,
-                              excusedAbsent: _excusedAbsentCount,
-                              late: _lateCount,
-                            ),
-                            const SizedBox(height: 16),
-                            _buildSearchField(context),
-                            const SizedBox(height: 20),
-                            Row(
+                          )
+                        : RefreshIndicator(
+                            onRefresh: _fetchLatest,
+                            color: context.k.brand,
+                            child: ListView(
+                              physics: const AlwaysScrollableScrollPhysics(),
+                              padding: EdgeInsets.fromLTRB(
+                                14,
+                                2,
+                                14,
+                                16 +
+                                    GardenVoiceNavigationFrame.bottomPaddingOf(
+                                        context),
+                              ),
                               children: [
-                                Expanded(
-                                  child: Text(
-                                    context.l10n?.attendanceListTitle ?? 'Danh sách điểm danh',
-                                    style: TextStyle(
-                                      fontSize: 18,
-                                      height: 1.35,
-                                      fontWeight: FontWeight.w800,
-                                      color: context.k.ink,
+                                _AttendanceDateLabel(
+                                  date: _selectedDate,
+                                  onPrevious: () => _changeDate(-1),
+                                  onNext: () => _changeDate(1),
+                                ),
+                                const SizedBox(height: 19),
+                                _AttendanceSummary(
+                                  total: widget.roster.length,
+                                  arrived: _arrivedCount,
+                                  absent: _absentCount,
+                                  excusedAbsent: _excusedAbsentCount,
+                                  late: _lateCount,
+                                ),
+                                const SizedBox(height: 16),
+                                _buildSearchField(context),
+                                const SizedBox(height: 20),
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        context.l10n?.attendanceListTitle ?? 'Danh sách điểm danh',
+                                        style: TextStyle(
+                                          fontSize: 18,
+                                          height: 1.35,
+                                          fontWeight: FontWeight.w800,
+                                          color: context.k.ink,
+                                        ),
+                                      ),
+                                    ),
+                                    _SavedIndicator(
+                                      dirty: _dirty,
+                                      saving: _saving,
+                                      onSave: _dirty && !_saving ? _save : null,
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 5),
+                                _filteredRoster.isEmpty
+                                    ? _emptyRoster(context)
+                                    : _attendanceList(context),
+                                if (_absentCount > 0) ...[
+                                  const SizedBox(height: 10),
+                                  Align(
+                                    alignment: Alignment.centerRight,
+                                    child: TextButton.icon(
+                                      onPressed:
+                                          _saving ? null : _showAbsentNotifications,
+                                      icon: const Icon(Icons.notifications_none),
+                                      label: Text(context.l10n?.attendanceSendAbsentAlert ?? 'Gửi thông báo bé vắng'),
                                     ),
                                   ),
-                                ),
-                                _SavedIndicator(
-                                  dirty: _dirty,
-                                  saving: _saving,
-                                  onSave: _dirty && !_saving ? _save : null,
+                                ],
+                                const SizedBox(height: 13),
+                                _PendingLeaveTile(
+                                  count: widget.pendingLeaveCount,
+                                  onTap: widget.onOpenLeaveRequests,
                                 ),
                               ],
                             ),
-                            const SizedBox(height: 5),
-                            _filteredRoster.isEmpty
-                                ? _emptyRoster(context)
-                                : _attendanceList(context),
-                            if (_absentCount > 0) ...[
-                              const SizedBox(height: 10),
-                              Align(
-                                alignment: Alignment.centerRight,
-                                child: TextButton.icon(
-                                  onPressed:
-                                      _saving ? null : _showAbsentNotifications,
-                                  icon: const Icon(Icons.notifications_none),
-                                  label: Text(context.l10n?.attendanceSendAbsentAlert ?? 'Gửi thông báo bé vắng'),
-                                ),
-                              ),
-                            ],
-                            const SizedBox(height: 13),
-                            _PendingLeaveTile(
-                              count: widget.pendingLeaveCount,
-                              onTap: widget.onOpenLeaveRequests,
-                            ),
-                          ],
-                        ),
-                      ),
+                          ),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
-        ),
-        bottomNavigationBar: GardenVoiceTeacherNavigation(
-          selected: GardenVoiceTeacherDestination.classList,
-          onSelected: widget.onNavigationSelected ?? (_) {},
+          navigation: GardenVoiceTeacherNavigation(
+            selected: GardenVoiceTeacherDestination.classList,
+            onSelected: widget.onNavigationSelected ?? (_) {},
+          ),
         ),
       ),
     );

@@ -17,6 +17,7 @@ import 'package:adark_frontend/features/kindergarten_dashboard/theme.dart';
 import 'package:adark_frontend/core/utils/error_helper.dart';
 import 'package:adark_frontend/features/kindergarten_dashboard/widgets.dart';
 import 'package:adark_frontend/features/kindergarten_dashboard/widgets/garden_voice_class_header.dart';
+import 'package:adark_frontend/features/kindergarten_dashboard/widgets/garden_voice_navigation_scroll.dart';
 import 'package:adark_frontend/features/kindergarten_dashboard/widgets/garden_voice_teacher_navigation.dart';
 import 'package:adark_frontend/features/kindergarten_dashboard/widgets/schedule_editor_sheet.dart';
 import 'package:adark_frontend/features/kindergarten_dashboard/widgets/timetable_models_and_helpers.dart';
@@ -266,26 +267,30 @@ class _TimetableScreenState extends State<TimetableScreen> {
 
     return Scaffold(
       backgroundColor: context.k.canvas,
-      body: SafeArea(
-        bottom: false,
-        child: Column(
-          children: [
-            GardenVoiceClassHeader(
-              className: _currentClassName,
-              subtitle: widget.teacherName ?? '',
-              selectedTab: GardenVoiceClassTab.timetable,
-              notificationCount: widget.notificationCount,
-              pendingLeaveCount: widget.pendingLeaveCount,
-              onOpenNotifications: widget.onOpenNotifications,
-              onTabSelected: _selectClassTab,
-            ),
-            Expanded(child: content),
-          ],
+      body: GardenVoiceNavigationFrame(
+        activeTab: (_selectedDay, _weekMode),
+        autoHide: true,
+        body: SafeArea(
+          bottom: false,
+          child: Column(
+            children: [
+              GardenVoiceClassHeader(
+                className: _currentClassName,
+                subtitle: widget.teacherName ?? '',
+                selectedTab: GardenVoiceClassTab.timetable,
+                notificationCount: widget.notificationCount,
+                pendingLeaveCount: widget.pendingLeaveCount,
+                onOpenNotifications: widget.onOpenNotifications,
+                onTabSelected: _selectClassTab,
+              ),
+              Expanded(child: content),
+            ],
+          ),
         ),
-      ),
-      bottomNavigationBar: GardenVoiceTeacherNavigation(
-        selected: GardenVoiceTeacherDestination.classList,
-        onSelected: widget.onNavigationSelected ?? (_) {},
+        navigation: GardenVoiceTeacherNavigation(
+          selected: GardenVoiceTeacherDestination.classList,
+          onSelected: widget.onNavigationSelected ?? (_) {},
+        ),
       ),
     );
   }
@@ -636,7 +641,11 @@ class _TimetableScreenState extends State<TimetableScreen> {
     final date = _dateOfDay(selected);
 
     final listWidget = ListView(
-      padding: EdgeInsets.zero,
+      padding: EdgeInsets.only(
+        bottom: widget.embedded
+            ? 0
+            : GardenVoiceNavigationFrame.bottomPaddingOf(context),
+      ),
       shrinkWrap: widget.embedded,
       physics: widget.embedded ? const NeverScrollableScrollPhysics() : const AlwaysScrollableScrollPhysics(),
       children: [
@@ -811,7 +820,12 @@ class _TimetableScreenState extends State<TimetableScreen> {
     int todayIndex,
   ) {
     return ListView(
-      padding: const EdgeInsets.fromLTRB(24, 18, 24, 24),
+      padding: EdgeInsets.fromLTRB(
+        24,
+        18,
+        24,
+        24 + GardenVoiceNavigationFrame.bottomPaddingOf(context),
+      ),
       children: [
         Row(
           children: [
