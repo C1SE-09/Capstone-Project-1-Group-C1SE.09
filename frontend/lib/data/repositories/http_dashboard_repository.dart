@@ -12,6 +12,7 @@ import 'package:adark_frontend/data/repositories/http_class_data_repository.dart
 import 'package:adark_frontend/domain/entities/activity/activity_item.dart';
 import 'package:adark_frontend/domain/entities/child/child.dart';
 import 'package:adark_frontend/domain/entities/child/child_overview.dart';
+import 'package:adark_frontend/domain/entities/health/child_health_examination.dart';
 import 'package:adark_frontend/domain/entities/class/class_dashboard_summary.dart';
 import 'package:adark_frontend/domain/entities/class/class_info.dart';
 import 'package:adark_frontend/domain/entities/class/class_report_overview.dart';
@@ -267,6 +268,19 @@ class HttpDashboardRepository implements DashboardRepository {
   Future<Child> getChildHealthProfile(String childId) async {
     final data = await _get('/api/children/$childId/health-profile');
     return Child.fromJson(data);
+  }
+
+  /// Danh sách các đợt đo trong sổ sức khỏe của bé (mới nhất trước).
+  Future<List<ChildHealthExamination>> getChildHealthExaminations(
+    String childId,
+  ) async {
+    final data = await _get('/api/children/$childId/health-examinations');
+    final raw = data['records'];
+    if (raw is! List) return const [];
+    return raw
+        .whereType<Map>()
+        .map((item) => ChildHealthExamination.fromJson(_asMap(item)))
+        .toList(growable: false);
   }
 
   @override
