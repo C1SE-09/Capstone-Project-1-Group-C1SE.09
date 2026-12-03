@@ -59,11 +59,16 @@ logger = logging.getLogger(__name__)
 
 
 class LSTMClassifier(nn.Module):
-    def __init__(self, vocab_size, embedding_dim, hidden_dim, num_classes):
+    def __init__(
+        self, vocab_size, embedding_dim, hidden_dim, num_classes, bidirectional=False
+    ):
         super().__init__()
         self.embedding = nn.Embedding(vocab_size, embedding_dim, padding_idx=0)
-        self.lstm = nn.LSTM(embedding_dim, hidden_dim, batch_first=True)
-        self.fc = nn.Linear(hidden_dim, num_classes)
+        self.lstm = nn.LSTM(
+            embedding_dim, hidden_dim, batch_first=True, bidirectional=bidirectional
+        )
+        fc_in_dim = hidden_dim * 2 if bidirectional else hidden_dim
+        self.fc = nn.Linear(fc_in_dim, num_classes)
 
     def forward(self, x):
         embedded = self.embedding(x)
@@ -73,7 +78,7 @@ class LSTMClassifier(nn.Module):
 
 
 # Load model khi import
-MODEL_PATH = os.path.join(os.path.dirname(__file__), "bio_lstm_model_v3.pt")
+MODEL_PATH = os.path.join(os.path.dirname(__file__), "bio_lstm_model_v4_bilstm.pt")
 
 _label_to_id = None
 _id_to_label = None
@@ -101,13 +106,19 @@ def _load_model():
         _label_to_id = checkpoint["label_to_id"]
         _id_to_label = {v: k for k, v in _label_to_id.items()}
 
+        state_dict = checkpoint["model_state_dict"]
+        is_bidirectional = checkpoint.get(
+            "bidirectional", "lstm.weight_ih_l0_reverse" in state_dict
+        )
+
         _model = LSTMClassifier(
             vocab_size=len(_vocab),
             embedding_dim=checkpoint["embedding_dim"],
             hidden_dim=checkpoint["hidden_dim"],
             num_classes=len(_label_to_id),
+            bidirectional=is_bidirectional,
         )
-        _model.load_state_dict(checkpoint["model_state_dict"])
+        _model.load_state_dict(state_dict)
         _model.to(_device)
         _model.eval()
 
