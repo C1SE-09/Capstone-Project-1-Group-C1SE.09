@@ -90,7 +90,7 @@ jobs:
             fi
 
             echo "🔄 Cập nhật & khởi động lại container API, Celery Worker & Beat..."
-            docker compose up -d --no-deps api worker beat
+            docker compose up -d --no-deps --force-recreate api worker beat
 
             echo "⏳ Chờ API sẵn sàng (/api/health)..."
             HEALTHY=0
