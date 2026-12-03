@@ -6,6 +6,7 @@ phân quyền truy cập hồ sơ bé và API GET/PATCH /api/children/{id}/healt
 """
 
 import uuid
+from datetime import date
 from unittest.mock import MagicMock
 
 import pytest
@@ -18,6 +19,7 @@ from app.core.access import resolve_child_for_actor
 from app.core.database import get_db
 from app.core.security import get_current_user
 from app.models.child import Child, ParentChild
+from app.models.health_examination import HealthCategory, HealthExamination
 from app.models.user import Teacher, User, UserRole
 from app.services.health_profile_service import (
     apply_health_patch,
@@ -651,3 +653,79 @@ def test_admin_list_children_exposes_health_fields(admin_client, mock_db):
     assert item["allergy_status"] == "none"
     assert item["care_notes"] == "Tránh nắng"
     assert item["health_version"] == 2
+
+
+# ---------------------------------------------------------------------------
+# API GET /api/children/{child_id}/health-examinations
+# ---------------------------------------------------------------------------
+
+
+def test_parent_gets_own_child_health_examinations(client, mock_db):
+    child = Child(
+        child_id=uuid.uuid4(),
+        parent_id=PARENT_A,
+        full_name="Bé A",
+    )
+    exam_latest = HealthExamination(
+        examination_id=uuid.uuid4(),
+        child_id=child.child_id,
+        examination_date=date(2026, 11, 15),
+        height=108.5,
+        weight=18.2,
+        bmi=15.5,
+        health_category=HealthCategory.NORMAL,
+        general_conclusion="Phát triển tốt",
+    )
+    exam_prev = HealthExamination(
+        examination_id=uuid.uuid4(),
+        child_id=child.child_id,
+        examination_date=date(2026, 8, 15),
+        height=107.0,
+        weight=17.8,
+        bmi=15.5,
+        health_category=HealthCategory.UNDERWEIGHT,
+        general_conclusion=None,
+    )
+    mock_db.query.return_value.filter.return_value.first.return_value = child
+    mock_db.scalars.return_value.all.return_value = [exam_latest, exam_prev]
+
+    resp = client.get(f"/api/children/{child.child_id}/health-examinations")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["child_id"] == str(child.child_id)
+    assert len(body["records"]) == 2
+    assert body["records"][0]["examination_date"] == "2026-11-15"
+    assert body["records"][0]["height"] == 108.5
+    assert body["records"][0]["weight"] == 18.2
+    assert body["records"][0]["bmi"] == 15.5
+    assert body["records"][0]["health_category"] == "NORMAL"
+    assert body["records"][0]["health_category_label"] == "Bình thường"
+    assert body["records"][0]["general_conclusion"] == "Phát triển tốt"
+    assert "created_by_name" not in body["records"][0]
+    assert body["records"][1]["health_category_label"] == "Suy dinh dưỡng"
+
+
+def test_parent_cannot_read_other_child_health_examinations(client, mock_db):
+    child = Child(
+        child_id=uuid.uuid4(),
+        parent_id=uuid.uuid4(),
+        full_name="Bé Khác",
+    )
+    mock_db.query.return_value.filter.return_value.first.return_value = child
+
+    resp = client.get(f"/api/children/{child.child_id}/health-examinations")
+    assert resp.status_code == 403
+
+
+def test_parent_gets_empty_health_examinations(client, mock_db):
+    child = Child(
+        child_id=uuid.uuid4(),
+        parent_id=PARENT_A,
+        full_name="Bé Mới",
+    )
+    mock_db.query.return_value.filter.return_value.first.return_value = child
+    mock_db.scalars.return_value.all.return_value = []
+
+    resp = client.get(f"/api/children/{child.child_id}/health-examinations")
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == {"child_id": str(child.child_id), "records": []}

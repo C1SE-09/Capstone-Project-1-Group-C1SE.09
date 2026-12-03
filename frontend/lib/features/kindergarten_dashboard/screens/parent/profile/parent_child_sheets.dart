@@ -7,6 +7,7 @@ import 'package:adark_frontend/data/repositories/http_dashboard_repository.dart'
 import 'package:adark_frontend/domain/entities/auth/parent.dart';
 import 'package:adark_frontend/domain/entities/child/child.dart';
 import 'package:adark_frontend/domain/entities/child/child_overview.dart';
+import 'package:adark_frontend/domain/entities/health/child_health_examination.dart';
 
 import 'package:adark_frontend/features/kindergarten_dashboard/theme.dart';
 import 'package:adark_frontend/features/kindergarten_dashboard/widgets.dart';
@@ -40,6 +41,39 @@ class ParentChildInfoSheet extends StatefulWidget {
 
 class ParentChildInfoSheetState extends State<ParentChildInfoSheet> {
   late Child _child = widget.overview.child;
+  List<ChildHealthExamination> _healthExams = const [];
+  bool _loadingHealthExams = false;
+  bool _healthExamsError = false;
+  bool _showExamHistory = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadHealthExaminations();
+  }
+
+  Future<void> _loadHealthExaminations() async {
+    final repo = widget.repository;
+    if (repo == null) return;
+    setState(() {
+      _loadingHealthExams = true;
+      _healthExamsError = false;
+    });
+    try {
+      final records = await repo.getChildHealthExaminations(_child.childId);
+      if (!mounted) return;
+      setState(() {
+        _healthExams = records;
+        _loadingHealthExams = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _loadingHealthExams = false;
+        _healthExamsError = true;
+      });
+    }
+  }
 
   void _editChild() {
     showParentChildEditScreen(
@@ -232,6 +266,8 @@ class ParentChildInfoSheetState extends State<ParentChildInfoSheet> {
                     ),
                   ),
                   const SizedBox(height: 12),
+                  _buildHealthBookSection(context),
+                  const SizedBox(height: 12),
                   KCard(
                     color: context.k.accentTint,
                     padding: const EdgeInsets.symmetric(
@@ -285,6 +321,487 @@ class ParentChildInfoSheetState extends State<ParentChildInfoSheet> {
               ),
             ),
           ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHealthBookSection(BuildContext context) {
+    final k = context.k;
+    final latest = _healthExams.isNotEmpty ? _healthExams.first : null;
+    final previous = _healthExams.length > 1 ? _healthExams[1] : null;
+    final badge = _healthCategoryStyle(context, latest?.healthCategory);
+    final badgeLabel = latest == null
+        ? 'Chưa cập nhật'
+        : (latest.healthCategoryLabel?.trim().isNotEmpty ?? false)
+            ? latest.healthCategoryLabel!.trim()
+            : badge.defaultLabel;
+
+    return Container(
+      key: const ValueKey('child-health-book-section'),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: k.reviewSurface,
+        border: Border.all(color: k.brand.withValues(alpha: 0.35), width: 1.5),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: 28,
+                height: 28,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: k.brandTint,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(
+                  Icons.monitor_heart_outlined,
+                  size: 16,
+                  color: k.brand,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Sổ sức khỏe của bé',
+                      style: TextStyle(
+                        fontSize: 14,
+                        height: 1.3,
+                        fontWeight: FontWeight.w700,
+                        color: k.ink,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      latest != null
+                          ? 'Đợt đo: ${_formatExamDate(latest.examinationDate)}'
+                          : 'Chưa có đợt đo',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: k.inkSoft,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (!_loadingHealthExams && !_healthExamsError)
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: badge.background,
+                    borderRadius: BorderRadius.circular(99),
+                  ),
+                  child: Text(
+                    badgeLabel,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: badge.foreground,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          if (_loadingHealthExams)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 14),
+              child: Center(
+                child: SizedBox(
+                  width: 22,
+                  height: 22,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+              ),
+            )
+          else if (_healthExamsError)
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: k.surface,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: k.line),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Không tải được sổ sức khỏe',
+                      style: TextStyle(fontSize: 12, color: k.inkSoft),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: _loadHealthExaminations,
+                    child: Text(
+                      context.l10n?.commonRetry ?? 'Thử lại',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: k.brand,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            )
+          else if (latest == null)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 14),
+              decoration: BoxDecoration(
+                color: k.surface,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: k.lineStrong),
+              ),
+              child: Column(
+                children: [
+                  Text(
+                    'Chưa có số liệu khám định kỳ',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: k.ink,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Khi nhà trường cập nhật chiều cao, cân nặng trong sổ sức khỏe, thông tin sẽ tự động hiển thị tại đây.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 12,
+                      height: 1.4,
+                      color: k.inkSoft,
+                    ),
+                  ),
+                ],
+              ),
+            )
+          else ...[
+            Row(
+              children: [
+                Expanded(
+                  child: _HealthMetricTile(
+                    label: 'Chiều cao',
+                    value: latest.height != null
+                        ? _formatMetric(latest.height!)
+                        : '—',
+                    unit: latest.height != null ? 'cm' : null,
+                    subtext: _formatDelta(latest.height, previous?.height, 'cm'),
+                    subtextColor: k.ok,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _HealthMetricTile(
+                    label: 'Cân nặng',
+                    value: latest.weight != null
+                        ? _formatMetric(latest.weight!)
+                        : '—',
+                    unit: latest.weight != null ? 'kg' : null,
+                    subtext: _formatDelta(latest.weight, previous?.weight, 'kg'),
+                    subtextColor:
+                        (latest.weight != null &&
+                                previous?.weight != null &&
+                                latest.weight! < previous!.weight!)
+                            ? k.warnDeep
+                            : k.ok,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _HealthMetricTile(
+                    label: 'BMI',
+                    value:
+                        latest.bmi != null ? _formatMetric(latest.bmi!) : '—',
+                    subtext: latest.bmi != null ? 'Chuẩn WHO' : null,
+                    subtextColor: k.inkSoft,
+                  ),
+                ),
+              ],
+            ),
+            if ((latest.generalConclusion ?? '').trim().isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(
+                  color: k.surface,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: k.line),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Kết luận chung',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: k.inkSoft,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      latest.generalConclusion!.trim(),
+                      style: TextStyle(
+                        fontSize: 12,
+                        height: 1.45,
+                        color: k.ink,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+            if (_healthExams.length > 1) ...[
+              const SizedBox(height: 8),
+              InkWell(
+                borderRadius: BorderRadius.circular(10),
+                onTap: () =>
+                    setState(() => _showExamHistory = !_showExamHistory),
+                child: Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        'Xem các đợt đo trước (${_healthExams.length - 1} đợt)',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: k.brand,
+                        ),
+                      ),
+                      Icon(
+                        _showExamHistory
+                            ? Icons.keyboard_arrow_up_rounded
+                            : Icons.keyboard_arrow_down_rounded,
+                        size: 18,
+                        color: k.brand,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              if (_showExamHistory) ...[
+                const SizedBox(height: 4),
+                for (var i = 1; i < _healthExams.length; i++) ...[
+                  if (i > 1) const SizedBox(height: 6),
+                  _buildHistoryRow(context, _healthExams[i]),
+                ],
+              ],
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHistoryRow(BuildContext context, ChildHealthExamination exam) {
+    final k = context.k;
+    final badge = _healthCategoryStyle(context, exam.healthCategory);
+    final label = (exam.healthCategoryLabel?.trim().isNotEmpty ?? false)
+        ? exam.healthCategoryLabel!.trim()
+        : badge.defaultLabel;
+    final metrics = [
+      if (exam.height != null) '${_formatMetric(exam.height!)} cm',
+      if (exam.weight != null) '${_formatMetric(exam.weight!)} kg',
+      if (exam.bmi != null) 'BMI ${_formatMetric(exam.bmi!)}',
+    ].join(' · ');
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: k.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: k.line),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  _formatExamDate(exam.examinationDate),
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: k.ink,
+                  ),
+                ),
+                if (metrics.isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    metrics,
+                    style: TextStyle(fontSize: 12, color: k.inkSoft),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          if (exam.healthCategory != null ||
+              (exam.healthCategoryLabel?.trim().isNotEmpty ?? false))
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: badge.background,
+                borderRadius: BorderRadius.circular(99),
+              ),
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                  color: badge.foreground,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  String _formatExamDate(DateTime date) {
+    final d = date.day.toString().padLeft(2, '0');
+    final m = date.month.toString().padLeft(2, '0');
+    return '$d/$m/${date.year}';
+  }
+
+  String _formatMetric(double value) {
+    final rounded = double.parse(value.toStringAsFixed(1));
+    if (rounded == rounded.truncateToDouble()) {
+      return rounded.toInt().toString();
+    }
+    return rounded.toStringAsFixed(1);
+  }
+
+  String? _formatDelta(double? current, double? previous, String unit) {
+    if (current == null || previous == null) return null;
+    final diff = double.parse((current - previous).toStringAsFixed(1));
+    final sign = diff > 0 ? '+' : '';
+    final formatted = diff == diff.truncateToDouble()
+        ? diff.toInt().toString()
+        : diff.toStringAsFixed(1);
+    return '$sign$formatted $unit';
+  }
+
+  _HealthBadgeStyle _healthCategoryStyle(
+    BuildContext context,
+    String? category,
+  ) {
+    final k = context.k;
+    return switch (category?.toUpperCase()) {
+      'NORMAL' => _HealthBadgeStyle(
+          background: k.okTint,
+          foreground: k.ok,
+          defaultLabel: 'Bình thường',
+        ),
+      'UNDERWEIGHT' => _HealthBadgeStyle(
+          background: k.warnTint,
+          foreground: k.warnDeep,
+          defaultLabel: 'Suy dinh dưỡng',
+        ),
+      'OVERWEIGHT' => _HealthBadgeStyle(
+          background: k.badTint,
+          foreground: k.badText,
+          defaultLabel: 'Thừa cân',
+        ),
+      _ => _HealthBadgeStyle(
+          background: k.surfaceSunken,
+          foreground: k.inkSoft,
+          defaultLabel: 'Đã ghi nhận',
+        ),
+    };
+  }
+}
+
+class _HealthBadgeStyle {
+  const _HealthBadgeStyle({
+    required this.background,
+    required this.foreground,
+    required this.defaultLabel,
+  });
+
+  final Color background;
+  final Color foreground;
+  final String defaultLabel;
+}
+
+class _HealthMetricTile extends StatelessWidget {
+  const _HealthMetricTile({
+    required this.label,
+    required this.value,
+    this.unit,
+    this.subtext,
+    this.subtextColor,
+  });
+
+  final String label;
+  final String value;
+  final String? unit;
+  final String? subtext;
+  final Color? subtextColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final k = context.k;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+      decoration: BoxDecoration(
+        color: k.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: k.line),
+      ),
+      child: Column(
+        children: [
+          Text(
+            label,
+            style: TextStyle(fontSize: 11, color: k.inkSoft),
+          ),
+          const SizedBox(height: 3),
+          RichText(
+            text: TextSpan(
+              text: value,
+              style: TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w700,
+                color: k.ink,
+              ),
+              children: [
+                if (unit != null)
+                  TextSpan(
+                    text: ' $unit',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w400,
+                      color: k.inkSoft,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          if (subtext != null) ...[
+            const SizedBox(height: 2),
+            Text(
+              subtext!,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: subtextColor ?? k.inkSoft,
+              ),
+            ),
+          ],
         ],
       ),
     );
