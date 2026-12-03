@@ -29,7 +29,7 @@ The live production environment is deployed across **Vercel** (Admin Web), an **
 
 | Service | URL / Host | Description |
 |---|---|---|
-| **Admin Web (Vercel)** | <https://admin-web-kinderlog.vercel.app/> | Centralized web portal for **School Admin** (`/school-admin`: classes, teachers, students, parents, schedules, health exams) and **Web Admin** (`/`: system overview & bug-report triage) |
+| **Admin Web (Vercel)** | <https://web-kinderlog.vercel.app/> | Centralized web portal for **School Admin** (`/school-admin`: classes, teachers, students, parents, schedules, health exams) and **Web Admin** (`/`: system overview & bug-report triage) |
 | **Backend API (HTTPS)** | <https://160.191.87.202.sslip.io> | Production FastAPI service behind HTTPS (`GET /api/health` checks PostgreSQL & Redis) |
 
 ### Production Architecture Overview

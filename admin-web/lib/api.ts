@@ -38,12 +38,25 @@ function toMessage(detail: unknown, fallback: string): string {
   return fallback;
 }
 
+const TECHNICAL_ERROR_PATTERNS = [
+  /^failed to fetch$/i,
+  /^load failed$/i,
+  /^network\s?error/i,
+  /^fetch failed$/i,
+  /typeerror|syntaxerror|referenceerror|aborterror/i,
+];
+
 export function getErrorMessage(err: unknown, fallback: string): string {
   if (err instanceof ApiError && err.detail) return err.detail;
   if (err && typeof err === "object") {
     const rec = err as Record<string, unknown>;
     if (typeof rec.detail === "string" && rec.detail.trim()) return rec.detail;
-    if (typeof rec.message === "string" && rec.message.trim()) return rec.message;
+    if (typeof rec.message === "string" && rec.message.trim()) {
+      const msg = rec.message.trim();
+      if (!TECHNICAL_ERROR_PATTERNS.some((pattern) => pattern.test(msg))) {
+        return msg;
+      }
+    }
   }
   return fallback;
 }

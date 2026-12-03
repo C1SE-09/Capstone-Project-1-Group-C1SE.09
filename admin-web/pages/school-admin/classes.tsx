@@ -306,8 +306,8 @@ export default function SchoolAdminClassesPage() {
               {getErrorStatus(classesError) === 401
                 ? (lang === "en" ? "Session expired. Redirecting to login..." : "Phiên đăng nhập đã hết hạn. Đang chuyển về trang đăng nhập...")
                 : (lang === "en"
-                    ? `Unable to load classes (${getErrorMessage(classesError, "Please try again")})`
-                    : `Không thể tải danh sách lớp (${getErrorMessage(classesError, "Vui lòng thử lại")})`)}
+                    ? `Unable to load classes. ${getErrorMessage(classesError, "Please check your connection and try again.")}`
+                    : `Không thể tải danh sách lớp. ${getErrorMessage(classesError, "Vui lòng kiểm tra lại kết nối và thử lại.")}`)}
             </div>
             <button onClick={() => mutate()} className="kbtn kbtn-secondary mt-2">
               {lang === "en" ? "Retry" : "Thử lại"}

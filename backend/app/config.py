@@ -19,6 +19,7 @@ class Settings(BaseSettings):
     debug: bool = False
     jwt_secret_key: str = "change-me"
     cors_origins: str = (
+        "https://web-kinderlog.vercel.app,"
         "https://admin-web-kinderlog.vercel.app,"
         "http://localhost:3000,"
         "http://localhost:3001,"
