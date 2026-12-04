@@ -298,47 +298,11 @@ class _ProcessingScreenState extends State<ProcessingScreen> {
           if (!mounted) return;
           setState(() => isProcessing = false);
           final isEn = LocaleController.instance.isEnglish;
-          final serverMessage = e.message.isNotEmpty
-              ? e.message
-              : (isEn
-                  ? 'Audio recording is not relevant to student reports.'
-                  : 'Nội dung ghi âm không liên quan đến báo cáo học sinh.');
-          await showDialog<void>(
-            context: context,
+          final msg = _formatIrrelevantMessage(e.message, isEn: isEn);
+          await _showIrrelevantContentDialog(
+            message: msg,
             barrierDismissible: false,
-            builder: (_) => AlertDialog(
-              shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(16)),
-              title: Row(
-                children: [
-                  Icon(Icons.warning_amber_rounded,
-                      color: context.k.warn, size: 26),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      isEn ? 'Irrelevant Content' : 'Nội dung không liên quan',
-                      style: const TextStyle(fontSize: 16),
-                    ),
-                  ),
-                ],
-              ),
-              content: Text(
-                isEn
-                    ? '$serverMessage\n\nPlease record again and describe the child during the day (eating, sleeping, mood, activities...).'
-                    : '$serverMessage\n\nVui lòng ghi âm lại và mô tả về bé trong ngày (ăn uống, giấc ngủ, tâm trạng, hoạt động…).',
-                style: const TextStyle(fontSize: 14, height: 1.55),
-              ),
-              actions: [
-                FilledButton.icon(
-                  icon: const Icon(Icons.mic_none_rounded, size: 18),
-                  label: Text(isEn ? 'Record again' : 'Ghi âm lại'),
-                  onPressed: () {
-                    Navigator.pop(context); // đóng dialog
-                    widget.onBack(); // về màn hình ghi âm
-                  },
-                ),
-              ],
-            ),
+            onRecordAgain: widget.onBack,
           );
           return; // dừng – onBack() đã xử lý navigation
         }
@@ -358,39 +322,11 @@ class _ProcessingScreenState extends State<ProcessingScreen> {
         });
         if (!mounted) return;
         final isEn = LocaleController.instance.isEnglish;
-        await showDialog<void>(
-          context: context,
-          builder: (_) => AlertDialog(
-            shape:
-                RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-            title: Row(
-              children: [
-                Icon(Icons.warning_amber_rounded, color: context.k.warn),
-                const SizedBox(width: 8),
-                Text(isEn ? 'Irrelevant Content' : 'Nội dung không liên quan',
-                    style: const TextStyle(fontSize: 18)),
-              ],
-            ),
-            content: Text(
-              isEn
-                  ? 'Audio recording is not relevant to student activities.\n\nPlease record again and describe the child during the day (eating, sleeping, mood, activities...).'
-                  : 'Nội dung ghi âm không liên quan đến hoạt động học sinh.\n\nVui lòng ghi âm lại và mô tả về bé trong ngày (ăn uống, giấc ngủ, tâm trạng, hoạt động…).',
-              style: const TextStyle(fontSize: 14, height: 1.5),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: Text(isEn ? 'Record again' : 'Ghi âm lại'),
-              ),
-              FilledButton(
-                onPressed: () {
-                  Navigator.pop(context);
-                  widget.onDone(currentRecord, extraction);
-                },
-                child: Text(isEn ? 'Continue anyway' : 'Vẫn tiếp tục'),
-              ),
-            ],
-          ),
+        await _showIrrelevantContentDialog(
+          message: _formatIrrelevantMessage('', isEn: isEn),
+          barrierDismissible: true,
+          onRecordAgain: widget.onBack,
+          onContinueAnyway: () => widget.onDone(currentRecord, extraction),
         );
         return;
       }
@@ -409,6 +345,243 @@ class _ProcessingScreenState extends State<ProcessingScreen> {
         errorMessage = friendlyMsg;
       });
     }
+  }
+
+  String _formatIrrelevantMessage(String raw, {required bool isEn}) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) {
+      return isEn
+          ? 'The audio recording does not contain enough student report information. Please check or record again.'
+          : 'Bản ghi âm chưa có đủ thông tin báo cáo học sinh. Thầy cô vui lòng kiểm tra hoặc ghi âm lại nhé.';
+    }
+    if (!isEn && trimmed.toLowerCase().startsWith('transcript ')) {
+      return 'Bản ghi âm ${trimmed.substring('transcript '.length)}';
+    }
+    return trimmed;
+  }
+
+  Future<void> _showIrrelevantContentDialog({
+    required String message,
+    required bool barrierDismissible,
+    required VoidCallback onRecordAgain,
+    VoidCallback? onContinueAnyway,
+  }) {
+    final isEn = LocaleController.instance.isEnglish;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final palette = isDark ? KPalette.gardenVoiceDark : KPalette.gardenVoice;
+
+    return showDialog<void>(
+      context: context,
+      barrierDismissible: barrierDismissible,
+      barrierColor: palette.ink.withValues(alpha: 0.45),
+      builder: (_) => GardenVoiceScope(
+        child: Builder(
+          builder: (dialogContext) {
+            final k = dialogContext.k;
+            return Dialog(
+              backgroundColor: k.surface,
+              surfaceTintColor: Colors.transparent,
+              insetPadding:
+                  const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(28),
+                side: BorderSide(color: k.line),
+              ),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(24, 24, 24, 20),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 64,
+                      height: 64,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: k.warnTint.withValues(alpha: 0.55),
+                        shape: BoxShape.circle,
+                      ),
+                      child: Container(
+                        width: 48,
+                        height: 48,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: k.warnTint,
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(
+                          Icons.warning_amber_rounded,
+                          color: k.warn,
+                          size: 26,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                    Text(
+                      isEn ? 'Irrelevant Content' : 'Nội dung không liên quan',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w700,
+                        color: k.ink,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      message,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 14,
+                        height: 1.5,
+                        color: k.inkSoft,
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    Container(
+                      padding: const EdgeInsets.all(14),
+                      decoration: BoxDecoration(
+                        color: k.reviewSurface,
+                        border: Border.all(color: k.line),
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Icon(
+                                Icons.lightbulb_outline_rounded,
+                                size: 16,
+                                color: k.brand,
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  isEn
+                                      ? 'Suggested topics to describe'
+                                      : 'Gợi ý nội dung nên mô tả về bé',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: k.inkSoft,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: _SuggestionTopicChip(
+                                  icon: Icons.restaurant_rounded,
+                                  label: isEn ? 'Eating' : 'Ăn uống',
+                                  backgroundColor: k.foodRowTint,
+                                  foregroundColor: k.foodRowText,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: _SuggestionTopicChip(
+                                  icon: Icons.bedtime_rounded,
+                                  label: isEn ? 'Sleeping' : 'Giấc ngủ',
+                                  backgroundColor: k.sleepRowTint,
+                                  foregroundColor: k.sleepRowText,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: _SuggestionTopicChip(
+                                  icon: Icons.sentiment_satisfied_alt_rounded,
+                                  label: isEn ? 'Mood' : 'Tâm trạng',
+                                  backgroundColor: k.okTint,
+                                  foregroundColor: k.ok,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: _SuggestionTopicChip(
+                                  icon: Icons.star_outline_rounded,
+                                  label: isEn ? 'Activities' : 'Hoạt động',
+                                  backgroundColor: k.activityRowTint,
+                                  foregroundColor: k.activityRowText,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+                    if (onContinueAnyway == null)
+                      SizedBox(
+                        width: double.infinity,
+                        height: 48,
+                        child: FilledButton.icon(
+                          onPressed: () {
+                            Navigator.pop(dialogContext);
+                            onRecordAgain();
+                          },
+                          icon: const Icon(Icons.mic_none_rounded, size: 18),
+                          label: Text(isEn ? 'Record again' : 'Ghi âm lại'),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: k.brand,
+                            foregroundColor: Colors.white,
+                            shape: const StadiumBorder(),
+                          ),
+                        ),
+                      )
+                    else
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: () {
+                                Navigator.pop(dialogContext);
+                                onRecordAgain();
+                              },
+                              icon:
+                                  const Icon(Icons.mic_none_rounded, size: 18),
+                              label: Text(isEn ? 'Record again' : 'Ghi âm lại'),
+                              style: OutlinedButton.styleFrom(
+                                minimumSize: const Size(0, 48),
+                                foregroundColor: k.brand,
+                                side: BorderSide(color: k.lineStrong),
+                                shape: const StadiumBorder(),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: FilledButton(
+                              onPressed: () {
+                                Navigator.pop(dialogContext);
+                                onContinueAnyway();
+                              },
+                              style: FilledButton.styleFrom(
+                                minimumSize: const Size(0, 48),
+                                backgroundColor: k.brand,
+                                foregroundColor: Colors.white,
+                                shape: const StadiumBorder(),
+                              ),
+                              child: Text(
+                                isEn ? 'Continue anyway' : 'Vẫn tiếp tục',
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
   }
 
   @override
@@ -571,128 +744,310 @@ class _ProcessingScreenState extends State<ProcessingScreen> {
                     child: ListView(
                       padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
                       children: [
-                        Row(
-                          children: [
-                            SizedBox(
-                              width: 44,
-                              height: 44,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 3,
-                                color: k.brand,
-                                backgroundColor: k.brandTint,
-                              ),
+                        Container(
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            color: k.reviewSurface,
+                            border: Border.all(
+                              color: k.lineStrong.withValues(alpha: 0.7),
                             ),
-                            const SizedBox(width: 14),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(statusText,
-                                      style: TextStyle(
-                                          fontSize: 16,
-                                          fontWeight: FontWeight.w700,
-                                          color: k.ink)),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                      'Hệ thống đang xử lý file ghi âm của bạn.',
-                                      style: TextStyle(
-                                          fontSize: 14, color: k.inkSoft)),
-                                ],
+                            borderRadius: BorderRadius.circular(16),
+                            boxShadow: const [
+                              BoxShadow(
+                                color: Color(0x0D212E2B),
+                                blurRadius: 16,
+                                offset: Offset(0, 4),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 56,
+                                height: 56,
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                  color: k.brandTint,
+                                  shape: BoxShape.circle,
+                                ),
+                                child: isProcessing
+                                    ? Stack(
+                                        alignment: Alignment.center,
+                                        children: [
+                                          SizedBox(
+                                            width: 44,
+                                            height: 44,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 3.5,
+                                              color: k.brand,
+                                              backgroundColor: k.inputBorder,
+                                            ),
+                                          ),
+                                          Icon(
+                                            Icons.auto_awesome_rounded,
+                                            size: 16,
+                                            color: k.brand,
+                                          ),
+                                        ],
+                                      )
+                                    : Container(
+                                        width: 44,
+                                        height: 44,
+                                        alignment: Alignment.center,
+                                        decoration: BoxDecoration(
+                                          shape: BoxShape.circle,
+                                          border: Border.all(
+                                            color: k.lineStrong,
+                                            width: 3,
+                                          ),
+                                        ),
+                                        child: Icon(
+                                          Icons.pause_rounded,
+                                          size: 18,
+                                          color: k.brand,
+                                        ),
+                                      ),
+                              ),
+                              const SizedBox(width: 14),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      statusText,
+                                      style: TextStyle(
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.w700,
+                                        color: k.ink,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      'Hệ thống AI đang trích xuất thông tin từng bé từ bản ghi.',
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        height: 1.45,
+                                        color: k.inkSoft,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                         const SizedBox(height: 14),
                         Container(
                           padding: const EdgeInsets.all(16),
                           decoration: BoxDecoration(
-                            color: const Color(0xFFF9FCFB),
-                            border: Border.all(color: k.lineStrong),
+                            color: k.surface,
+                            border: Border.all(color: k.line),
                             borderRadius: BorderRadius.circular(16),
                             boxShadow: const [
                               BoxShadow(
-                                  color: Color(0x0E212E2B),
-                                  blurRadius: 16,
-                                  offset: Offset(0, 4)),
+                                color: Color(0x0A102737),
+                                blurRadius: 14,
+                                offset: Offset(0, 4),
+                              ),
                             ],
                           ),
                           child: Column(
                             children: [
                               for (var index = 0;
                                   index < steps.length;
-                                  index++) ...[
+                                  index++)
                                 Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Container(
-                                      width: 22,
-                                      height: 22,
-                                      alignment: Alignment.center,
-                                      decoration: BoxDecoration(
-                                        color: index < active
-                                            ? k.ok
-                                            : index == active
-                                                ? k.brandTint
-                                                : k.surfaceSunken,
-                                        shape: BoxShape.circle,
-                                      ),
-                                      child: index < active
-                                          ? const Icon(Icons.check,
-                                              size: 14, color: Colors.white)
-                                          : index == active
-                                              ? Container(
-                                                  width: 8,
-                                                  height: 8,
-                                                  decoration: BoxDecoration(
+                                    SizedBox(
+                                      width: 24,
+                                      child: Column(
+                                        children: [
+                                          Container(
+                                            width: 24,
+                                            height: 24,
+                                            alignment: Alignment.center,
+                                            decoration: BoxDecoration(
+                                              color: index < active
+                                                  ? k.ok
+                                                  : index == active
+                                                      ? k.brandTint
+                                                      : k.surfaceSunken,
+                                              shape: BoxShape.circle,
+                                              border: index == active
+                                                  ? Border.all(
                                                       color: k.brand,
-                                                      shape: BoxShape.circle),
-                                                )
-                                              : null,
+                                                      width: 2,
+                                                    )
+                                                  : index > active
+                                                      ? Border.all(
+                                                          color: k.line,
+                                                          width: 1,
+                                                        )
+                                                      : null,
+                                            ),
+                                            child: index < active
+                                                ? const Icon(
+                                                    Icons.check_rounded,
+                                                    size: 14,
+                                                    color: Colors.white,
+                                                  )
+                                                : index == active
+                                                    ? Container(
+                                                        width: 10,
+                                                        height: 10,
+                                                        decoration:
+                                                            BoxDecoration(
+                                                          color: k.brand,
+                                                          shape:
+                                                              BoxShape.circle,
+                                                        ),
+                                                      )
+                                                    : Container(
+                                                        width: 8,
+                                                        height: 8,
+                                                        decoration:
+                                                            BoxDecoration(
+                                                          color: k.lineStrong,
+                                                          shape:
+                                                              BoxShape.circle,
+                                                        ),
+                                                      ),
+                                          ),
+                                          if (index < steps.length - 1)
+                                            Container(
+                                              width: 2,
+                                              height: 22,
+                                              margin:
+                                                  const EdgeInsets.symmetric(
+                                                vertical: 4,
+                                              ),
+                                              color: index < active
+                                                  ? k.ok.withValues(alpha: 0.35)
+                                                  : index == active
+                                                      ? k.brand.withValues(
+                                                          alpha: 0.45,
+                                                        )
+                                                      : k.line,
+                                            ),
+                                        ],
+                                      ),
                                     ),
                                     const SizedBox(width: 12),
                                     Expanded(
-                                      child: Text(
-                                        steps[index],
-                                        style: TextStyle(
-                                          fontSize: 14,
-                                          fontWeight: index == active
-                                              ? FontWeight.w800
-                                              : FontWeight.w600,
-                                          color: index <= active
-                                              ? k.ink
-                                              : k.inkSoft,
+                                      child: Padding(
+                                        padding: const EdgeInsets.only(top: 2),
+                                        child: Row(
+                                          children: [
+                                            Expanded(
+                                              child: Text(
+                                                steps[index],
+                                                style: TextStyle(
+                                                  fontSize: 13,
+                                                  fontWeight: index == active
+                                                      ? FontWeight.w700
+                                                      : index < active
+                                                          ? FontWeight.w600
+                                                          : FontWeight.w500,
+                                                  color: index <= active
+                                                      ? k.ink
+                                                      : k.inkSoft,
+                                                ),
+                                              ),
+                                            ),
+                                            const SizedBox(width: 8),
+                                            if (index < active)
+                                              Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                  horizontal: 8,
+                                                  vertical: 2,
+                                                ),
+                                                decoration: BoxDecoration(
+                                                  color: k.okTint,
+                                                  borderRadius:
+                                                      BorderRadius.circular(
+                                                          999),
+                                                ),
+                                                child: Text(
+                                                  'Xong',
+                                                  style: TextStyle(
+                                                    fontSize: 12,
+                                                    fontWeight: FontWeight.w600,
+                                                    color: k.ok,
+                                                  ),
+                                                ),
+                                              )
+                                            else if (index == active)
+                                              Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                  horizontal: 8,
+                                                  vertical: 2,
+                                                ),
+                                                decoration: BoxDecoration(
+                                                  color: k.brandTint,
+                                                  borderRadius:
+                                                      BorderRadius.circular(
+                                                          999),
+                                                ),
+                                                child: Text(
+                                                  'Đang chạy',
+                                                  style: TextStyle(
+                                                    fontSize: 12,
+                                                    fontWeight: FontWeight.w700,
+                                                    color: k.brand,
+                                                  ),
+                                                ),
+                                              )
+                                            else
+                                              Text(
+                                                'Chờ',
+                                                style: TextStyle(
+                                                  fontSize: 12,
+                                                  fontWeight: FontWeight.w500,
+                                                  color: k.inkSoft,
+                                                ),
+                                              ),
+                                          ],
                                         ),
                                       ),
                                     ),
                                   ],
                                 ),
-                                if (index < steps.length - 1)
-                                  const SizedBox(height: 14),
-                              ],
                             ],
                           ),
                         ),
                         const SizedBox(height: 12),
                         Container(
                           padding: const EdgeInsets.symmetric(
-                              horizontal: 16, vertical: 14),
+                            horizontal: 14,
+                            vertical: 12,
+                          ),
                           decoration: BoxDecoration(
-                            color: k.brandTint,
+                            color: k.brandTint.withValues(alpha: 0.8),
                             border: Border.all(color: k.lineStrong),
                             borderRadius: BorderRadius.circular(16),
                           ),
                           child: Row(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Icon(Icons.info_outline,
-                                  color: k.brand, size: 22),
+                              Icon(
+                                Icons.info_outline_rounded,
+                                color: k.brand,
+                                size: 20,
+                              ),
                               const SizedBox(width: 10),
                               Expanded(
                                 child: Text(
                                   widget.file == null
-                                      ? 'Vui lòng giữ màn hình này cho đến khi hoàn tất.'
-                                      : 'Đang xử lý file "${widget.file!.name}". Vui lòng giữ màn hình này cho đến khi hoàn tất.',
+                                      ? 'Vui lòng giữ màn hình này mở cho đến khi quá trình phân tích hoàn tất.'
+                                      : 'Đang xử lý file "${widget.file!.name}". Vui lòng giữ màn hình này mở cho đến khi hoàn tất.',
                                   style: TextStyle(
-                                      fontSize: 14, height: 1.4, color: k.ink),
+                                    fontSize: 13,
+                                    height: 1.45,
+                                    color: k.ink,
+                                  ),
                                 ),
                               ),
                             ],
@@ -701,41 +1056,49 @@ class _ProcessingScreenState extends State<ProcessingScreen> {
                       ],
                     ),
                   ),
-                  SafeArea(
-                    top: false,
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            flex: 13,
-                            child: OutlinedButton(
-                              onPressed: () =>
-                                  showBugReportBottomSheet(context),
-                              style: OutlinedButton.styleFrom(
-                                foregroundColor: k.brand,
-                                side: BorderSide(color: k.line),
-                                minimumSize: const Size(0, 48),
-                                shape: const StadiumBorder(),
+                  Container(
+                    decoration: BoxDecoration(
+                      color: k.canvas,
+                      border: Border(
+                        top: BorderSide(color: k.line.withValues(alpha: 0.7)),
+                      ),
+                    ),
+                    child: SafeArea(
+                      top: false,
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              flex: 13,
+                              child: OutlinedButton(
+                                onPressed: () =>
+                                    showBugReportBottomSheet(context),
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: k.brand,
+                                  side: BorderSide(color: k.line),
+                                  minimumSize: const Size(0, 48),
+                                  shape: const StadiumBorder(),
+                                ),
+                                child: const Text('Sự cố'),
                               ),
-                              child: const Text('Sự cố'),
                             ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            flex: 21,
-                            child: FilledButton(
-                              onPressed: widget.onBack,
-                              style: FilledButton.styleFrom(
-                                backgroundColor: k.brand,
-                                foregroundColor: Colors.white,
-                                minimumSize: const Size(0, 48),
-                                shape: const StadiumBorder(),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              flex: 21,
+                              child: FilledButton(
+                                onPressed: widget.onBack,
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: k.brand,
+                                  foregroundColor: Colors.white,
+                                  minimumSize: const Size(0, 48),
+                                  shape: const StadiumBorder(),
+                                ),
+                                child: const Text('Xem lại'),
                               ),
-                              child: const Text('Xem lại'),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -744,6 +1107,49 @@ class _ProcessingScreenState extends State<ProcessingScreen> {
             ),
           );
         },
+      ),
+    );
+  }
+}
+
+class _SuggestionTopicChip extends StatelessWidget {
+  const _SuggestionTopicChip({
+    required this.icon,
+    required this.label,
+    required this.backgroundColor,
+    required this.foregroundColor,
+  });
+
+  final IconData icon;
+  final String label;
+  final Color backgroundColor;
+  final Color foregroundColor;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: backgroundColor,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        children: [
+          Icon(icon, size: 16, color: foregroundColor),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: foregroundColor,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
