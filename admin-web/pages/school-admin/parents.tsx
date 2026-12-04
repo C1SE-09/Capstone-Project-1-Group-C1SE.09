@@ -1534,9 +1534,15 @@ function findMatchingChildren(conStr: string, allChildren: Child[]): { matchedId
           setViewingChild(null);
           const params = new URLSearchParams();
           if (child.class_id) params.set("class", child.class_id);
-          if (child.full_name) params.set("q", child.full_name);
-          const qs = params.toString();
-          router.push(qs ? `/school-admin/health-exam?${qs}` : "/school-admin/health-exam");
+          params.set("child", child.id);
+          router.push(`/school-admin/health-exam?${params.toString()}`);
+        }}
+        onViewParent={(parentId) => {
+          const found = (parents ?? []).find((p) => p.id === parentId);
+          if (found) {
+            setViewingChild(null);
+            setViewingParent(found);
+          }
         }}
       />
 

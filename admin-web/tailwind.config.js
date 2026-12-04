@@ -67,8 +67,7 @@ module.exports = {
       },
       fontFamily: {
         sans: [
-          "var(--font-nunito)",
-          "Nunito",
+          '"Nunito"',
           "-apple-system",
           "BlinkMacSystemFont",
           '"Segoe UI"',

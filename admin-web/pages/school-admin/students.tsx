@@ -11,6 +11,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/router";
 import useSWR from "swr";
 import SchoolAdminLayout from "@/components/SchoolAdminLayout";
+import ParentDetailModal from "@/components/ParentDetailModal";
 import StudentDetailModal from "@/components/StudentDetailModal";
 import {
   ClassFilterSelect,
@@ -384,6 +385,7 @@ export default function SchoolAdminStudentsPage() {
   const [parentSearchQuery, setParentSearchQuery] = useState("");
   const [editing, setEditing] = useState<Child | null>(null);
   const [viewingChild, setViewingChild] = useState<Child | null>(null);
+  const [viewingParent, setViewingParent] = useState<Parent | null>(null);
   const [form, setForm] = useState<FormState>(EMPTY);
   const [saving, setSaving] = useState(false);
   const [confirmDel, setConfirmDel] = useState<Child | null>(null);
@@ -420,8 +422,8 @@ export default function SchoolAdminStudentsPage() {
     ready ? "students" : null,
     () => getChildren(),
     {
-      refreshInterval: drawerOpen || importOpen || !!duplicateAlert || !!viewingChild ? 0 : 30000,
-      revalidateOnFocus: !(drawerOpen || importOpen || !!duplicateAlert || !!viewingChild),
+      refreshInterval: drawerOpen || importOpen || !!duplicateAlert || !!viewingChild || !!viewingParent ? 0 : 30000,
+      revalidateOnFocus: !(drawerOpen || importOpen || !!duplicateAlert || !!viewingChild || !!viewingParent),
     },
   );
 
@@ -2437,9 +2439,47 @@ export default function SchoolAdminStudentsPage() {
           setViewingChild(null);
           const params = new URLSearchParams();
           if (child.class_id) params.set("class", child.class_id);
-          if (child.full_name) params.set("q", child.full_name);
-          const qs = params.toString();
-          router.push(qs ? `/school-admin/health-exam?${qs}` : "/school-admin/health-exam");
+          params.set("child", child.id);
+          router.push(`/school-admin/health-exam?${params.toString()}`);
+        }}
+        onViewParent={(parentId) => {
+          const found = parents.find((p) => p.id === parentId);
+          if (found) {
+            setViewingChild(null);
+            setViewingParent(found);
+            return;
+          }
+          const linked = viewingChild?.parents?.find((p) => p.id === parentId);
+          if (linked) {
+            setViewingChild(null);
+            setViewingParent({
+              id: linked.id,
+              full_name: linked.name,
+              phone: linked.phone,
+              email: linked.email,
+              username: null,
+              status: "active",
+              relationship: linked.relationship,
+              children_summary: viewingChild?.full_name || "",
+              child_id: viewingChild?.id || null,
+              child_ids: viewingChild ? [viewingChild.id] : [],
+              children: [],
+            });
+          }
+        }}
+      />
+
+      <ParentDetailModal
+        parent={viewingParent}
+        allChildren={children ?? []}
+        onClose={() => setViewingParent(null)}
+        onEdit={() => {
+          setViewingParent(null);
+          router.push("/school-admin/parents");
+        }}
+        onViewChild={(child) => {
+          setViewingParent(null);
+          setViewingChild(child);
         }}
       />
 
