@@ -17,6 +17,7 @@ interface StudentDetailModalProps {
   onClose: () => void;
   onEdit: (child: Child) => void;
   onGoToHealthExam: (child: Child) => void;
+  onViewParent?: (parentId: string) => void;
 }
 
 function formatDateDisplay(iso?: string | null): string {
@@ -118,6 +119,7 @@ export default function StudentDetailModal({
   onClose,
   onEdit,
   onGoToHealthExam,
+  onViewParent,
 }: StudentDetailModalProps) {
   const { lang } = useLanguage();
 
@@ -280,23 +282,37 @@ export default function StudentDetailModal({
 
         {/* 3. Phụ huynh liên kết */}
         <section className="space-y-2.5">
-          <h5 className="text-xs font-bold uppercase tracking-wider text-ink-soft flex items-center gap-1.5">
-            <span>👨‍👩‍👧</span>
-            <span>
-              {lang === "en"
-                ? `Linked Parents (${child.parents?.length ?? 0})`
-                : `Phụ huynh liên kết (${child.parents?.length ?? 0})`}
-            </span>
-          </h5>
+          <div className="flex items-center justify-between gap-2">
+            <h5 className="text-xs font-bold uppercase tracking-wider text-ink-soft flex items-center gap-1.5">
+              <span>👨‍👩‍👧</span>
+              <span>
+                {lang === "en"
+                  ? `Linked Parents (${child.parents?.length ?? 0})`
+                  : `Phụ huynh liên kết (${child.parents?.length ?? 0})`}
+              </span>
+            </h5>
+            {child.parents && child.parents.length > 0 && onViewParent && (
+              <span className="text-[11px] text-ink-faint">
+                {lang === "en"
+                  ? "Click a parent to view details"
+                  : "Nhấn vào phụ huynh để xem chi tiết"}
+              </span>
+            )}
+          </div>
           {child.parents && child.parents.length > 0 ? (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               {child.parents.map((p) => (
                 <div
                   key={p.id}
-                  className={`p-3 rounded-control border text-xs space-y-1 ${
+                  onClick={() => onViewParent?.(p.id)}
+                  className={`p-3 rounded-control border text-xs space-y-1 transition-all ${
                     p.is_primary
                       ? "border-[#16665a]/30 bg-[#F4FBF9]"
                       : "border-line bg-white"
+                  } ${
+                    onViewParent
+                      ? "cursor-pointer hover:border-[#16665a]/60 hover:shadow-xs"
+                      : ""
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
@@ -318,19 +334,31 @@ export default function StudentDetailModal({
                     <span>📞 {p.phone || (lang === "en" ? "No phone" : "Chưa có SĐT")}</span>
                     {p.email && <span className="truncate">✉️ {p.email}</span>}
                   </div>
-                  {p.can_pickup && (
-                    <div className="text-[11px] text-[#087F70] font-medium">
-                      ✓ {lang === "en" ? "Authorized for pickup" : "Được phép đón bé"}
+                  {onViewParent && (
+                    <div className="pt-1 text-[11px] font-semibold text-[#16665a]">
+                      {lang === "en" ? "View parent details →" : "Xem chi tiết phụ huynh →"}
                     </div>
                   )}
                 </div>
               ))}
             </div>
           ) : child.parent_name || child.parents_summary ? (
-            <div className="p-3 rounded-control border border-line bg-white text-xs text-ink">
+            <div
+              onClick={() => child.parent_id && onViewParent?.(child.parent_id)}
+              className={`p-3 rounded-control border border-line bg-white text-xs text-ink ${
+                child.parent_id && onViewParent
+                  ? "cursor-pointer hover:border-[#16665a]/60 hover:shadow-xs transition-all"
+                  : ""
+              }`}
+            >
               <div className="font-semibold">{child.parent_name || child.parents_summary}</div>
               {child.parent_phone && (
                 <div className="text-ink-soft mt-0.5">📞 {child.parent_phone}</div>
+              )}
+              {child.parent_id && onViewParent && (
+                <div className="pt-1 text-[11px] font-semibold text-[#16665a]">
+                  {lang === "en" ? "View parent details →" : "Xem chi tiết phụ huynh →"}
+                </div>
               )}
             </div>
           ) : (

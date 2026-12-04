@@ -208,6 +208,7 @@ export default function HealthExamPage() {
   const [classes, setClasses] = useState<SchoolClass[]>([]);
   const [query, setQuery] = useState("");
   const [selectedClassId, setSelectedClassId] = useState("");
+  const [selectedChildId, setSelectedChildId] = useState("");
   const [examDate, setExamDate] = useState("");
   const [toast, setToast] = useState<{ msg: string; tone: "ok" | "bad" | "warn" | "brand" } | null>(null);
 
@@ -238,14 +239,16 @@ export default function HealthExamPage() {
   const [editDate, setEditDate] = useState("");
   const [editBusy, setEditBusy] = useState(false);
 
-  /* ── Đọc bộ lọc lớp & từ khóa tìm kiếm từ URL (vd: shortcut từ trang Học sinh) ── */
+  /* ── Đọc bộ lọc lớp, học sinh & từ khóa tìm kiếm từ URL (vd: shortcut từ trang Học sinh) ── */
   useEffect(() => {
     if (!router.isReady) return;
     const cls = router.query.class;
     if (typeof cls === "string" && cls) setSelectedClassId(cls);
+    const childParam = router.query.child;
+    if (typeof childParam === "string" && childParam) setSelectedChildId(childParam);
     const qParam = router.query.q;
     if (typeof qParam === "string" && qParam) setQuery(qParam);
-  }, [router.isReady, router.query.class, router.query.q]);
+  }, [router.isReady, router.query.class, router.query.child, router.query.q]);
 
   /* ── Auth guard & danh sách lớp ── */
   useEffect(() => {
@@ -300,9 +303,13 @@ export default function HealthExamPage() {
   const records = useMemo(() => data?.records ?? [], [data]);
 
   const filtered = useMemo(() => {
+    let list = records;
+    if (selectedChildId) {
+      list = list.filter((r) => r.child_id === selectedChildId);
+    }
     const q = query.toLowerCase().trim();
-    if (!q) return records;
-    return records.filter(
+    if (!q) return list;
+    return list.filter(
       (r) =>
         r.full_name.toLowerCase().includes(q) ||
         (r.nickname || "").toLowerCase().includes(q) ||
@@ -310,7 +317,7 @@ export default function HealthExamPage() {
         (r.health_category_label || "").toLowerCase().includes(q) ||
         (r.general_conclusion || "").toLowerCase().includes(q)
     );
-  }, [records, query]);
+  }, [records, selectedChildId, query]);
 
   const stats = data?.stats ?? { normal: 0, underweight: 0, overweight: 0 };
 
@@ -963,6 +970,35 @@ export default function HealthExamPage() {
           </button>
         )}
       </div>
+
+      {/* Banner khi đang lọc riêng 1 học sinh từ shortcut */}
+      {selectedChildId && (
+        <div className="mb-3 px-4 py-2.5 rounded-[16px] bg-[#F4FBF9] border border-[#CFE8E2] flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 text-[#16665a]">
+            <span>🎯</span>
+            <span>
+              {lang === "en" ? "Showing health record for:" : "Đang xem sổ sức khỏe của:"}{" "}
+              <strong className="text-ink">
+                {filtered[0]?.full_name ||
+                  records.find((r) => r.child_id === selectedChildId)?.full_name ||
+                  (lang === "en" ? "Selected student" : "Học sinh đã chọn")}
+              </strong>
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedChildId("");
+              const nextQuery = { ...router.query };
+              delete nextQuery.child;
+              router.replace({ pathname: router.pathname, query: nextQuery }, undefined, { shallow: true });
+            }}
+            className="kbtn kbtn-secondary text-xs py-1 px-2.5 h-auto"
+          >
+            {lang === "en" ? "✕ Show all students" : "✕ Xem tất cả học sinh"}
+          </button>
+        </div>
+      )}
 
       {/* ══ Bảng dữ liệu (View / Bulk Edit) ══ */}
       <div className="card overflow-hidden">
