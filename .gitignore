@@ -43,11 +43,8 @@ kinderlog_firebase_service.json
 GEMINI.md
 .agents/
 
-# Chỉ version tài liệu thiết kế Markdown; dataset/binary trong docs vẫn bị bỏ qua.
-/docs/*
-!/docs/design/
-/docs/design/*
-!/docs/design/*.md
+# Bỏ qua toàn bộ thư mục docs trên GitHub (chỉ giữ cục bộ)
+/docs/
 .vercel
 .env*
 node_modules/
