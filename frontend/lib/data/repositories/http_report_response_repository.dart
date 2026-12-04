@@ -129,6 +129,30 @@ class HttpReportResponseRepository {
     }
   }
 
+  Future<ReportResponse> unsendResponse(
+    String responseId, {
+    String? audioUrl,
+  }) async {
+    try {
+      final response = await _dio.post(
+        '/api/report-responses/$responseId/unsend',
+      );
+      final data = response.data as Map<String, dynamic>;
+      final resObj = data['response'] as Map<String, dynamic>;
+      if (audioUrl != null && audioUrl.isNotEmpty) {
+        _audioCache.remove(audioUrl);
+      }
+      return ReportResponse.fromJson(resObj);
+    } on DioException catch (e) {
+      throw ReportResponseException(
+        _formatDioError(e),
+        statusCode: e.response?.statusCode,
+      );
+    } catch (e) {
+      throw ReportResponseException(e.toString());
+    }
+  }
+
   Future<Uint8List> getAttachmentBytes(String urlOrPath) async {
     try {
       final response = await _dio.get<List<int>>(

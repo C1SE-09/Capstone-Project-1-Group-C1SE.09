@@ -63,9 +63,11 @@ def test_migration_merges_existing_heads_into_one_head():
     assert set(migration.down_revision) == {"4d8e9f1a2b3c", "c0b673468361"}
     assert len(scripts.get_heads()) == 1, "Bản ghép phải có một head, không làm mất nhánh health/medicine"
     final = scripts.get_revision(scripts.get_heads()[0])
-    # Head hien tai: migration them am thanh vao phan hoi bao cao (voice chat parent <-> teacher).
-    assert final.revision == "f2a3b4c5d6e7"
-    assert final.down_revision == "e1f2a3b4c5d6"
+    # Head hien tai: migration them is_unsent/unsent_at vao report_response (go tin nhan).
+    assert final.revision == "a3b4c5d6e7f8"
+    assert final.down_revision == "f2a3b4c5d6e7"
+    # Migration ngay ben duoi: migration them am thanh vao phan hoi bao cao (voice chat parent <-> teacher).
+    assert scripts.get_revision("f2a3b4c5d6e7").down_revision == "e1f2a3b4c5d6"
     # Migration ngay ben duoi: migration luu gio tu do tren class_schedule va don 2 slot du.
     custom_schedule = scripts.get_revision("e1f2a3b4c5d6")
     assert custom_schedule.down_revision == "d9f0a1b2c3d4"

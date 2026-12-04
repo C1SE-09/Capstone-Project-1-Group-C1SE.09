@@ -18,6 +18,8 @@ class ReportResponse extends Equatable {
     this.isRead = false,
     this.isResolved = false,
     this.resolvedAt,
+    this.isUnsent = false,
+    this.unsentAt,
     required this.createdAt,
     this.updatedAt,
   });
@@ -38,6 +40,8 @@ class ReportResponse extends Equatable {
   final bool isRead;
   final bool isResolved;
   final DateTime? resolvedAt;
+  final bool isUnsent;
+  final DateTime? unsentAt;
   final DateTime createdAt;
   final DateTime? updatedAt;
 
@@ -69,6 +73,10 @@ class ReportResponse extends Equatable {
       resolvedAt: json['resolved_at'] != null
           ? DateTime.tryParse(json['resolved_at'].toString())
           : null,
+      isUnsent: json['is_unsent'] == true,
+      unsentAt: json['unsent_at'] != null
+          ? DateTime.tryParse(json['unsent_at'].toString())
+          : null,
       createdAt: json['created_at'] != null
           ? (DateTime.tryParse(json['created_at'].toString()) ?? DateTime.now())
           : DateTime.now(),
@@ -95,6 +103,8 @@ class ReportResponse extends Equatable {
         'is_read': isRead,
         'is_resolved': isResolved,
         'resolved_at': resolvedAt?.toIso8601String(),
+        'is_unsent': isUnsent,
+        'unsent_at': unsentAt?.toIso8601String(),
         'created_at': createdAt.toIso8601String(),
         'updated_at': updatedAt?.toIso8601String(),
       };
@@ -116,6 +126,8 @@ class ReportResponse extends Equatable {
     bool? isRead,
     bool? isResolved,
     DateTime? resolvedAt,
+    bool? isUnsent,
+    DateTime? unsentAt,
     DateTime? createdAt,
     DateTime? updatedAt,
   }) {
@@ -136,6 +148,8 @@ class ReportResponse extends Equatable {
       isRead: isRead ?? this.isRead,
       isResolved: isResolved ?? this.isResolved,
       resolvedAt: resolvedAt ?? this.resolvedAt,
+      isUnsent: isUnsent ?? this.isUnsent,
+      unsentAt: unsentAt ?? this.unsentAt,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
     );
@@ -159,6 +173,8 @@ class ReportResponse extends Equatable {
         isRead,
         isResolved,
         resolvedAt,
+        isUnsent,
+        unsentAt,
         createdAt,
         updatedAt,
       ];

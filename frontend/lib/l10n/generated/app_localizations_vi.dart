@@ -2389,14 +2389,16 @@ class AppLocalizationsVi extends AppLocalizations {
   String get searchByChildNameHint => 'Tìm theo tên bé…';
 
   @override
+  String get noReportsMatchFilter =>
+      'Không có báo cáo nào khớp với bộ lọc này.';
+
+  @override
   String get historyEmpty => 'Chưa có báo cáo.';
 
   @override
-  String historyPartial(int count) => 'Chưa tải được báo cáo của $count trẻ.';
-
-  @override
-  String get noReportsMatchFilter =>
-      'Không có báo cáo nào khớp với bộ lọc này.';
+  String historyPartial(int count) {
+    return 'Chưa tải được báo cáo của $count trẻ.';
+  }
 
   @override
   String dailyReportDateRow(Object time) {
@@ -3350,6 +3352,26 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get discussionMarkHandled => 'Đánh dấu đã xử lý';
+
+  @override
+  String get discussionYouUnsentMessage => 'Bạn đã gỡ một tin nhắn';
+
+  @override
+  String get discussionMessageUnsent => 'Tin nhắn đã bị gỡ';
+
+  @override
+  String get discussionUnsendAction => 'Gỡ tin nhắn';
+
+  @override
+  String get discussionUnsendConfirmTitle => 'Gỡ tin nhắn đối với mọi người?';
+
+  @override
+  String get discussionUnsendConfirmBody =>
+      'Tin nhắn này sẽ bị gỡ khỏi cuộc trò chuyện của cả hai bên và không thể khôi phục.';
+
+  @override
+  String get discussionUnsendFailed =>
+      'Không thể gỡ tin nhắn. Vui lòng thử lại sau.';
 
   @override
   String get discussionAttachedImage => 'Ảnh đính kèm';
