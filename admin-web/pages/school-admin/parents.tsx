@@ -5,8 +5,11 @@
  */
 
 import { useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/router";
 import useSWR from "swr";
 import SchoolAdminLayout from "@/components/SchoolAdminLayout";
+import ParentDetailModal from "@/components/ParentDetailModal";
+import StudentDetailModal from "@/components/StudentDetailModal";
 import {
   Drawer,
   FormField,
@@ -122,6 +125,7 @@ function parentHasChildInClass(
 }
 
 export default function SchoolAdminParentsPage() {
+  const router = useRouter();
   const { t, lang } = useLanguage();
   const [ready, setReady] = useState(false);
   const [query, setQuery] = useState("");
@@ -146,6 +150,8 @@ export default function SchoolAdminParentsPage() {
   const [openChildDropdownId, setOpenChildDropdownId] = useState<string | null>(null);
   const [childSearchQuery, setChildSearchQuery] = useState("");
   const [editing, setEditing] = useState<Parent | null>(null);
+  const [viewingParent, setViewingParent] = useState<Parent | null>(null);
+  const [viewingChild, setViewingChild] = useState<Child | null>(null);
   const [form, setForm] = useState<FormState>(EMPTY);
   const [saving, setSaving] = useState(false);
   const [confirmDel, setConfirmDel] = useState<Parent | null>(null);
@@ -975,12 +981,24 @@ function findMatchingChildren(conStr: string, allChildren: Child[]): { matchedId
                       {/* Cột Họ tên: View Mode vs Edit Mode */}
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-2.5 min-w-0">
-                          <div
-                            className="w-8 h-8 flex items-center justify-center rounded-full text-white text-xs font-semibold shrink-0 shadow-2xs"
-                            style={{ background: "#4B6F8C" }}
-                          >
-                            {(rowData.full_name || "P").charAt(0).toUpperCase()}
-                          </div>
+                          {isEditMode ? (
+                            <div
+                              className="w-8 h-8 flex items-center justify-center rounded-full text-white text-xs font-semibold shrink-0 shadow-2xs"
+                              style={{ background: "#4B6F8C" }}
+                            >
+                              {(rowData.full_name || "P").charAt(0).toUpperCase()}
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setViewingParent(p)}
+                              className="w-8 h-8 flex items-center justify-center rounded-full text-white text-xs font-semibold shrink-0 shadow-2xs cursor-pointer transition-transform hover:scale-105 focus:outline-none focus:ring-2 focus:ring-[#4B6F8C]/40"
+                              style={{ background: "#4B6F8C" }}
+                              title={lang === "en" ? "View parent & linked children" : "Xem chi tiết phụ huynh & danh sách con"}
+                            >
+                              {(rowData.full_name || "P").charAt(0).toUpperCase()}
+                            </button>
+                          )}
                           <div className="flex flex-col gap-0.5 flex-1 min-w-0">
                             {isEditMode ? (
                               <>
@@ -1009,14 +1027,19 @@ function findMatchingChildren(conStr: string, allChildren: Child[]): { matchedId
                               </>
                             ) : (
                               <>
-                                <div className="w-full px-2 py-0.5 border border-transparent rounded font-semibold text-slate-800 text-sm truncate">
+                                <button
+                                  type="button"
+                                  onClick={() => setViewingParent(p)}
+                                  className="w-full text-left px-2 py-0.5 border border-transparent rounded font-semibold text-slate-800 hover:text-[#16665a] hover:underline text-sm truncate cursor-pointer transition-colors"
+                                  title={lang === "en" ? "Click to view parent & linked children" : "Nhấn để xem thông tin phụ huynh & danh sách con"}
+                                >
                                   {p.full_name}
                                   {isDirty && (
                                     <span className="ml-1.5 text-[10px] text-amber-700 bg-amber-100 px-1.5 py-0.2 rounded font-normal">
                                       {lang === "en" ? "unsaved" : "chưa lưu"}
                                     </span>
                                   )}
-                                </div>
+                                </button>
                                 <div className="w-full px-2 py-0.5 border border-transparent rounded text-xs text-slate-500 font-normal truncate">
                                   {p.email || "—"}
                                 </div>
@@ -1481,6 +1504,41 @@ function findMatchingChildren(conStr: string, allChildren: Child[]): { matchedId
           </select>
         </FormField>
       </Drawer>
+
+      <ParentDetailModal
+        parent={viewingParent}
+        allChildren={children}
+        onClose={() => setViewingParent(null)}
+        onEdit={(parent) => {
+          setViewingParent(null);
+          openEdit(parent);
+        }}
+        onViewChild={(child) => {
+          setViewingParent(null);
+          setViewingChild(child);
+        }}
+      />
+
+      <StudentDetailModal
+        child={viewingChild}
+        onClose={() => setViewingChild(null)}
+        onEdit={(child) => {
+          setViewingChild(null);
+          router.push(
+            child.class_id
+              ? `/school-admin/students?class=${encodeURIComponent(child.class_id)}`
+              : "/school-admin/students",
+          );
+        }}
+        onGoToHealthExam={(child) => {
+          setViewingChild(null);
+          const params = new URLSearchParams();
+          if (child.class_id) params.set("class", child.class_id);
+          if (child.full_name) params.set("q", child.full_name);
+          const qs = params.toString();
+          router.push(qs ? `/school-admin/health-exam?${qs}` : "/school-admin/health-exam");
+        }}
+      />
 
       <ConfirmDialog
         open={!!confirmDel}

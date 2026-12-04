@@ -32,6 +32,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/router";
 import useSWR from "swr";
 import SchoolAdminLayout from "@/components/SchoolAdminLayout";
 import {
@@ -201,6 +202,7 @@ interface RowEditState {
 }
 
 export default function HealthExamPage() {
+  const router = useRouter();
   const { t, lang } = useLanguage();
   const [ready, setReady] = useState(false);
   const [classes, setClasses] = useState<SchoolClass[]>([]);
@@ -235,6 +237,15 @@ export default function HealthExamPage() {
   const [editConclusion, setEditConclusion] = useState("");
   const [editDate, setEditDate] = useState("");
   const [editBusy, setEditBusy] = useState(false);
+
+  /* ── Đọc bộ lọc lớp & từ khóa tìm kiếm từ URL (vd: shortcut từ trang Học sinh) ── */
+  useEffect(() => {
+    if (!router.isReady) return;
+    const cls = router.query.class;
+    if (typeof cls === "string" && cls) setSelectedClassId(cls);
+    const qParam = router.query.q;
+    if (typeof qParam === "string" && qParam) setQuery(qParam);
+  }, [router.isReady, router.query.class, router.query.q]);
 
   /* ── Auth guard & danh sách lớp ── */
   useEffect(() => {
