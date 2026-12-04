@@ -56,6 +56,7 @@ from app.schemas.report_response import (
     ReportResponseOut,
     ReportResponseResolveRequest,
     ReportResponseResolveResponse,
+    ReportResponseUnsendResponse,
 )
 from app.services import report_response_attachments as attachments
 from app.services.report_response_service import (
@@ -66,6 +67,7 @@ from app.services.report_response_service import (
     mark_all_read,
     set_resolved,
     to_dict,
+    unsend_response,
 )
 from app.tasks.report_response_notifications import (
     notify_parent_report_response_reply,
@@ -479,9 +481,21 @@ def get_report_responses(
     responses = list_responses(db, report_id)
     user_role = role_of(current_user)
     if user_role == "parent":
-        unread = sum(1 for r in responses if r.author_role != ResponseAuthorRole.PARENT.value and not r.is_read)
+        unread = sum(
+            1
+            for r in responses
+            if r.author_role != ResponseAuthorRole.PARENT.value
+            and not r.is_read
+            and not r.is_unsent
+        )
     else:
-        unread = sum(1 for r in responses if r.author_role == ResponseAuthorRole.PARENT.value and not r.is_read)
+        unread = sum(
+            1
+            for r in responses
+            if r.author_role == ResponseAuthorRole.PARENT.value
+            and not r.is_read
+            and not r.is_unsent
+        )
 
     return ReportResponseListResponse(
         daily_report_id=report_id,
@@ -537,6 +551,46 @@ def resolve_report_response(
             if payload.resolved
             else "Đã huỷ đánh dấu xử lý"
         ),
+    )
+
+
+# ===========================================================================
+# 4b) POST /api/report-responses/{response_id}/unsend — gỡ tin nhắn
+# ===========================================================================
+
+
+@router.post(
+    "/{response_id}/unsend",
+    response_model=ReportResponseUnsendResponse,
+    summary="Gỡ tin nhắn đối với mọi người",
+    description=(
+        "Người gửi tự gỡ tin nhắn đã gửi (văn bản, ảnh hoặc tin nhắn thoại) "
+        "với mọi người trong cuộc trò chuyện. Xóa sạch nội dung và tệp đính kèm."
+    ),
+)
+def unsend_report_response(
+    response_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    response = (
+        db.query(ReportResponse)
+        .filter(ReportResponse.response_id == response_id)
+        .first()
+    )
+    if response is None:
+        raise HTTPException(status_code=404, detail="Không tìm thấy phản hồi")
+
+    report = response.daily_report
+    if report is None:
+        raise HTTPException(status_code=404, detail="Không tìm thấy báo cáo")
+
+    _ensure_can_read_report(db, report, current_user)
+
+    updated = unsend_response(db, response=response, actor=current_user)
+    return ReportResponseUnsendResponse(
+        response=ReportResponseOut(**to_dict(updated)),
+        message="Đã gỡ tin nhắn",
     )
 
 

@@ -20,6 +20,7 @@ Quy ước nghiệp vụ
 
 from __future__ import annotations
 
+import logging
 import uuid
 from datetime import UTC, datetime
 from typing import Any
@@ -32,6 +33,9 @@ from app.models.child import Child
 from app.models.report import DailyReport, DailyReportStatus
 from app.models.report_response import ReportResponse, ResponseAuthorRole
 from app.models.user import User
+from app.services import report_response_attachments as attachments
+
+logger = logging.getLogger(__name__)
 
 #: Các trạng thái báo cáo mà phụ huynh đã nhận được → được phản hồi.
 RESPONSIBLE_REPORT_STATUSES = (
@@ -78,6 +82,8 @@ def _author_avatar(response: ReportResponse) -> str | None:
 
 def to_dict(response: ReportResponse) -> dict[str, Any]:
     """Chuyển 1 ReportResponse → dict cho API response."""
+    is_unsent = bool(getattr(response, "is_unsent", False))
+    unsent_at = getattr(response, "unsent_at", None)
     return {
         "response_id": str(response.response_id),
         "daily_report_id": str(response.daily_report_id),
@@ -88,17 +94,19 @@ def to_dict(response: ReportResponse) -> dict[str, Any]:
         "author_role": response.author_role,
         "author_name": _author_name(response),
         "author_avatar_url": _author_avatar(response),
-        "content": response.content,
-        "image_url": response.image_url,
-        "has_image": bool(response.image_url),
-        "audio_url": response.audio_url,
-        "audio_duration": response.audio_duration,
-        "has_audio": bool(response.audio_url),
+        "content": "" if is_unsent else response.content,
+        "image_url": None if is_unsent else response.image_url,
+        "has_image": False if is_unsent else bool(response.image_url),
+        "audio_url": None if is_unsent else response.audio_url,
+        "audio_duration": None if is_unsent else response.audio_duration,
+        "has_audio": False if is_unsent else bool(response.audio_url),
         "is_read": response.is_read,
         "is_resolved": response.is_resolved,
         "resolved_at": (
             response.resolved_at.isoformat() if response.resolved_at else None
         ),
+        "is_unsent": is_unsent,
+        "unsent_at": unsent_at.isoformat() if unsent_at else None,
         "created_at": response.created_at.isoformat() if response.created_at else None,
         "updated_at": response.updated_at.isoformat() if response.updated_at else None,
     }
@@ -150,6 +158,7 @@ def count_unread_from_parent(db: Session, report_id: uuid.UUID) -> int:
             ReportResponse.daily_report_id == report_id,
             ReportResponse.author_role == ResponseAuthorRole.PARENT.value,
             ReportResponse.is_read.is_(False),
+            ReportResponse.is_unsent.is_(False),
         )
         .count()
     )
@@ -260,11 +269,60 @@ def set_resolved(
     resolved: bool,
 ) -> ReportResponse:
     """Đánh dấu (huỷ) phản hồi đã xử lý."""
+    if getattr(response, "is_unsent", False):
+        raise HTTPException(
+            status_code=409,
+            detail="Không thể đánh dấu xử lý cho tin nhắn đã bị gỡ",
+        )
     response.is_resolved = resolved
     response.resolved_at = datetime.now(UTC) if resolved else None
     response.resolved_by_user_id = actor.user_id if resolved else None
     db.commit()
     db.refresh(response)
+    return response
+
+
+def unsend_response(
+    db: Session,
+    *,
+    response: ReportResponse,
+    actor: User,
+) -> ReportResponse:
+    """Gỡ tin nhắn đối với mọi người (chỉ chính người gửi mới được gỡ)."""
+    if response.author_user_id is None or response.author_user_id != actor.user_id:
+        raise HTTPException(
+            status_code=403,
+            detail="Bạn chỉ có thể gỡ tin nhắn do chính mình gửi",
+        )
+
+    if getattr(response, "is_unsent", False):
+        return response
+
+    old_image_url = response.image_url
+    old_audio_url = response.audio_url
+
+    response.is_unsent = True
+    response.unsent_at = datetime.now(UTC)
+    response.content = ""
+    response.image_url = None
+    response.audio_url = None
+    response.audio_duration = None
+    response.is_read = True
+
+    db.commit()
+    db.refresh(response)
+
+    for old_path in (old_image_url, old_audio_url):
+        if old_path:
+            try:
+                attachments.delete_attachment_by_path(old_path)
+            except Exception:
+                logger.warning(
+                    "[report-response-service] Lỗi best-effort khi xoá đính kèm %s",
+                    old_path,
+                    exc_info=True,
+                )
+
     return response
 
 

@@ -2411,9 +2411,15 @@ class AppLocalizationsEn extends AppLocalizations {
   String get historyEmpty => 'No reports yet.';
 
   @override
-  String historyPartial(int count) => count == 1
-      ? 'Could not load reports for one child.'
-      : 'Could not load reports for $count children.';
+  String historyPartial(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count children',
+      one: 'one child',
+    );
+    return 'Could not load reports for $_temp0.';
+  }
 
   @override
   String dailyReportDateRow(Object time) {
@@ -3367,6 +3373,27 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get discussionMarkHandled => 'Mark as resolved';
+
+  @override
+  String get discussionYouUnsentMessage => 'You unsent a message';
+
+  @override
+  String get discussionMessageUnsent => 'This message was unsent';
+
+  @override
+  String get discussionUnsendAction => 'Unsend message';
+
+  @override
+  String get discussionUnsendConfirmTitle =>
+      'Unsend this message for everyone?';
+
+  @override
+  String get discussionUnsendConfirmBody =>
+      'This message will be removed for both sides and cannot be undone.';
+
+  @override
+  String get discussionUnsendFailed =>
+      'Could not unsend message. Please try again.';
 
   @override
   String get discussionAttachedImage => 'Attached image';

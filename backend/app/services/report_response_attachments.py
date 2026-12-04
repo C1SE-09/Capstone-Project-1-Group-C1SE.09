@@ -16,6 +16,7 @@ kiểm tra quyền (giáo viên của lớp / phụ huynh của bé / admin).
 from __future__ import annotations
 
 import io
+import logging
 import uuid
 
 from fastapi import HTTPException
@@ -33,6 +34,8 @@ from app.services.private_medical_attachments import (
     validate_image as validate_image,
     validate_private_image_reference as _validate_reference,
 )
+
+logger = logging.getLogger(__name__)
 
 ATTACHMENT_PREFIX = "/api/report-responses/attachments/"
 AUDIO_PREFIX = "/api/report-responses/audio/"
@@ -186,3 +189,52 @@ def extract_attachment_id(path: str) -> uuid.UUID:
         return uuid.UUID(path.rsplit("/", 1)[1])
     except (ValueError, IndexError):
         raise ValueError("Đường dẫn đính kèm không hợp lệ") from None
+
+
+def delete_attachment_by_path(path: str | None) -> bool:
+    """Xoá tệp đính kèm (ảnh hoặc âm thanh) trên MinIO theo đường dẫn nội bộ (best-effort).
+
+    Trả về True nếu đã xoá hoặc đối tượng không tồn tại; trả về False nếu đường dẫn
+    không hợp lệ hoặc MinIO tạm thời lỗi.
+    """
+    if not path:
+        return False
+
+    if path.startswith(ATTACHMENT_PREFIX):
+        key = path.removeprefix(ATTACHMENT_PREFIX)
+    elif path.startswith(AUDIO_PREFIX):
+        key = path.removeprefix(AUDIO_PREFIX)
+    else:
+        return False
+
+    parts = key.split("/")
+    if len(parts) != 2:
+        return False
+    try:
+        uuid.UUID(parts[0])
+        uuid.UUID(parts[1])
+    except ValueError:
+        return False
+
+    bucket = f"{settings.minio_bucket}{_BUCKET_SUFFIX}"
+    try:
+        storage.minio_client.remove_object(bucket, key)
+        return True
+    except S3Error as exc:
+        if exc.code in {"NoSuchKey", "NoSuchBucket"}:
+            return True
+        logger.warning(
+            "[report-response-attachments] Không thể xoá tệp MinIO %s/%s: %s",
+            bucket,
+            key,
+            exc.code,
+        )
+        return False
+    except Exception:
+        logger.warning(
+            "[report-response-attachments] Lỗi khi xoá tệp MinIO %s/%s",
+            bucket,
+            key,
+            exc_info=True,
+        )
+        return False

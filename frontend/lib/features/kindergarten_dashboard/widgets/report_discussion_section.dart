@@ -67,6 +67,7 @@ class _ReportDiscussionSectionState extends State<ReportDiscussionSection> {
   Uint8List? _selectedImageBytes;
   String? _selectedImageName;
   bool _isVoiceRecording = false;
+  final Set<String> _unsendingIds = {};
 
   @override
   void initState() {
@@ -123,7 +124,8 @@ class _ReportDiscussionSectionState extends State<ReportDiscussionSection> {
     for (var i = 0; i < a.length; i++) {
       if (a[i].responseId != b[i].responseId ||
           a[i].isResolved != b[i].isResolved ||
-          a[i].isRead != b[i].isRead) {
+          a[i].isRead != b[i].isRead ||
+          a[i].isUnsent != b[i].isUnsent) {
         return false;
       }
     }
@@ -387,6 +389,152 @@ class _ReportDiscussionSectionState extends State<ReportDiscussionSection> {
     final h = dt.hour.toString().padLeft(2, '0');
     final m = dt.minute.toString().padLeft(2, '0');
     return '$h:$m';
+  }
+
+  Future<void> _showUnsendActionSheet(ReportResponse msg) async {
+    if (msg.isUnsent || _unsendingIds.contains(msg.responseId)) return;
+    final shouldConfirm = await showModalBottomSheet<bool>(
+      context: context,
+      backgroundColor: context.k.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 36,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: context.k.line,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              const SizedBox(height: 8),
+              ListTile(
+                key: ValueKey('unsend-action-tile-${msg.responseId}'),
+                leading: Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: context.k.badTint,
+                    shape: BoxShape.circle,
+                  ),
+                  alignment: Alignment.center,
+                  child: Icon(Icons.undo_rounded, color: context.k.bad),
+                ),
+                title: Text(
+                  context.l10n?.discussionUnsendAction ?? 'Gỡ tin nhắn',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w600,
+                    fontSize: 14,
+                    color: context.k.bad,
+                  ),
+                ),
+                onTap: () => Navigator.of(ctx).pop(true),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    if (shouldConfirm == true && mounted) {
+      await _confirmAndUnsend(msg);
+    }
+  }
+
+  Future<void> _confirmAndUnsend(ReportResponse msg) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: context.k.surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+        title: Text(
+          context.l10n?.discussionUnsendConfirmTitle ??
+              'Gỡ tin nhắn đối với mọi người?',
+          style: TextStyle(
+            fontSize: 16,
+            fontWeight: FontWeight.w700,
+            color: context.k.ink,
+          ),
+        ),
+        content: Text(
+          context.l10n?.discussionUnsendConfirmBody ??
+              'Tin nhắn này sẽ bị gỡ khỏi cuộc trò chuyện của cả hai bên và không thể khôi phục.',
+          style: TextStyle(
+            fontSize: 13.5,
+            height: 1.45,
+            color: context.k.inkSoft,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: Text(
+              context.l10n?.commonCancel ?? 'Hủy',
+              style: TextStyle(color: context.k.inkSoft),
+            ),
+          ),
+          ElevatedButton(
+            key: ValueKey('confirm-unsend-btn-${msg.responseId}'),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: context.k.bad,
+              foregroundColor: Colors.white,
+              elevation: 0,
+            ),
+            child: Text(
+              context.l10n?.discussionUnsendAction ?? 'Gỡ tin nhắn',
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed == true && mounted) {
+      await _performUnsend(msg);
+    }
+  }
+
+  Future<void> _performUnsend(ReportResponse msg) async {
+    if (_unsendingIds.contains(msg.responseId)) return;
+    setState(() => _unsendingIds.add(msg.responseId));
+
+    try {
+      final updated = await _repo.unsendResponse(
+        msg.responseId,
+        audioUrl: msg.audioUrl,
+      );
+      if (!mounted) return;
+      setState(() {
+        final idx =
+            _responses.indexWhere((r) => r.responseId == msg.responseId);
+        if (idx != -1) {
+          _responses[idx] = updated;
+        }
+        _unsendingIds.remove(msg.responseId);
+      });
+      widget.onDiscussionUpdated?.call();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _unsendingIds.remove(msg.responseId));
+      final friendlyMessage = (e is ReportResponseException &&
+              e.statusCode != null &&
+              e.statusCode! < 500)
+          ? e.message
+          : (context.l10n?.discussionUnsendFailed ??
+              'Không thể gỡ tin nhắn. Vui lòng thử lại sau.');
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(friendlyMessage),
+          backgroundColor: context.k.bad,
+        ),
+      );
+    }
   }
 
   @override
@@ -731,6 +879,8 @@ class _ReportDiscussionSectionState extends State<ReportDiscussionSection> {
             ? (context.l10n?.discussionSentReadByTeacher ?? 'Đã gửi · Cô đã đọc')
             : (context.l10n?.commonSent ?? 'Đã gửi'));
 
+    final isUnsending = _unsendingIds.contains(msg.responseId);
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
@@ -769,76 +919,142 @@ class _ReportDiscussionSectionState extends State<ReportDiscussionSection> {
           ],
         ),
         const SizedBox(height: 6),
-        Container(
-          constraints: const BoxConstraints(maxWidth: 310),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          decoration: BoxDecoration(
-            color: context.k.surface,
-            borderRadius: const BorderRadius.only(
-              topLeft: Radius.circular(16),
-              bottomLeft: Radius.circular(16),
-              bottomRight: Radius.circular(4),
-              topRight: Radius.circular(16),
-            ),
-            border: Border.all(color: context.k.line),
-            boxShadow: const [
-              BoxShadow(
-                color: Color(0x0A000000),
-                blurRadius: 8,
-                offset: Offset(0, 2),
+        if (msg.isUnsent)
+          _buildUnsentBubble(
+            text: context.l10n?.discussionYouUnsentMessage ??
+                'Bạn đã gỡ một tin nhắn',
+            isMe: true,
+          )
+        else ...[
+          _SentMessageHoverRow(
+            responseId: msg.responseId,
+            isBusy: isUnsending,
+            onOpenMenu: () => _showUnsendActionSheet(msg),
+            bubble: GestureDetector(
+              onLongPress: isUnsending ? null : () => _showUnsendActionSheet(msg),
+              child: Opacity(
+                opacity: isUnsending ? 0.55 : 1.0,
+                child: Container(
+                  constraints: const BoxConstraints(maxWidth: 310),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: context.k.surface,
+                    borderRadius: const BorderRadius.only(
+                      topLeft: Radius.circular(16),
+                      bottomLeft: Radius.circular(16),
+                      bottomRight: Radius.circular(4),
+                      topRight: Radius.circular(16),
+                    ),
+                    border: Border.all(color: context.k.line),
+                    boxShadow: const [
+                      BoxShadow(
+                        color: Color(0x0A000000),
+                        blurRadius: 8,
+                        offset: Offset(0, 2),
+                      ),
+                    ],
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (msg.content.isNotEmpty)
+                        Text(
+                          msg.content,
+                          style: TextStyle(
+                            fontSize: 13,
+                            height: 1.45,
+                            color: context.k.ink,
+                          ),
+                        ),
+                      if (msg.hasImage && msg.imageUrl != null) ...[
+                        const SizedBox(height: 8),
+                        AttachmentThumbnailWidget(
+                          url: msg.imageUrl!,
+                          repository: _repo,
+                        ),
+                      ],
+                      if (msg.hasAudio && msg.audioUrl != null) ...[
+                        const SizedBox(height: 8),
+                        VoiceMessageBubbleWidget(
+                          audioUrl: msg.audioUrl!,
+                          durationSeconds: msg.audioDuration,
+                          repository: _repo,
+                          isMe: true,
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
               ),
-            ],
+            ),
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          const SizedBox(height: 4),
+          Row(
+            mainAxisSize: MainAxisSize.min,
             children: [
+              Icon(
+                msg.isRead ? Icons.done_all_rounded : Icons.done_rounded,
+                size: 13,
+                color: msg.isRead ? context.k.brand : context.k.inkSoft,
+              ),
+              const SizedBox(width: 4),
               Text(
-                msg.content,
+                readText,
                 style: TextStyle(
-                  fontSize: 13,
-                  height: 1.45,
-                  color: context.k.ink,
+                  fontSize: 11,
+                  color: context.k.inkSoft,
                 ),
               ),
-              if (msg.hasImage && msg.imageUrl != null) ...[
-                const SizedBox(height: 8),
-                AttachmentThumbnailWidget(
-                  url: msg.imageUrl!,
-                  repository: _repo,
-                ),
-              ],
-              if (msg.hasAudio && msg.audioUrl != null) ...[
-                const SizedBox(height: 8),
-                VoiceMessageBubbleWidget(
-                  audioUrl: msg.audioUrl!,
-                  durationSeconds: msg.audioDuration,
-                  repository: _repo,
-                  isMe: true,
-                ),
-              ],
             ],
           ),
-        ),
-        const SizedBox(height: 4),
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              msg.isRead ? Icons.done_all_rounded : Icons.done_rounded,
-              size: 13,
-              color: msg.isRead ? context.k.brand : context.k.inkSoft,
-            ),
-            const SizedBox(width: 4),
-            Text(
-              readText,
+        ],
+      ],
+    );
+  }
+
+  Widget _buildUnsentBubble({required String text, required bool isMe}) {
+    return Container(
+      constraints: const BoxConstraints(maxWidth: 310),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: context.k.surfaceSunken.withValues(alpha: 0.45),
+        borderRadius: isMe
+            ? const BorderRadius.only(
+                topLeft: Radius.circular(16),
+                bottomLeft: Radius.circular(16),
+                bottomRight: Radius.circular(4),
+                topRight: Radius.circular(16),
+              )
+            : const BorderRadius.only(
+                topLeft: Radius.circular(4),
+                bottomLeft: Radius.circular(16),
+                bottomRight: Radius.circular(16),
+                topRight: Radius.circular(16),
+              ),
+        border: Border.all(color: context.k.line.withValues(alpha: 0.85)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            Icons.block_rounded,
+            size: 14,
+            color: context.k.inkFaint,
+          ),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text(
+              text,
               style: TextStyle(
-                fontSize: 11,
-                color: context.k.inkSoft,
+                fontSize: 12.5,
+                fontStyle: FontStyle.italic,
+                color: context.k.inkFaint,
               ),
             ),
-          ],
-        ),
-      ],
+          ),
+        ],
+      ),
     );
   }
 
@@ -904,107 +1120,124 @@ class _ReportDiscussionSectionState extends State<ReportDiscussionSection> {
           ],
         ),
         const SizedBox(height: 6),
-        Container(
-          constraints: const BoxConstraints(maxWidth: 320),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-          decoration: BoxDecoration(
-            color: msg.isFromTeacher ? context.k.brandTint : context.k.surfaceSunken,
-            borderRadius: const BorderRadius.only(
-              topLeft: Radius.circular(4),
-              bottomLeft: Radius.circular(16),
-              bottomRight: Radius.circular(16),
-              topRight: Radius.circular(16),
-            ),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                msg.content,
-                style: TextStyle(
-                  fontSize: 13,
-                  height: 1.45,
-                  color: context.k.ink,
-                ),
+        if (msg.isUnsent)
+          _buildUnsentBubble(
+            text: context.l10n?.discussionMessageUnsent ??
+                'Tin nhắn đã bị gỡ',
+            isMe: false,
+          )
+        else ...[
+          Container(
+            constraints: const BoxConstraints(maxWidth: 320),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+            decoration: BoxDecoration(
+              color: msg.isFromTeacher
+                  ? context.k.brandTint
+                  : context.k.surfaceSunken,
+              borderRadius: const BorderRadius.only(
+                topLeft: Radius.circular(4),
+                bottomLeft: Radius.circular(16),
+                bottomRight: Radius.circular(16),
+                topRight: Radius.circular(16),
               ),
-              if (msg.hasImage && msg.imageUrl != null) ...[
-                const SizedBox(height: 8),
-                AttachmentThumbnailWidget(
-                  url: msg.imageUrl!,
-                  repository: _repo,
-                ),
-              ],
-              if (msg.hasAudio && msg.audioUrl != null) ...[
-                const SizedBox(height: 8),
-                VoiceMessageBubbleWidget(
-                  audioUrl: msg.audioUrl!,
-                  durationSeconds: msg.audioDuration,
-                  repository: _repo,
-                  isMe: false,
-                ),
-              ],
-              if (msg.isResolved) ...[
-                const SizedBox(height: 8),
-                Align(
-                  alignment: Alignment.bottomRight,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFE8F5E9),
-                      borderRadius: BorderRadius.circular(999),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (msg.content.isNotEmpty)
+                  Text(
+                    msg.content,
+                    style: TextStyle(
+                      fontSize: 13,
+                      height: 1.45,
+                      color: context.k.ink,
                     ),
-                    child: Text(
-                      context.l10n?.discussionAcknowledged ?? '✓ Đã ghi nhận & xử lý',
-                      style: const TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        color: Color(0xFF2E7D32),
+                  ),
+                if (msg.hasImage && msg.imageUrl != null) ...[
+                  const SizedBox(height: 8),
+                  AttachmentThumbnailWidget(
+                    url: msg.imageUrl!,
+                    repository: _repo,
+                  ),
+                ],
+                if (msg.hasAudio && msg.audioUrl != null) ...[
+                  const SizedBox(height: 8),
+                  VoiceMessageBubbleWidget(
+                    audioUrl: msg.audioUrl!,
+                    durationSeconds: msg.audioDuration,
+                    repository: _repo,
+                    isMe: false,
+                  ),
+                ],
+                if (msg.isResolved) ...[
+                  const SizedBox(height: 8),
+                  Align(
+                    alignment: Alignment.bottomRight,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 3.5),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFE8F5E9),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        context.l10n?.discussionAcknowledged ??
+                            '✓ Đã ghi nhận & xử lý',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF2E7D32),
+                        ),
                       ),
                     ),
                   ),
-                ),
-              ],
-            ],
-          ),
-        ),
-        if (widget.isTeacher && !msg.isResolved) ...[
-          const SizedBox(height: 6),
-          InkWell(
-            onTap: () async {
-              try {
-                final updated =
-                    await _repo.resolveResponse(msg.responseId, resolved: true);
-                if (mounted) {
-                  setState(() {
-                    final idx = _responses
-                        .indexWhere((r) => r.responseId == msg.responseId);
-                    if (idx != -1) _responses[idx] = updated;
-                  });
-                  widget.onDiscussionUpdated?.call();
-                }
-              } catch (_) {}
-            },
-            borderRadius: BorderRadius.circular(12),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.check_circle_outline_rounded,
-                      size: 14, color: context.k.brand),
-                  const SizedBox(width: 4),
-                  Text(
-                    context.l10n?.discussionMarkHandled ?? 'Đánh dấu đã xử lý',
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: context.k.brand,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
                 ],
-              ),
+              ],
             ),
           ),
+          if (widget.isTeacher && !msg.isResolved) ...[
+            const SizedBox(height: 6),
+            InkWell(
+              onTap: () async {
+                try {
+                  final updated = await _repo.resolveResponse(
+                    msg.responseId,
+                    resolved: true,
+                  );
+                  if (mounted) {
+                    setState(() {
+                      final idx = _responses
+                          .indexWhere((r) => r.responseId == msg.responseId);
+                      if (idx != -1) _responses[idx] = updated;
+                    });
+                    widget.onDiscussionUpdated?.call();
+                  }
+                } catch (_) {}
+              },
+              borderRadius: BorderRadius.circular(12),
+              child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.check_circle_outline_rounded,
+                        size: 14, color: context.k.brand),
+                    const SizedBox(width: 4),
+                    Text(
+                      context.l10n?.discussionMarkHandled ??
+                          'Đánh dấu đã xử lý',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: context.k.brand,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
         ],
       ],
     );
@@ -1466,7 +1699,7 @@ class _ReportDiscussionBubbleState extends State<ReportDiscussionBubble> {
       final list = await _repo.getResponses(widget.reportId, markRead: false);
       if (!mounted) return;
       final unread = list.where((r) {
-        if (r.isRead) return false;
+        if (r.isRead || r.isUnsent) return false;
         return widget.isTeacher ? r.isFromParent : r.isFromTeacher;
       }).length;
       if (unread != _unreadCount) {
@@ -1688,6 +1921,66 @@ class _ReportDiscussionBubbleState extends State<ReportDiscussionBubble> {
               color: context.k.ink,
             ),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SentMessageHoverRow extends StatefulWidget {
+  const _SentMessageHoverRow({
+    required this.responseId,
+    required this.isBusy,
+    required this.onOpenMenu,
+    required this.bubble,
+  });
+
+  final String responseId;
+  final bool isBusy;
+  final VoidCallback onOpenMenu;
+  final Widget bubble;
+
+  @override
+  State<_SentMessageHoverRow> createState() => _SentMessageHoverRowState();
+}
+
+class _SentMessageHoverRowState extends State<_SentMessageHoverRow> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          AnimatedOpacity(
+            duration: const Duration(milliseconds: 150),
+            opacity: _hovered && !widget.isBusy ? 1.0 : 0.0,
+            child: IgnorePointer(
+              ignoring: !_hovered || widget.isBusy,
+              child: Padding(
+                padding: const EdgeInsets.only(right: 4),
+                child: IconButton(
+                  key: ValueKey('unsend-menu-btn-${widget.responseId}'),
+                  tooltip: context.l10n?.discussionUnsendAction ?? 'Gỡ tin nhắn',
+                  onPressed: widget.onOpenMenu,
+                  padding: EdgeInsets.zero,
+                  constraints:
+                      const BoxConstraints.tightFor(width: 28, height: 28),
+                  icon: Icon(
+                    Icons.more_horiz_rounded,
+                    size: 18,
+                    color: context.k.inkSoft,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Flexible(child: widget.bubble),
         ],
       ),
     );
