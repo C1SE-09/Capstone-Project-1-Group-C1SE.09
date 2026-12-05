@@ -15,6 +15,7 @@ import { useState } from "react";
 import {
   ApiError,
   adminAppLoginRequest,
+  clearToken,
   setStoredAdmin,
   setStoredSchoolAdmin,
   setRefreshToken,
@@ -48,6 +49,7 @@ export default function LoginPage() {
           email: trimmedId.toLowerCase(),
           password,
         });
+        clearToken("schoolAdmin");
         setToken(res.access_token, "adminApp");
         setStoredAdmin(res.admin);
         router.replace("/");
@@ -59,6 +61,7 @@ export default function LoginPage() {
             username: trimmedId,
             password,
           });
+          clearToken("adminApp");
           setToken(res.access_token, "schoolAdmin");
           setRefreshToken(res.refresh_token);
           setSessionId(res.session_id);
