@@ -3,7 +3,7 @@
  * =======================
  * Trang giám sát sức khỏe hạ tầng dành cho Quản trị hệ thống (Admin tổng):
  *   - Nhóm 1: VPS Core (FastAPI, PostgreSQL, Redis, MinIO)
- *   - Nhóm 2: AI & Workers (RunPod GPU PhoWhisper, VPS Celery Worker, Gemini API)
+ *   - Nhóm 2: AI & Workers (RunPod GPU PhoWhisper, VPS Celery Worker, Local PyTorch LSTM)
  *   - Nhóm 3: Dịch vụ ngoài (Firebase FCM, Gmail SMTP)
  * Tự động làm mới mỗi 30 giây + nút làm mới thủ công.
  */
@@ -50,7 +50,7 @@ const GROUPS: { key: string; title: string; subtitle: string }[] = [
   {
     key: "ai_workers",
     title: "AI & Background Workers (RunPod / Celery)",
-    subtitle: "Pipeline nhận dạng giọng nói PhoWhisper GPU và trích xuất báo cáo Gemini",
+    subtitle: "Pipeline nhận dạng giọng nói PhoWhisper GPU và trích xuất báo cáo PyTorch LSTM + Rule-based",
   },
   {
     key: "external",
