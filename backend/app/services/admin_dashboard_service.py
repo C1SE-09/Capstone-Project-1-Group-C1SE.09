@@ -403,21 +403,27 @@ def get_system_health(db: Session) -> SystemHealthStats:
         )
     )
 
-    # 7. AI: Gemini Extraction API
-    gemini_configured = bool((settings.gemini_api_key or "").strip())
+    # 7. AI: Local AI Extraction (PyTorch LSTM + Rule-based Conflict Resolution)
+    extraction_ready = False
+    extraction_detail = "Chưa tải được mô hình trích xuất PyTorch LSTM cục bộ"
+    try:
+        from app.services import extraction_service
+
+        extraction_ready = hasattr(extraction_service, "LSTMClassifier")
+        if extraction_ready:
+            extraction_detail = "Mô hình trích xuất nội bộ (PyTorch LSTM + Rule-based) sẵn sàng"
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Không thể kiểm tra Local AI Extraction: %s", exc)
+
     components.append(
         ServiceHealthItem(
-            key="gemini_api",
-            name="Gemini AI Extraction API",
+            key="local_ai_extraction",
+            name="Local AI Extraction (PyTorch LSTM)",
             group="ai_workers",
-            status="healthy" if gemini_configured else "degraded",
+            status="healthy" if extraction_ready else "degraded",
             latency_ms=None,
-            detail=(
-                "Đã cấu hình API Key trích xuất báo cáo tự động"
-                if gemini_configured
-                else "Chưa cấu hình GEMINI_API_KEY trên máy chủ"
-            ),
-            meta={"configured": gemini_configured},
+            detail=extraction_detail,
+            meta={"engine": "PyTorch LSTM + Rule-based", "ready": extraction_ready},
         )
     )
 

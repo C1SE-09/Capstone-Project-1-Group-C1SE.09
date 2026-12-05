@@ -27,9 +27,6 @@ class Settings(BaseSettings):
         "http://127.0.0.1:3001"
     )
 
-    # AI (optional until sprint 2)
-    gemini_api_key: str = ""
-
     # Firebase Cloud Messaging (push notification) — đường dẫn service account JSON
     firebase_credentials_path: str = ""
 

@@ -91,7 +91,7 @@ class VoiceRecordStatus(str, enum.Enum):
     """Processing lifecycle of a VoiceRecord.
 
     PENDING     – audio uploaded, waiting to be processed by the AI pipeline.
-    PROCESSING  – Gemini / STT pipeline is currently transcribing.
+    PROCESSING  – PhoWhisper STT & AI extraction pipeline is currently processing.
     COMPLETED   – transcription ready; DailyReport may have been generated.
     FAILED      – processing failed (see ``error_message`` column).
     """
@@ -353,8 +353,8 @@ class VoiceRecord(Base, TimestampMixin):
 
     A teacher records a voice note describing a child's day.  The audio file
     is stored in object storage (S3-compatible) and its URL is persisted here.
-    An asynchronous Celery task picks up PENDING records, calls the Gemini
-    Speech-to-Text pipeline, and writes the transcription back before
+    An asynchronous Celery task picks up PENDING records, calls the PhoWhisper
+    Speech-to-Text & local AI extraction pipeline, and writes the transcription back before
     creating/updating the corresponding DailyReport.
 
     Columns
