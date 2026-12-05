@@ -39,15 +39,15 @@ export default function DashboardPage() {
   const [tokenReady, setTokenReady] = useState(false);
 
   useEffect(() => {
+    if (getToken("adminApp")) {
+      setTokenReady(true);
+      return;
+    }
     if (getToken("schoolAdmin")) {
       router.replace("/school-admin");
       return;
     }
-    if (!getToken("adminApp")) {
-      router.replace("/login");
-    } else {
-      setTokenReady(true);
-    }
+    router.replace("/login");
   }, [router]);
 
   const { data: stats, error } = useSWR<Stats>(

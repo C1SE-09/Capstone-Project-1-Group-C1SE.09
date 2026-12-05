@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import logging
+import os
+import socket
+import time
 from datetime import UTC, date, datetime, timedelta
 
 import redis
-from app.config import settings
+from app.config import get_today, settings
 from app.models.child import Child, Parent
 from app.models.report import (
     DailyReport,
@@ -17,13 +20,13 @@ from app.schemas.admin_dashboard import (
     AdminOverviewStats,
     ClassProgressStat,
     ReportTrendItem,
+    ServiceHealthItem,
     SystemHealthStats,
     VoiceRecordStats,
 )
 from sqlalchemy import Date, cast, func, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
-from app.config import get_today
 
 logger = logging.getLogger(__name__)
 
@@ -204,28 +207,271 @@ def get_voice_record_stats(db: Session) -> VoiceRecordStats:
     )
 
 
+def _check_tcp_endpoint(host: str, port: int, timeout: float = 1.5) -> tuple[bool, float]:
+    """Kiểm tra kết nối TCP tới host:port và trả về (is_ok, latency_ms)."""
+    start = time.perf_counter()
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            latency = round((time.perf_counter() - start) * 1000, 1)
+            return True, latency
+    except OSError:
+        latency = round((time.perf_counter() - start) * 1000, 1)
+        return False, latency
+
+
 def get_system_health(db: Session) -> SystemHealthStats:
-    """Kiểm tra tình trạng hoạt động của PostgreSQL và Redis."""
-    # Kiểm tra Database
+    """Kiểm tra toàn diện sức khỏe hạ tầng VPS, RunPod GPU, AI và dịch vụ ngoài."""
+    components: list[ServiceHealthItem] = []
+
+    # 1. VPS Core: FastAPI Backend
+    components.append(
+        ServiceHealthItem(
+            key="vps_api",
+            name="FastAPI Backend (VPS)",
+            group="vps",
+            status="healthy",
+            latency_ms=0.0,
+            detail="Máy chủ API đang hoạt động bình thường",
+            meta={"environment": settings.environment},
+        )
+    )
+
+    # 2. VPS Core: PostgreSQL
     db_status = "healthy"
+    db_detail = "Kết nối PostgreSQL ổn định"
+    t0 = time.perf_counter()
     try:
         db.execute(text("SELECT 1"))
+        db_latency = round((time.perf_counter() - t0) * 1000, 1)
     except SQLAlchemyError as e:
-        logger.error(f"Lỗi kiểm tra Database health: {e}")
+        logger.error("Lỗi kiểm tra Database health: %s", e)
         db_status = "error"
+        db_detail = "Không thể kết nối tới cơ sở dữ liệu PostgreSQL"
+        db_latency = round((time.perf_counter() - t0) * 1000, 1)
 
-    # Kiểm tra Redis
+    components.append(
+        ServiceHealthItem(
+            key="postgres",
+            name="PostgreSQL Database",
+            group="vps",
+            status=db_status,
+            latency_ms=db_latency,
+            detail=db_detail,
+        )
+    )
+
+    # 3. VPS Core: Redis Cache & Broker
     redis_status = "healthy"
+    redis_detail = "Redis Cache & Celery Broker hoạt động tốt"
+    audio_queue_len = 0
+    notif_queue_len = 0
+    t0 = time.perf_counter()
     try:
-        r = redis.from_url(settings.redis_url, socket_timeout=2)
+        r = redis.from_url(settings.redis_url, socket_timeout=2, socket_connect_timeout=2)
         r.ping()
+        redis_latency = round((time.perf_counter() - t0) * 1000, 1)
+        audio_queue_len = int(r.llen("audio") or 0)
+        notif_queue_len = int(r.llen("notifications") or 0)
     except redis.RedisError as e:
-        logger.error(f"Lỗi kiểm tra Redis health: {e}")
+        logger.error("Lỗi kiểm tra Redis health: %s", e)
         redis_status = "error"
+        redis_detail = "Không thể kết nối tới máy chủ Redis"
+        redis_latency = round((time.perf_counter() - t0) * 1000, 1)
+
+    components.append(
+        ServiceHealthItem(
+            key="redis",
+            name="Redis Cache & Broker",
+            group="vps",
+            status=redis_status,
+            latency_ms=redis_latency,
+            detail=redis_detail,
+            meta={"audio_queue": audio_queue_len, "notifications_queue": notif_queue_len},
+        )
+    )
+
+    # 4. VPS Core: MinIO Object Storage
+    minio_ep = (settings.minio_endpoint or "localhost:9000").replace("http://", "").replace("https://", "")
+    minio_host, _, minio_port_str = minio_ep.partition(":")
+    minio_port = int(minio_port_str) if minio_port_str.isdigit() else (443 if settings.minio_secure else 9000)
+    minio_ok, minio_latency = _check_tcp_endpoint(minio_host, minio_port, timeout=1.5)
+    components.append(
+        ServiceHealthItem(
+            key="minio",
+            name="MinIO Object Storage",
+            group="vps",
+            status="healthy" if minio_ok else "error",
+            latency_ms=minio_latency,
+            detail=(
+                f"Lưu trữ media sẵn sàng (bucket: {settings.minio_bucket})"
+                if minio_ok
+                else "Không thể kết nối tới MinIO Storage trên VPS"
+            ),
+            meta={"endpoint": settings.minio_endpoint, "bucket": settings.minio_bucket},
+        )
+    )
+
+    # 5 & 6. AI & Workers: Inspect Celery workers (RunPod GPU queue 'audio' & VPS Worker queue 'notifications')
+    audio_workers: list[str] = []
+    vps_workers: list[str] = []
+    inspect_ok = False
+    inspect_latency: float | None = None
+    if redis_status == "healthy":
+        t0 = time.perf_counter()
+        try:
+            from app.tasks.celery_app import celery_app
+
+            active_queues = celery_app.control.inspect(timeout=1.5).active_queues() or {}
+            inspect_latency = round((time.perf_counter() - t0) * 1000, 1)
+            inspect_ok = True
+            for worker_name, queues in active_queues.items():
+                q_names = {q.get("name", "") for q in (queues or [])}
+                if "audio" in q_names:
+                    audio_workers.append(worker_name)
+                if "notifications" in q_names or "default" in q_names or "celery" in q_names:
+                    vps_workers.append(worker_name)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Không thể inspect Celery workers: %s", exc)
+            inspect_latency = round((time.perf_counter() - t0) * 1000, 1)
+
+    pending_audio_db = 0
+    if db_status == "healthy":
+        try:
+            pending_audio_db = (
+                db.query(func.count(VoiceRecord.voice_record_id))
+                .filter(
+                    VoiceRecord.status.in_(
+                        [VoiceRecordStatus.PENDING, VoiceRecordStatus.PROCESSING]
+                    )
+                )
+                .scalar()
+                or 0
+            )
+        except SQLAlchemyError:
+            pending_audio_db = 0
+
+    if audio_workers:
+        runpod_status = "healthy"
+        runpod_detail = f"RunPod GPU online ({len(audio_workers)} worker nhận queue audio)"
+    elif not inspect_ok:
+        runpod_status = "error"
+        runpod_detail = "Không thể kiểm tra trạng thái RunPod (Broker gián đoạn)"
+    elif audio_queue_len > 0 or pending_audio_db > 0:
+        runpod_status = "error"
+        runpod_detail = (
+            f"RunPod GPU đang offline — còn {max(audio_queue_len, pending_audio_db)} bản ghi đang chờ xử lý"
+        )
+    else:
+        runpod_status = "degraded"
+        runpod_detail = "RunPod GPU đang tắt / chế độ chờ (không có bản ghi tồn đọng)"
+
+    components.append(
+        ServiceHealthItem(
+            key="runpod_stt",
+            name="RunPod GPU Worker (PhoWhisper STT)",
+            group="ai_workers",
+            status=runpod_status,
+            latency_ms=inspect_latency,
+            detail=runpod_detail,
+            meta={
+                "workers": len(audio_workers),
+                "queue_depth": audio_queue_len,
+                "pending_records": pending_audio_db,
+            },
+        )
+    )
+
+    if vps_workers:
+        vps_w_status = "healthy"
+        vps_w_detail = f"Đang chạy ({len(vps_workers)} worker xử lý thông báo & tác vụ nền)"
+    elif not inspect_ok:
+        vps_w_status = "error"
+        vps_w_detail = "Không thể kiểm tra VPS Worker"
+    else:
+        vps_w_status = "degraded"
+        vps_w_detail = "Không phát hiện Celery Worker hoạt động trên VPS"
+
+    components.append(
+        ServiceHealthItem(
+            key="vps_worker",
+            name="VPS Celery Worker (Notifications)",
+            group="ai_workers",
+            status=vps_w_status,
+            latency_ms=inspect_latency,
+            detail=vps_w_detail,
+            meta={"workers": len(vps_workers), "queue_depth": notif_queue_len},
+        )
+    )
+
+    # 7. AI: Gemini Extraction API
+    gemini_configured = bool((settings.gemini_api_key or "").strip())
+    components.append(
+        ServiceHealthItem(
+            key="gemini_api",
+            name="Gemini AI Extraction API",
+            group="ai_workers",
+            status="healthy" if gemini_configured else "degraded",
+            latency_ms=None,
+            detail=(
+                "Đã cấu hình API Key trích xuất báo cáo tự động"
+                if gemini_configured
+                else "Chưa cấu hình GEMINI_API_KEY trên máy chủ"
+            ),
+            meta={"configured": gemini_configured},
+        )
+    )
+
+    # 8. External: Firebase Cloud Messaging (FCM)
+    fcm_path = (settings.firebase_credentials_path or "").strip()
+    fcm_ok = bool(fcm_path) and os.path.exists(fcm_path)
+    components.append(
+        ServiceHealthItem(
+            key="firebase_fcm",
+            name="Firebase Cloud Messaging (FCM)",
+            group="external",
+            status="healthy" if fcm_ok else "degraded",
+            latency_ms=None,
+            detail=(
+                "Sẵn sàng gửi thông báo đẩy tới ứng dụng di động"
+                if fcm_ok
+                else "Chưa cấu hình hoặc thiếu tệp credentials Firebase"
+            ),
+            meta={"configured": fcm_ok},
+        )
+    )
+
+    # 9. External: Gmail SMTP
+    smtp_configured = bool((settings.smtp_username or "").strip() and (settings.smtp_password or "").strip())
+    components.append(
+        ServiceHealthItem(
+            key="gmail_smtp",
+            name="Gmail SMTP (Email OTP)",
+            group="external",
+            status="healthy" if smtp_configured else "degraded",
+            latency_ms=None,
+            detail=(
+                f"Đã cấu hình gửi email OTP qua {settings.smtp_host}:{settings.smtp_port}"
+                if smtp_configured
+                else "Chưa cấu hình tài khoản Gmail SMTP"
+            ),
+            meta={"host": settings.smtp_host, "port": settings.smtp_port, "configured": smtp_configured},
+        )
+    )
+
+    # Compute overall status
+    statuses = {c.status for c in components}
+    if "error" in statuses:
+        overall = "error"
+    elif "degraded" in statuses:
+        overall = "degraded"
+    else:
+        overall = "healthy"
 
     return SystemHealthStats(
+        overall_status=overall,
         database_status=db_status,
         redis_status=redis_status,
         api_status="healthy",
         server_time=datetime.now(UTC),
+        components=components,
     )
