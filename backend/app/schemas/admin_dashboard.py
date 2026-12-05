@@ -54,10 +54,30 @@ class VoiceRecordStats(BaseModel):
     total_duration_seconds: float = Field(..., description="Tổng thời lượng ghi âm (giây)")
 
 
+class ServiceHealthItem(BaseModel):
+    """Trạng thái chi tiết của một thành phần hạ tầng / dịch vụ."""
+
+    key: str = Field(..., description="Mã định danh dịch vụ (vd: vps_api, postgres, runpod_stt)")
+    name: str = Field(..., description="Tên hiển thị của dịch vụ")
+    group: str = Field(..., description="Nhóm hiển thị: vps | ai_workers | external")
+    status: str = Field(..., description="Trạng thái: healthy | degraded | error")
+    latency_ms: float | None = Field(None, description="Độ trễ phản hồi (ms) nếu đo được")
+    detail: str = Field(..., description="Mô tả ngắn gọn trạng thái hiện tại")
+    meta: dict[str, str | int | float | bool | None] = Field(
+        default_factory=dict,
+        description="Thông tin bổ sung (queue_depth, workers, endpoint...)",
+    )
+
+
 class SystemHealthStats(BaseModel):
     """Thông tin trạng thái hoạt động của các dịch vụ hạ tầng."""
 
+    overall_status: str = Field("healthy", description="Trạng thái tổng thể: healthy | degraded | error")
     database_status: str = Field(..., description="Trạng thái kết nối PostgreSQL (healthy / error)")
     redis_status: str = Field(..., description="Trạng thái kết nối Redis (healthy / error)")
     api_status: str = Field("healthy", description="Trạng thái FastAPI server")
     server_time: datetime = Field(..., description="Thời gian hiện tại của hệ thống")
+    components: list[ServiceHealthItem] = Field(
+        default_factory=list,
+        description="Danh sách chi tiết từng thành phần VPS, RunPod, AI và dịch vụ ngoài",
+    )

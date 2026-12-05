@@ -577,3 +577,33 @@ export async function adminAppLoginRequest(payload: {
     auth: false,
   });
 }
+
+// ═══════════════════════════════════════════════════════════════════════════
+//  SYSTEM HEALTH (Admin tổng — VPS, RunPod, AI & External Services)
+// ═══════════════════════════════════════════════════════════════════════════
+
+export interface ServiceHealthItem {
+  key: string;
+  name: string;
+  group: "vps" | "ai_workers" | "external" | string;
+  status: "healthy" | "degraded" | "error" | string;
+  latency_ms?: number | null;
+  detail: string;
+  meta?: Record<string, string | number | boolean | null>;
+}
+
+export interface SystemHealthResponse {
+  overall_status: "healthy" | "degraded" | "error" | string;
+  database_status: string;
+  redis_status: string;
+  api_status: string;
+  server_time: string;
+  components: ServiceHealthItem[];
+}
+
+export async function fetchSystemHealthOverview(): Promise<SystemHealthResponse> {
+  return apiFetch<SystemHealthResponse>(
+    "/api/admin/dashboard/system-health-overview",
+    { account: "adminApp" }
+  );
+}

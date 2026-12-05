@@ -3,8 +3,10 @@ from __future__ import annotations
 import logging
 from datetime import date
 
+from app.core.admin_security import require_admin
 from app.core.database import get_db
 from app.core.security import get_current_user
+from app.models.admin_user import AdminUser
 from app.models.user import User, UserRole
 from app.schemas.admin_dashboard import (
     AdminOverviewStats,
@@ -103,5 +105,18 @@ def get_system_health(
     db: Session = Depends(get_db),
     _: User | None = Depends(check_admin_access),
 ) -> SystemHealthStats:
-    """Kiểm tra tình trạng kết nối trực tiếp đến PostgreSQL và Redis."""
+    """Kiểm tra tình trạng kết nối trực tiếp đến PostgreSQL, Redis, MinIO, RunPod và dịch vụ ngoài."""
+    return admin_dashboard_service.get_system_health(db)
+
+
+@router.get(
+    "/system-health-overview",
+    response_model=SystemHealthStats,
+    summary="Trạng thái sức khỏe hạ tầng cho Admin tổng (VPS, RunPod, AI, Dịch vụ ngoài)",
+)
+def get_system_health_overview(
+    db: Session = Depends(get_db),
+    _: AdminUser = Depends(require_admin),
+) -> SystemHealthStats:
+    """Endpoint dành riêng cho tài khoản Admin tổng (admin_app) kiểm tra toàn bộ hạ tầng."""
     return admin_dashboard_service.get_system_health(db)

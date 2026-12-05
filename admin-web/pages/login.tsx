@@ -43,40 +43,15 @@ export default function LoginPage() {
       const isEmail = trimmedId.includes("@");
 
       if (isEmail) {
-        // Ưu tiên 1: Đăng nhập Web Admin (Dev Team / Bug Reports)
-        try {
-          const res = await adminAppLoginRequest({
-            email: trimmedId.toLowerCase(),
-            password,
-          });
-          setToken(res.access_token, "adminApp");
-          setStoredAdmin(res.admin);
-          router.replace("/");
-          return;
-        } catch (adminErr) {
-          // Fallback thử School Admin
-          try {
-            const res = await schoolAdminLoginRequest({
-              username: trimmedId,
-              password,
-            });
-            setToken(res.access_token, "schoolAdmin");
-            setRefreshToken(res.refresh_token);
-            setSessionId(res.session_id);
-            setStoredSchoolAdmin({
-              user_id: res.user_id,
-              username: res.username,
-              full_name: res.full_name || res.username,
-              role: "admin",
-              school_id: res.school_id ?? null,
-              school_name: res.school_name ?? null,
-            });
-            router.replace("/school-admin");
-            return;
-          } catch {
-            throw adminErr;
-          }
-        }
+        // Tài khoản dạng email (@) CHỈ đăng nhập Web Admin tổng (không fallback sang Admin trường)
+        const res = await adminAppLoginRequest({
+          email: trimmedId.toLowerCase(),
+          password,
+        });
+        setToken(res.access_token, "adminApp");
+        setStoredAdmin(res.admin);
+        router.replace("/");
+        return;
       } else {
         // Ưu tiên 2: Đăng nhập School Admin (Quản trị trường)
         try {
