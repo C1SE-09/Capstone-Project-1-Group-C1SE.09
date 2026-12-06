@@ -1,0 +1,138 @@
+name: Seed Demo Data to VPS
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Chế độ chạy (reset = xóa sạch data cũ & nạp lại từ đầu; upsert = giữ data cũ & bổ sung; dry-run = chỉ kiểm tra)"
+        type: choice
+        required: true
+        default: "reset"
+        options:
+          - reset
+          - upsert
+          - dry-run
+      confirm:
+        description: "Gõ chính xác chữ SEED để xác nhận chạy trên VPS"
+        type: string
+        required: true
+        default: ""
+
+jobs:
+  seed-vps:
+    name: Backup DB & Seed Demo Data on VPS
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Validate confirmation input
+        run: |
+          if [ "${{ github.event.inputs.confirm }}" != "SEED" ]; then
+            echo "❌ Bạn cần gõ chính xác chữ 'SEED' vào ô xác nhận trước khi chạy trên VPS."
+            exit 1
+          fi
+          echo "✅ Xác nhận hợp lệ. Chế độ: ${{ github.event.inputs.mode }}"
+
+      - name: SSH and Seed Demo Data on VPS
+        uses: appleboy/ssh-action@v1.0.3
+        env:
+          SEED_MODE: ${{ github.event.inputs.mode }}
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USERNAME }}
+          password: ${{ secrets.VPS_PASSWORD }}
+          port: ${{ secrets.VPS_PORT || 22 }}
+          envs: SEED_MODE
+          script: |
+            set -e
+
+            echo "🔍 Đang tìm thư mục dự án trên VPS..."
+            PROJECT_DIR=""
+            for candidate in \
+              "/var/www/kinderlog" \
+              "$HOME/kinderlog" \
+              "/root/kinderlog" \
+              "$HOME/Capstone-Project-1-Group-C1SE.09" \
+              "/root/Capstone-Project-1-Group-C1SE.09" \
+              "/var/www/Capstone-Project-1-Group-C1SE.09"; do
+              if [ -d "$candidate" ] && [ -f "$candidate/docker-compose.yml" ]; then
+                PROJECT_DIR="$candidate"
+                break
+              fi
+            done
+
+            if [ -z "$PROJECT_DIR" ]; then
+              API_CID=$(docker ps -q --filter "name=api" 2>/dev/null | head -n 1)
+              if [ -n "$API_CID" ]; then
+                MOUNT_SRC=$(docker inspect --format '{{ range .Mounts }}{{ if or (eq .Destination "/app") (eq .Destination "/app/backend") }}{{ .Source }}{{ end }}{{ end }}' "$API_CID" 2>/dev/null || true)
+                if [ -n "$MOUNT_SRC" ]; then
+                  if [ -f "$MOUNT_SRC/docker-compose.yml" ]; then
+                    PROJECT_DIR="$MOUNT_SRC"
+                  elif [ -f "$(dirname "$MOUNT_SRC")/docker-compose.yml" ]; then
+                    PROJECT_DIR="$(dirname "$MOUNT_SRC")"
+                  fi
+                fi
+              fi
+            fi
+
+            if [ -z "$PROJECT_DIR" ]; then
+              PROJECT_DIR=$(find /root /home /var/www /opt -maxdepth 4 -name "docker-compose.yml" 2>/dev/null | head -n 1 | xargs -r dirname)
+            fi
+
+            if [ -z "$PROJECT_DIR" ] || [ ! -d "$PROJECT_DIR" ]; then
+              echo "❌ Không tìm thấy thư mục dự án trên VPS!"
+              exit 1
+            fi
+
+            echo "📁 Thư mục dự án: $PROJECT_DIR"
+            cd "$PROJECT_DIR"
+
+            if [ ! -f "backend/scripts/seed_demo.py" ]; then
+              echo "❌ Chưa thấy file backend/scripts/seed_demo.py trên VPS!"
+              echo "👉 Hãy push code lên nhánh develop/main và chờ workflow 'Deploy to VPS' chạy xong trước."
+              exit 1
+            fi
+
+            echo "📦 Đảm bảo Alembic migration đang ở bản mới nhất..."
+            docker compose exec -T api alembic upgrade heads
+
+            if [ "$SEED_MODE" != "dry-run" ]; then
+              BACKUP_DIR="$HOME/kinderlog_backups"
+              mkdir -p "$BACKUP_DIR"
+              BACKUP_FILE="$BACKUP_DIR/backup_before_seed_$(date +%Y%m%d_%H%M%S).sql"
+              echo "💾 Đang backup database hiện tại ra: $BACKUP_FILE"
+              docker compose exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB"' > "$BACKUP_FILE"
+              echo "✅ Backup thành công: $BACKUP_FILE"
+            fi
+
+            echo "🌱 Đang chạy scripts.seed_demo (chế độ: $SEED_MODE)..."
+            if [ "$SEED_MODE" = "dry-run" ]; then
+              docker compose exec -T api python -m scripts.seed_demo --dry-run
+            elif [ "$SEED_MODE" = "upsert" ]; then
+              docker compose exec -T api python -m scripts.seed_demo
+            elif [ "$SEED_MODE" = "reset" ]; then
+              docker compose exec -T api python -m scripts.seed_demo --reset --yes
+            else
+              echo "❌ Chế độ không hợp lệ: $SEED_MODE"
+              exit 1
+            fi
+
+            if [ "$SEED_MODE" != "dry-run" ]; then
+              echo "📊 Kiểm tra số lượng bản ghi trong PostgreSQL:"
+              docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "
+                SELECT '\''school'\'' AS table_name, count(*) AS row_count FROM school
+                UNION ALL SELECT '\''class'\'', count(*) FROM class
+                UNION ALL SELECT '\''teacher'\'', count(*) FROM teacher
+                UNION ALL SELECT '\''parent'\'', count(*) FROM parent
+                UNION ALL SELECT '\''child'\'', count(*) FROM child
+                UNION ALL SELECT '\''daily_report'\'', count(*) FROM daily_report
+                UNION ALL SELECT '\''attendance_record'\'', count(*) FROM attendance_record
+                UNION ALL SELECT '\''leave_request'\'', count(*) FROM leave_request
+                UNION ALL SELECT '\''health_examinations'\'', count(*) FROM health_examinations
+                UNION ALL SELECT '\''bug_report'\'', count(*) FROM bug_report
+                UNION ALL SELECT '\''admin_user'\'', count(*) FROM admin_user
+                ORDER BY table_name;
+              "'
+            fi
+
+            echo "✅ Hoàn tất nạp dữ liệu demo trên VPS!"
+
