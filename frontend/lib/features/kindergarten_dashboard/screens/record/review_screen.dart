@@ -585,10 +585,11 @@ class _ReviewScreenState extends State<ReviewScreen> {
 
       if (kind == 'classwide') {
         for (final childItem in items) {
+          if (!mounted) return;
           if (childItem.kind != ObservationKind.classwide &&
               childItem.decision == ObservationDecision.approved &&
               childItem.id != item.id) {
-            _approveItem(childItem);
+            await _approveItem(childItem);
           }
         }
       }
@@ -1025,13 +1026,15 @@ class _ReviewScreenState extends State<ReviewScreen> {
             ? widget.className
             : 'Lớp ${widget.className}');
     if (isDone) {
-      final classwideItems =
-          items.where((item) => item.kind == ObservationKind.classwide).toList();
-      final classwideDraftIds = classwideItems.length == 1
-          ? approvedDraftIds[classwideItems.single.id] ?? const <String>[]
-          : const <String>[];
-      if (classwideItems.length == 1 &&
-          classwideItems.single.decision == ObservationDecision.approved &&
+      final approvedClasswideItems = items
+          .where((item) =>
+              item.kind == ObservationKind.classwide &&
+              item.decision == ObservationDecision.approved)
+          .toList();
+      final classwideDraftIds = approvedClasswideItems
+          .expand((item) => approvedDraftIds[item.id] ?? const <String>[])
+          .toList();
+      if (approvedClasswideItems.isNotEmpty &&
           classwideDraftIds.isNotEmpty &&
           classwideDraftIds.every(sentDraftIds.contains)) {
         return ClasswideDoneScreen(
@@ -1078,11 +1081,10 @@ class _ReviewScreenState extends State<ReviewScreen> {
             item.kind != ObservationKind.classwide &&
             item.kind != ObservationKind.unmatched)
         .toList();
-    final isClasswideReview = classwideItems.length == 1 &&
-        classwideChildItems.length == 1 &&
-        items.length == 2 &&
+    final isClasswideReview = classwideItems.isNotEmpty &&
         !hasUnmatchedActive &&
         discardedCount == 0 &&
+        approvingIds.isEmpty &&
         items.every(
           (item) => item.decision == ObservationDecision.approved,
         );
@@ -1093,10 +1095,9 @@ class _ReviewScreenState extends State<ReviewScreen> {
         .toList();
     final isSkippedReview = skippedItems.isNotEmpty &&
         !hasUnmatchedActive &&
-        skippedItems.length == 1 &&
-        items.length == 2 &&
-        !items.any((item) => item.kind == ObservationKind.classwide) &&
-        classwideChildItems.length == 1;
+        classwideItems.isEmpty &&
+        classwideChildItems.isNotEmpty &&
+        discardedCount == skippedItems.length;
 
     return Scaffold(
       body: SafeArea(
@@ -1211,20 +1212,19 @@ class _ReviewScreenState extends State<ReviewScreen> {
                       );
 
                   if (isClasswideReview) {
-                    final childItem = classwideChildItems.single;
-                    final classwideItem = classwideItems.single;
                     final actionLabel = pendingCount > 0
                         ? (isEn ? 'Approve all' : 'Duyệt tất cả')
                         : approvedCount > 0
                             ? (isEn ? 'Confirm send to entire class' : 'Xác nhận gửi cho cả lớp')
                             : (isEn ? 'No items approved to send' : 'Chưa duyệt mục nào để gửi');
-                    final VoidCallback? action = isSubmitting
-                        ? null
-                        : pendingCount > 0
-                            ? _approveAll
-                            : approvedCount > 0
-                                ? _sendBatch
-                                : null;
+                    final VoidCallback? action =
+                        (isSubmitting || approvingIds.isNotEmpty)
+                            ? null
+                            : pendingCount > 0
+                                ? _approveAll
+                                : approvedCount > 0
+                                    ? _sendBatch
+                                    : null;
                     return SingleChildScrollView(
                       padding: const EdgeInsets.fromLTRB(20, 14, 20, 16),
                       child: Column(
@@ -1241,20 +1241,22 @@ class _ReviewScreenState extends State<ReviewScreen> {
                             ),
                           ),
                           const SizedBox(height: 14),
-                          reviewTile(
-                            childItem,
-                            summaryStyle: true,
-                            summaryLabel: isEn
-                                ? 'Specific to ${childItem.fullNameWithNickname}'
-                                : 'Riêng ${childItem.fullNameWithNickname}',
-                          ),
-                          reviewTile(
-                            classwideItem,
-                            summaryStyle: true,
-                            summaryLabel: isEn
-                                ? 'Apply to entire class'
-                                : 'Áp dụng cho cả lớp',
-                          ),
+                          for (final childItem in classwideChildItems)
+                            reviewTile(
+                              childItem,
+                              summaryStyle: true,
+                              summaryLabel: isEn
+                                  ? 'Specific to ${childItem.fullNameWithNickname}'
+                                  : 'Riêng ${childItem.fullNameWithNickname}',
+                            ),
+                          for (final classwideItem in classwideItems)
+                            reviewTile(
+                              classwideItem,
+                              summaryStyle: true,
+                              summaryLabel: isEn
+                                  ? 'Apply to entire class'
+                                  : 'Áp dụng cho cả lớp',
+                            ),
                           SizedBox(
                             height: 48,
                             child: KButton(
@@ -1268,15 +1270,23 @@ class _ReviewScreenState extends State<ReviewScreen> {
                   }
 
                   if (isSkippedReview) {
-                    final skipped = skippedItems.single;
-                    final skippedDetail = skipped.snippet.trim();
-                    final skippedMessage = skippedDetail.isEmpty
-                        ? 'Đoạn chưa rõ đã được bỏ qua.'
-                        : 'Đoạn chưa rõ “$skippedDetail” đã được bỏ qua.';
+                    final skippedIds =
+                        skippedItems.map((item) => item.id).toSet();
+                    final String skippedMessage;
+                    if (skippedItems.length == 1) {
+                      final skippedDetail = skippedItems.single.snippet.trim();
+                      skippedMessage = skippedDetail.isEmpty
+                          ? 'Đoạn chưa rõ đã được bỏ qua.'
+                          : 'Đoạn chưa rõ “$skippedDetail” đã được bỏ qua.';
+                    } else {
+                      skippedMessage =
+                          'Đã bỏ qua ${skippedItems.length} đoạn chưa rõ.';
+                    }
                     final activeItems = items
-                        .where((item) => item.id != skipped.id)
+                        .where((item) => !skippedIds.contains(item.id))
                         .toList();
                     final canSend = !isSubmitting &&
+                        approvingIds.isEmpty &&
                         approvedCount > 0 &&
                         pendingCount == 0 &&
                         unmatchedActiveCount == 0;
@@ -1316,7 +1326,11 @@ class _ReviewScreenState extends State<ReviewScreen> {
                               label: context.l10n?.sttReprocessClip ??
                                   'Xử lý lại đoạn ghi',
                               secondary: true,
-                              onPressed: () => _restoreItem(skipped),
+                              onPressed: () {
+                                for (final skipped in skippedItems) {
+                                  _restoreItem(skipped);
+                                }
+                              },
                             ),
                           ),
                         ],
