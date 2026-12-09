@@ -59,3 +59,6 @@ frontend/android/.gradle/
 .postman/
 backend/appendonlydir/
 appendonlydir/
+
+# JMeter load test results & reports
+load-tests/results/
