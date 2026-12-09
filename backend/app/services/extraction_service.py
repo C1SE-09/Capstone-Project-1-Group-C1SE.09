@@ -301,6 +301,84 @@ def _is_class_wide_segment(segment_text: str, matches: list) -> bool:
     return False
 
 
+# Các từ nối / từ xưng hô / mốc thời gian mở đầu câu không mang nội dung hoạt động.
+# Dùng trong _smart_split_transcript để KHÔNG cắt giữa danh sách nhiều bé chung 1 hành động
+# (vd "Bảo và Lan ăn ngon", "Bé Bảo, bé Lan ăn ngon", "Sáng nay Nguyễn Gia Bảo ăn ngon").
+_SPLIT_FILLER_WORDS: frozenset[str] = frozenset(
+    {
+        "và",
+        "với",
+        "cùng",
+        "lại",
+        "bé",
+        "em",
+        "bạn",
+        "cháu",
+        "con",
+        "cô",
+        "hai",
+        "ba",
+        "bốn",
+        "cả",
+        "các",
+        "hôm",
+        "nay",
+        "sáng",
+        "trưa",
+        "chiều",
+        "buổi",
+        "lúc",
+        "thì",
+        "là",
+        "còn",
+    }
+)
+
+
+# Các từ xưng hô / dẫn chủ thể chắc chắn 100% thuộc về bé đứng sau.
+# Dùng để lùi điểm cắt ngược lại ngay trước các từ này, tránh để chữ "Bé" / "Riêng"
+# dính thừa vào đuôi câu trước (gây nhiễu nhánh ngược của BiLSTM).
+# Tuyệt đối KHÔNG thêm từ thời gian (sáng/trưa/chiều/hôm/nay) vì có thể là đuôi câu trước
+# như "ăn sáng", "ngủ trưa".
+_SUBJECT_PREFIX_WORDS: frozenset[str] = frozenset(
+    {"bé", "em", "bạn", "cháu", "con", "riêng", "còn"}
+)
+
+
+def _rewind_over_subject_prefixes(text: str, prev: int, anchor: int) -> int:
+    """Lùi điểm cắt từ ``anchor`` ngược qua các từ trong ``_SUBJECT_PREFIX_WORDS``
+    đứng sát ngay trước tên bé (vd ``... hai tiếng Bé | Mây`` → ``... hai tiếng | Bé Mây``).
+    """
+    cut = anchor
+    while cut > prev:
+        prefix_slice = text[prev:cut].rstrip(" \t\n,;")
+        match = re.search(r"(\w+)$", prefix_slice)
+        if not match or match.group(1).lower() not in _SUBJECT_PREFIX_WORDS:
+            break
+        new_cut = prev + match.start(1)
+        if new_cut <= prev:
+            break
+        cut = new_cut
+    return cut
+
+
+def _chunk_has_content(chunk: str, name_words: set[str]) -> bool:
+    """Kiểm tra đoạn text trước anchor có chứa nội dung hoạt động hay chỉ là tên/từ nối.
+
+    Ví dụ:
+      - "Bảo và"          → chỉ có tên + từ nối → False (KHÔNG cắt, giữ chung với "Lan ăn ngon")
+      - "Nguyễn Gia"      → chỉ có từ tên       → False (KHÔNG cắt giữa họ tên)
+      - "Hôm nay bé Bảo"  → chỉ có mở đầu + tên → False (KHÔNG cắt)
+      - "Bảo ăn ngon"     → có "ăn", "ngon"     → True  (CẮT sang bé tiếp theo)
+    """
+    cleaned = re.sub(r'[.!?,;:\(\)\[\]"\'\-–—]', " ", chunk.lower())
+    words = [w for w in cleaned.split() if w]
+    content_words = [
+        w for w in words if w not in name_words and w not in _SPLIT_FILLER_WORDS
+    ]
+    return len(content_words) > 0
+
+
 def _smart_split_transcript(
     text: str, children: list, min_confidence: float = 0.3
 ) -> list[str]:
@@ -312,9 +390,14 @@ def _smart_split_transcript(
 
     Cách hoạt động:
     1. Match tên bé trên toàn text (giống match_single_text).
-    2. Tìm vị trí xuất hiện đầu tiên của mỗi từ trong matched_words.
-    3. Tìm vị trí xuất hiện của CLASS_WIDE_KEYWORDS.
-    4. Sắp xếp anchors (unique, tăng dần) → cắt text theo từng anchor.
+    2. Tìm mọi vị trí xuất hiện của các từ tên bé (kể cả nickname) và CLASS_WIDE_KEYWORDS.
+    3. Sắp xếp anchors tăng dần và CHỈ cắt tại anchor khi đoạn đứng trước nó
+       đã có nội dung hoạt động thực sự (không chỉ là tên bé / từ nối "và", "với", ...).
+       Nhờ vậy:
+       - "Bảo và Lan ăn ngon"               → giữ 1 đoạn → gán cho cả Bảo và Lan
+       - "Bảo và Lan ăn ngon Minh ho nhẹ"   → ["Bảo và Lan ăn ngon", "Minh ho nhẹ"]
+       - "Nguyễn Gia Bảo ăn ngon Bảo Trâm ngủ ngoan"
+                                            → ["Nguyễn Gia Bảo ăn ngon", "Bảo Trâm ngủ ngoan"]
 
     Returns:
         List[str] - các đoạn text con đã được tách (mỗi đoạn đều non-empty).
@@ -324,26 +407,20 @@ def _smart_split_transcript(
 
     text_lower = text.lower()
     anchors: set[int] = set()
+    all_name_words: set[str] = set()
 
-    # 1. Anchors từ tên bé match được.
-    #    Mỗi bé có thể có NHIỀU anchor (mỗi lần xuất hiện của tên trong text
-    #    là 1 anchor). Lý do: giáo viên có thể nhắc tên bé nhiều lần trong
-    #    cùng 1 transcript, và mỗi lần nhắc là 1 subject riêng biệt.
-    #    VD: "Bé An ăn ngon ... bé an ngủ không ngon"
-    #        → anchor tại "An" lần 1 VÀ "an" lần 2
-    #        → tách thành 2 segment độc lập
-    #    (Cách cũ chỉ lấy `re.search` (1 vị trí đầu tiên) trên `matched_words[0]`,
-    #    nên "An" lần 2 bị nuốt vào segment trước đó.)
+    # 1. Anchors từ tên bé match được (gồm matched_words và nickname).
     matches = match_single_text(text, children, min_confidence=min_confidence)
     for m in matches:
-        if not m.matched_words:
-            continue
-        # Tìm TẤT CẢ vị trí xuất hiện của TỪNG từ trong matched_words.
-        # (?<!\w)...(?!\w) để "an" không khớp trong "anh", "bình" không khớp "bình an"
-        # matched_words chỉ chứa các từ từ full_name thực sự xuất hiện trong text,
-        # nên mỗi match = 1 anchor hợp lệ.
-        for word in m.matched_words:
-            word_pattern = re.escape(word.lower())
+        anchor_words: list[str] = list(m.matched_words or [])
+        for w in (m.nickname or "").lower().split():
+            if w and w not in anchor_words:
+                anchor_words.append(w)
+
+        for word in anchor_words:
+            word_lower = word.lower()
+            all_name_words.add(word_lower)
+            word_pattern = re.escape(word_lower)
             for hit in re.finditer(rf"(?<!\w){word_pattern}(?!\w)", text_lower):
                 if hit.start() > 0:
                     anchors.add(hit.start())
@@ -364,16 +441,19 @@ def _smart_split_transcript(
     if not anchors:
         return [text.strip()] if text.strip() else []
 
-    # 3. Sắp xếp anchors tăng dần, cắt text
+    # 3. Sắp xếp anchors tăng dần, chỉ cắt khi chunk trước anchor có nội dung thực sự
     sorted_anchors = sorted(anchors)
     segments: list[str] = []
     prev = 0
     for anchor in sorted_anchors:
-        chunk = text[prev:anchor].strip()
-        if chunk:
+        if anchor <= prev:
+            continue
+        cut = _rewind_over_subject_prefixes(text, prev, anchor)
+        chunk = text[prev:cut].strip()
+        if chunk and _chunk_has_content(chunk, all_name_words):
             segments.append(chunk)
-        prev = anchor
-    # Đoạn cuối cùng (từ anchor cuối đến hết text)
+            prev = cut
+    # Đoạn cuối cùng (từ anchor cuối đã cắt đến hết text)
     tail = text[prev:].strip()
     if tail:
         segments.append(tail)

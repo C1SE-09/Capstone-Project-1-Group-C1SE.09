@@ -26,8 +26,11 @@ from sqlalchemy.orm import Session
 # Ngưỡng confidence tối thiểu để coi là match
 MIN_CONFIDENCE_THRESHOLD = 0.3  # 30% words phải match
 
-# Trọng số cho nickname (bonus thêm vào score)
+# Trọng số cho nickname (bonus thêm vào score khi có khớp tên thật)
 NICKNAME_BONUS = 0.15  # +15% nếu có match nickname
+
+# Confidence khi chỉ gọi bằng nickname (không có từ nào trong full_name)
+NICKNAME_ONLY_CONFIDENCE = 0.45
 
 # Số từ tối thiểu phải match để được coi là candidate
 MIN_MATCHED_WORDS = 1
@@ -79,9 +82,9 @@ def _tokenize(text: str) -> list[str]:
 
 
 def _calculate_word_overlap(text_words: list[str], name_words: list[str]) -> list[str]:
-    """Tìm các từ trong text mà match với name_words."""
+    """Tìm các từ duy nhất trong text mà match với name_words (giữ thứ tự xuất hiện)."""
     name_words_lower = set(name_words)
-    return [w for w in text_words if w in name_words_lower]
+    return list(dict.fromkeys(w for w in text_words if w in name_words_lower))
 
 
 def _calculate_nickname_overlap(text_words: list[str], nickname: str | None) -> bool:
@@ -95,6 +98,38 @@ def _calculate_nickname_overlap(text_words: list[str], nickname: str | None) -> 
     return any(w in text_words_set for w in nickname_words)
 
 
+def _filter_subsumed_matches(matches: list[NameMatch]) -> list[NameMatch]:
+    """Loại bỏ các match điểm thấp hơn mà toàn bộ matched_words đã bị bao trùm
+    bởi một match điểm cao hơn.
+
+    Ví dụ:
+      - Text: "Bảo Trâm ăn ngon"
+        * Nguyễn Bảo Trâm: matched={"bảo", "trâm"}, conf=0.67  → giữ
+        * Nguyễn Gia Bảo:  matched={"bảo"},          conf=0.33  → bị bao trùm, loại
+      - Text: "Gia Bảo và Lan ăn ngon"
+        * Nguyễn Gia Bảo:  matched={"gia", "bảo"},   conf=0.67  → giữ
+        * Lê Thị Lan:      matched={"lan"},          conf=0.33  → không giao nhau, giữ cả 2
+      - Text: "Bảo ăn ngon" (có 2 bé Nguyễn Gia Bảo và Trần Minh Bảo)
+        * Cả 2 cùng conf=0.33 → không có bé nào cao hơn → giữ cả 2 (ambiguous)
+    """
+    if len(matches) <= 1:
+        return matches
+
+    kept: list[NameMatch] = []
+    for candidate in matches:
+        cand_words = set(candidate.matched_words)
+        is_subsumed = False
+        if cand_words:
+            for stronger in kept:
+                if stronger.confidence > candidate.confidence + 1e-6:
+                    if cand_words.issubset(set(stronger.matched_words)):
+                        is_subsumed = True
+                        break
+        if not is_subsumed:
+            kept.append(candidate)
+    return kept
+
+
 def match_single_text(
     text: str,
     children: list[Child],
@@ -103,6 +138,14 @@ def match_single_text(
 ) -> list[NameMatch]:
     """
     Match tất cả các bé với 1 đoạn text.
+
+    Quy tắc đặt tên tiếng Việt:
+    - Một bé chỉ được coi là match khi khớp **tên chính** (từ cuối cùng của
+      ``full_name``) HOẶC khớp **nickname**. Không match chỉ dựa vào họ/tên đệm
+      (ví dụ đọc "Bảo" hay "Gia Bảo" sẽ không match nhầm "Nguyễn Bảo Trâm").
+    - Nếu một match điểm thấp có toàn bộ ``matched_words`` nằm gọn trong
+      ``matched_words`` của match điểm cao hơn, match điểm thấp sẽ bị loại
+      (ví dụ đọc "Bảo Trâm" chỉ chọn "Nguyễn Bảo Trâm", không dính "Nguyễn Gia Bảo").
 
     Args:
         text: Đoạn text cần match (VD: "Nguyễn Lan ăn ngon")
@@ -118,6 +161,7 @@ def match_single_text(
         return []
 
     text_words = _tokenize(text)
+    text_words_set = set(text_words)
 
     matches = []
     for child in children:
@@ -127,21 +171,32 @@ def match_single_text(
         if not name_words:
             continue
 
-        # 1. Calculate name match
+        # 1. Calculate name match (unique words) & check given name (từ cuối)
         matched_words = _calculate_word_overlap(text_words, name_words)
-        name_score = len(matched_words) / len(name_words) if name_words else 0
+        has_given_name = name_words[-1] in text_words_set
+        has_nickname = _calculate_nickname_overlap(text_words, child.nickname)
 
-        # 2. Calculate nickname bonus
-        nickname_bonus = 0
-        if _calculate_nickname_overlap(text_words, child.nickname):
-            # Nickname match = bonus
-            nickname_bonus = NICKNAME_BONUS
+        # Bắt buộc khớp tên chính (từ cuối) hoặc nickname — tránh match nhầm
+        # chỉ vì trùng họ ("Nguyễn") hoặc tên đệm ("Bảo" trong "Nguyễn Bảo Trâm").
+        if not has_given_name and not has_nickname:
+            continue
 
-        # 3. Total confidence
-        confidence = min(name_score + nickname_bonus, 1.0)  # Cap at 1.0
+        # 2. Calculate confidence
+        if matched_words:
+            name_score = len(matched_words) / len(name_words)
+            # Hỗ trợ tên >= 4 từ (vd "Nguyễn Thị Gia Bảo") khi cô chỉ gọi tên chính
+            if has_given_name and name_score < min_confidence:
+                name_score = min_confidence
+            nickname_bonus = NICKNAME_BONUS if has_nickname else 0.0
+            confidence = min(name_score + nickname_bonus, 1.0)
+        else:
+            # Chỉ gọi bằng nickname (không có từ nào trong full_name)
+            confidence = NICKNAME_ONLY_CONFIDENCE
 
-        # 4. Check minimum threshold
-        if confidence < min_confidence or len(matched_words) < MIN_MATCHED_WORDS:
+        # 3. Check minimum threshold
+        if confidence < min_confidence:
+            continue
+        if not has_nickname and len(matched_words) < MIN_MATCHED_WORDS:
             continue
 
         matches.append(
@@ -157,13 +212,22 @@ def match_single_text(
     # Sort by confidence descending
     matches.sort(key=lambda x: -x.confidence)
 
+    # Loại các match điểm thấp bị bao trùm bởi match điểm cao hơn
+    matches = _filter_subsumed_matches(matches)
+
+    if not include_ambiguous and len(matches) > 1:
+        top_confidence = matches[0].confidence
+        matches = [m for m in matches if abs(m.confidence - top_confidence) <= 1e-6]
+
     # Mark ambiguous (nếu có > 1 bé cùng confidence cao nhất)
     if len(matches) > 1 and include_ambiguous:
         top_confidence = matches[0].confidence
+        top_count = sum(
+            1 for x in matches if abs(x.confidence - top_confidence) <= 1e-6
+        )
         for m in matches:
             m.is_ambiguous = (
-                m.confidence == top_confidence
-                and len([x for x in matches if x.confidence == top_confidence]) > 1
+                abs(m.confidence - top_confidence) <= 1e-6 and top_count > 1
             )
 
     return matches
