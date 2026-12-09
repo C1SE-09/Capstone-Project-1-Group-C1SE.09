@@ -828,6 +828,111 @@ class _ReviewScreenState extends State<ReviewScreen> {
     }
   }
 
+  /// Mở hộp thoại xác nhận trước khi gửi batch báo cáo.
+  Future<void> _confirmAndSendBatch() async {
+    if (isSendingBatch || isSubmitting) return;
+
+    final isEn = LocaleController.instance.isEnglish;
+    final cleanClass = widget.className
+        .replaceFirst(RegExp(r'^(Lớp|Class)\s*', caseSensitive: false), '');
+    final classLabel = isEn
+        ? (cleanClass.isEmpty ? 'Class' : 'Class $cleanClass')
+        : (widget.className.startsWith('Lớp ')
+            ? widget.className
+            : 'Lớp ${widget.className}');
+
+    final hasApprovedClasswide = items.any((i) =>
+        i.kind == ObservationKind.classwide &&
+        i.decision == ObservationDecision.approved);
+    final approvedItemCount =
+        items.where((i) => i.decision == ObservationDecision.approved).length;
+
+    final subtitle = hasApprovedClasswide
+        ? (isEn
+            ? 'Reports will be sent to parents of the entire $classLabel${roster.isNotEmpty ? ' (${roster.length} children)' : ''}.'
+            : 'Báo cáo sẽ được gửi tới phụ huynh cả $classLabel${roster.isNotEmpty ? ' (${roster.length} bé)' : ''}.')
+        : (isEn
+            ? 'Reports will be sent to $approvedItemCount parent(s) now.'
+            : 'Báo cáo sẽ được gửi tới $approvedItemCount phụ huynh ngay bây giờ.');
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        backgroundColor: context.k.surface,
+        icon: Center(
+          child: Container(
+            width: 48,
+            height: 48,
+            decoration: BoxDecoration(
+              color: context.k.brandTint,
+              shape: BoxShape.circle,
+            ),
+            child: Icon(
+              Icons.send_rounded,
+              color: context.k.brand,
+              size: 22,
+            ),
+          ),
+        ),
+        title: Text(
+          isEn ? 'Confirm sending notification' : 'Xác nhận muốn gửi thông báo',
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontSize: 17,
+            fontWeight: FontWeight.w700,
+            color: context.k.ink,
+          ),
+        ),
+        content: Text(
+          subtitle,
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontSize: 13,
+            height: 1.4,
+            color: context.k.inkSoft,
+          ),
+        ),
+        actionsPadding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+        actions: [
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: () => Navigator.of(ctx).pop(false),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: context.k.brand,
+                    side: BorderSide(color: context.k.lineStrong),
+                    minimumSize: const Size(0, 44),
+                    shape: const StadiumBorder(),
+                  ),
+                  child: Text(isEn ? 'Cancel' : 'Hủy'),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: FilledButton(
+                  onPressed: () => Navigator.of(ctx).pop(true),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: context.k.brand,
+                    foregroundColor: Colors.white,
+                    minimumSize: const Size(0, 44),
+                    shape: const StadiumBorder(),
+                  ),
+                  child: Text(isEn ? 'Confirm' : 'Xác nhận'),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed == true && mounted) {
+      await _sendBatch();
+    }
+  }
+
   /// Gửi batch tất cả draft đã thu được từ các mục ĐÃ ĐƯỢC DUYỆT.
   /// Gọi POST /api/teacher/reports/send-batch với list tất cả draft_report_ids.
   Future<void> _sendBatch() async {
@@ -1026,22 +1131,6 @@ class _ReviewScreenState extends State<ReviewScreen> {
             ? widget.className
             : 'Lớp ${widget.className}');
     if (isDone) {
-      final approvedClasswideItems = items
-          .where((item) =>
-              item.kind == ObservationKind.classwide &&
-              item.decision == ObservationDecision.approved)
-          .toList();
-      final classwideDraftIds = approvedClasswideItems
-          .expand((item) => approvedDraftIds[item.id] ?? const <String>[])
-          .toList();
-      if (approvedClasswideItems.isNotEmpty &&
-          classwideDraftIds.isNotEmpty &&
-          classwideDraftIds.every(sentDraftIds.contains)) {
-        return ClasswideDoneScreen(
-          classLabel: classLabel,
-          onBack: widget.onCompleted,
-        );
-      }
       return _DoneScreenView(
         parentReportsCount: savedReportsCount,
         healthRecordsCount: savedHealthCount,
@@ -1081,13 +1170,6 @@ class _ReviewScreenState extends State<ReviewScreen> {
             item.kind != ObservationKind.classwide &&
             item.kind != ObservationKind.unmatched)
         .toList();
-    final isClasswideReview = classwideItems.isNotEmpty &&
-        !hasUnmatchedActive &&
-        discardedCount == 0 &&
-        approvingIds.isEmpty &&
-        items.every(
-          (item) => item.decision == ObservationDecision.approved,
-        );
     final skippedItems = items
         .where((item) =>
             item.kind == ObservationKind.unmatched &&
@@ -1121,20 +1203,18 @@ class _ReviewScreenState extends State<ReviewScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          isClasswideReview
-                              ? (isEn ? 'Review class-wide report' : 'Duyệt báo cáo cả lớp')
-                              : isSkippedReview
-                                  ? (isEn ? 'Review report' : 'Duyệt báo cáo')
-                                  : hasUnmatchedActive
-                                      ? (isEn ? 'Review recording' : 'Xem lại bản ghi')
-                                      : (isEn ? 'Review report' : 'Xem lại báo cáo'),
+                          isSkippedReview
+                              ? (isEn ? 'Review report' : 'Duyệt báo cáo')
+                              : hasUnmatchedActive
+                                  ? (isEn ? 'Review recording' : 'Xem lại bản ghi')
+                                  : (isEn ? 'Review report' : 'Xem lại báo cáo'),
                           style: TextStyle(
                               fontSize: 16,
                               height: 1.4,
                               fontWeight: FontWeight.w700,
                               color: context.k.ink),
                         ),
-                        if (!isClasswideReview && !isSkippedReview)
+                        if (!isSkippedReview)
                           Text(
                             hasUnmatchedActive
                                 ? (context.l10n?.unmatchedSegmentsNeedConfirm(classLabel, unmatchedActiveCount) ??
@@ -1211,64 +1291,6 @@ class _ReviewScreenState extends State<ReviewScreen> {
                         ),
                       );
 
-                  if (isClasswideReview) {
-                    final actionLabel = pendingCount > 0
-                        ? (isEn ? 'Approve all' : 'Duyệt tất cả')
-                        : approvedCount > 0
-                            ? (isEn ? 'Confirm send to entire class' : 'Xác nhận gửi cho cả lớp')
-                            : (isEn ? 'No items approved to send' : 'Chưa duyệt mục nào để gửi');
-                    final VoidCallback? action =
-                        (isSubmitting || approvingIds.isNotEmpty)
-                            ? null
-                            : pendingCount > 0
-                                ? _approveAll
-                                : approvedCount > 0
-                                    ? _sendBatch
-                                    : null;
-                    return SingleChildScrollView(
-                      padding: const EdgeInsets.fromLTRB(20, 14, 20, 16),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Text(
-                            isEn
-                                ? '$classLabel · All audio segments processed'
-                                : '$classLabel · Đã xử lý tất cả đoạn ghi',
-                            style: TextStyle(
-                              color: context.k.inkSoft,
-                              fontSize: 15,
-                              height: 1.4,
-                            ),
-                          ),
-                          const SizedBox(height: 14),
-                          for (final childItem in classwideChildItems)
-                            reviewTile(
-                              childItem,
-                              summaryStyle: true,
-                              summaryLabel: isEn
-                                  ? 'Specific to ${childItem.fullNameWithNickname}'
-                                  : 'Riêng ${childItem.fullNameWithNickname}',
-                            ),
-                          for (final classwideItem in classwideItems)
-                            reviewTile(
-                              classwideItem,
-                              summaryStyle: true,
-                              summaryLabel: isEn
-                                  ? 'Apply to entire class'
-                                  : 'Áp dụng cho cả lớp',
-                            ),
-                          SizedBox(
-                            height: 48,
-                            child: KButton(
-                              label: actionLabel,
-                              onPressed: action,
-                            ),
-                          ),
-                        ],
-                      ),
-                    );
-                  }
-
                   if (isSkippedReview) {
                     final skippedIds =
                         skippedItems.map((item) => item.id).toSet();
@@ -1316,7 +1338,7 @@ class _ReviewScreenState extends State<ReviewScreen> {
                             child: KButton(
                               label: context.l10n?.sttSendToParents ??
                                   'Gửi báo cáo cho phụ huynh',
-                              onPressed: canSend ? _sendBatch : null,
+                              onPressed: canSend ? _confirmAndSendBatch : null,
                             ),
                           ),
                           const SizedBox(height: 8),
@@ -1538,35 +1560,55 @@ class _ReviewScreenState extends State<ReviewScreen> {
                               ),
                             ),
                           const SizedBox(height: 2),
-                          contentWidth(
-                            FilledButton(
-                              onPressed: !isSubmitting &&
-                                      approvedCount > 0 &&
-                                      pendingCount == 0 &&
-                                      unmatchedActiveCount == 0
-                                  ? _sendBatch
-                                  : null,
-                              style: FilledButton.styleFrom(
-                                backgroundColor: context.k.brand,
-                                foregroundColor: context.k.surface,
-                                disabledBackgroundColor:
-                                    context.k.surfaceSunken,
-                                disabledForegroundColor: context.k.inkSoft,
-                                minimumSize: const Size(double.infinity, 48),
-                                shape: const StadiumBorder(),
-                              ),
-                              child: Text(isSubmitting
-                                  ? 'Đang gửi báo cáo…'
-                                  : approvedCount > 0 &&
-                                          pendingCount == 0 &&
-                                          unmatchedActiveCount == 0
-                                      ? 'Hoàn thành'
-                                      : approvedCount == 0
-                                          ? 'Chưa duyệt mục nào để gửi'
-                                          : pendingCount > 0
-                                              ? 'Còn $pendingCount mục chưa duyệt hoặc loại bỏ'
-                                              : 'Hoàn thành'),
-                            ),
+                          Builder(
+                            builder: (context) {
+                              final canSend = !isSubmitting &&
+                                  approvedCount > 0 &&
+                                  pendingCount == 0 &&
+                                  unmatchedActiveCount == 0;
+                              return contentWidth(
+                                FilledButton(
+                                  onPressed:
+                                      canSend ? _confirmAndSendBatch : null,
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: context.k.brand,
+                                    foregroundColor: context.k.surface,
+                                    disabledBackgroundColor:
+                                        context.k.surfaceSunken,
+                                    disabledForegroundColor: context.k.inkSoft,
+                                    minimumSize: const Size(double.infinity, 48),
+                                    shape: const StadiumBorder(),
+                                  ),
+                                  child: isSubmitting
+                                      ? Text(isEn
+                                          ? 'Sending report…'
+                                          : 'Đang gửi báo cáo…')
+                                      : canSend
+                                          ? Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              mainAxisAlignment:
+                                                  MainAxisAlignment.center,
+                                              children: [
+                                                const Icon(Icons.send_rounded,
+                                                    size: 18),
+                                                const SizedBox(width: 8),
+                                                Text(isEn
+                                                    ? 'Send report'
+                                                    : 'Gửi báo cáo'),
+                                              ],
+                                            )
+                                          : Text(
+                                              approvedCount == 0
+                                                  ? (isEn
+                                                      ? 'No items approved to send'
+                                                      : 'Chưa duyệt mục nào để gửi')
+                                                  : (isEn
+                                                      ? '$pendingCount item(s) remaining to approve or discard'
+                                                      : 'Còn $pendingCount mục chưa duyệt hoặc loại bỏ'),
+                                            ),
+                                ),
+                              );
+                            },
                           ),
                           const SizedBox(height: 16),
                         ],

@@ -200,7 +200,8 @@ void main() {
     expect(find.text('Đã duyệt'), findsWidgets);
     expect(find.text('Bỏ duyệt'), findsOneWidget);
     expect(find.text('Bỏ duyệt tất cả'), findsNothing);
-    expect(find.text('Hoàn thành'), findsOneWidget);
+    expect(find.text('Gửi báo cáo'), findsOneWidget);
+    expect(find.byIcon(Icons.send_rounded), findsOneWidget);
     final approvedButton =
         tester.widget<FilledButton>(find.byType(FilledButton).last);
     expect(approvedButton.onPressed, isNotNull);
@@ -536,7 +537,8 @@ void main() {
     await tester.pumpAndSettle();
 
     // Now all items are processed (1 approved, 1 discarded) -> Send button MUST be enabled!
-    expect(find.text('Hoàn thành'), findsOneWidget);
+    expect(find.text('Gửi báo cáo'), findsOneWidget);
+    expect(find.byIcon(Icons.send_rounded), findsOneWidget);
     sendButton = tester.widget<FilledButton>(find.byType(FilledButton).last);
     expect(sendButton.onPressed, isNotNull);
 
@@ -556,14 +558,16 @@ void main() {
     await tester.tap(secondApprove.first);
     await tester.pumpAndSettle();
 
-    // Both items are approved -> Send button enabled with 2 reports
-    expect(find.text('Xác nhận gửi cho cả lớp'), findsOneWidget);
+    // Both items are approved -> stays on Xem lại báo cáo with Gửi báo cáo enabled
+    expect(find.text('Duyệt báo cáo cả lớp'), findsNothing);
+    expect(find.text('Gửi báo cáo'), findsOneWidget);
+    expect(find.byIcon(Icons.send_rounded), findsOneWidget);
     sendButton = tester.widget<FilledButton>(find.byType(FilledButton).last);
     expect(sendButton.onPressed, isNotNull);
   });
 
   testWidgets(
-      'ReviewScreen displays classwide review with 3+ targets (2 children + classwide) via Duyệt tất cả',
+      'ReviewScreen unified flow with 3+ targets (2 children + classwide) via Duyệt tất cả and confirmation dialog',
       (WidgetTester tester) async {
     tester.view.physicalSize = const Size(1080, 1920);
     tester.view.devicePixelRatio = 1.0;
@@ -604,20 +608,34 @@ void main() {
     await tester.tap(find.text('Duyệt tất cả'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Duyệt báo cáo cả lớp'), findsOneWidget);
-    expect(find.text('Riêng Bé Nguyễn Văn A (Bi)'), findsOneWidget);
-    expect(find.text('Riêng Bé Trần Thị B (Bông)'), findsOneWidget);
-    expect(find.text('Áp dụng cho cả lớp'), findsOneWidget);
-    expect(find.text('Ăn ngon'), findsOneWidget);
-    expect(find.text('Chơi ngoan'), findsOneWidget);
-    expect(find.text('Ngủ ngon'), findsOneWidget);
-    expect(find.text('Xác nhận gửi cho cả lớp'), findsOneWidget);
+    expect(find.text('Duyệt báo cáo cả lớp'), findsNothing);
+    expect(find.text('Xem lại báo cáo'), findsOneWidget);
+    expect(find.text('Gửi báo cáo'), findsOneWidget);
+    expect(find.byIcon(Icons.send_rounded), findsOneWidget);
     expect(tester.takeException(), isNull);
 
-    await tester.tap(find.text('Xác nhận gửi cho cả lớp'));
+    await tester.ensureVisible(find.text('Gửi báo cáo'));
+    await tester.tap(find.text('Gửi báo cáo'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Đã gửi báo cáo'), findsOneWidget);
+    expect(find.text('Xác nhận muốn gửi thông báo'), findsOneWidget);
+    expect(find.text('Hủy'), findsOneWidget);
+    expect(find.text('Xác nhận'), findsOneWidget);
+
+    await tester.tap(find.text('Hủy'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Xác nhận muốn gửi thông báo'), findsNothing);
+    expect(mockTeacher.sentReportIds, isEmpty);
+    expect(find.text('Xem lại báo cáo'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('Gửi báo cáo'));
+    await tester.tap(find.text('Gửi báo cáo'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Xác nhận'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Đã gửi thành công.'), findsOneWidget);
     expect(find.text('Về tổng quan lớp'), findsOneWidget);
     expect(
       mockTeacher.sentReportIds,
@@ -627,7 +645,7 @@ void main() {
   });
 
   testWidgets(
-      'ReviewScreen displays classwide review when 2 children are approved before classwide',
+      'ReviewScreen stays on Xem lại báo cáo when 2 children are approved before classwide',
       (WidgetTester tester) async {
     tester.view.physicalSize = const Size(1080, 1920);
     tester.view.devicePixelRatio = 1.0;
@@ -680,16 +698,18 @@ void main() {
     await tester.tap(find.text('Duyệt').first);
     await tester.pumpAndSettle();
 
-    expect(find.text('Duyệt báo cáo cả lớp'), findsOneWidget);
-    expect(find.text('Riêng Bé Nguyễn Văn A (Bi)'), findsOneWidget);
-    expect(find.text('Riêng Bé Trần Thị B (Bông)'), findsOneWidget);
-    expect(find.text('Áp dụng cho cả lớp'), findsOneWidget);
-    expect(find.text('Xác nhận gửi cho cả lớp'), findsOneWidget);
+    expect(find.text('Duyệt báo cáo cả lớp'), findsNothing);
+    expect(find.text('Xem lại báo cáo'), findsOneWidget);
+    expect(find.text('Gửi báo cáo'), findsOneWidget);
+    expect(find.byIcon(Icons.send_rounded), findsOneWidget);
+    final sendButton =
+        tester.widget<FilledButton>(find.byType(FilledButton).last);
+    expect(sendButton.onPressed, isNotNull);
     expect(tester.takeException(), isNull);
   });
 
   testWidgets(
-      'ReviewScreen displays classwide review for single classwide-only item (Option 1)',
+      'ReviewScreen uses unified confirmation dialog and DoneScreenView for single classwide-only item',
       (WidgetTester tester) async {
     tester.view.physicalSize = const Size(1080, 1920);
     tester.view.devicePixelRatio = 1.0;
@@ -728,15 +748,19 @@ void main() {
     await tester.tap(find.text('Duyệt'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Duyệt báo cáo cả lớp'), findsOneWidget);
-    expect(find.text('Áp dụng cho cả lớp'), findsOneWidget);
-    expect(find.text('Ăn ngon. Ngủ ngon'), findsOneWidget);
-    expect(find.text('Xác nhận gửi cho cả lớp'), findsOneWidget);
+    expect(find.text('Duyệt báo cáo cả lớp'), findsNothing);
+    expect(find.text('Gửi báo cáo'), findsOneWidget);
+    expect(find.byIcon(Icons.send_rounded), findsOneWidget);
 
-    await tester.tap(find.text('Xác nhận gửi cho cả lớp'));
+    await tester.ensureVisible(find.text('Gửi báo cáo'));
+    await tester.tap(find.text('Gửi báo cáo'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Đã gửi báo cáo'), findsOneWidget);
+    expect(find.text('Xác nhận muốn gửi thông báo'), findsOneWidget);
+    await tester.tap(find.text('Xác nhận'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Đã gửi thành công.'), findsOneWidget);
     expect(mockTeacher.sentReportIds, ['draft-classwide']);
     expect(tester.takeException(), isNull);
   });
