@@ -537,21 +537,25 @@ void main() {
 
     await tester.tap(find.text('Duyệt tất cả'));
     await tester.pumpAndSettle();
-    expect(find.text('Duyệt báo cáo cả lớp'), findsOneWidget);
-    expect(find.text('Riêng Nguyễn Minh An'), findsOneWidget);
-    expect(find.text('Áp dụng cho cả lớp'), findsOneWidget);
-    expect(find.text('Vẽ tranh mùa thu, rất hứng thú.'), findsOneWidget);
-    await tester.tap(find.text('Xác nhận gửi cho cả lớp'));
+    expect(find.text('Duyệt báo cáo cả lớp'), findsNothing);
+    await tester.ensureVisible(find.text('Gửi báo cáo'));
+    await tester.tap(find.text('Gửi báo cáo'));
+    await tester.pumpAndSettle();
+    expect(find.text('Xác nhận muốn gửi thông báo'), findsOneWidget);
+    await tester.tap(find.text('Xác nhận'));
     await tester.pumpAndSettle();
 
     expect(find.text('Đã gửi 1 báo cáo; còn 1 báo cáo chưa gửi. Vui lòng thử lại.'),
         findsOneWidget);
-    expect(find.text('Xác nhận gửi cho cả lớp'), findsOneWidget);
+    expect(find.text('Gửi báo cáo'), findsOneWidget);
     expect(teacherRepository.sendRequests.first, hasLength(2));
-    await tester.tap(find.text('Xác nhận gửi cho cả lớp'));
+    await tester.ensureVisible(find.text('Gửi báo cáo'));
+    await tester.tap(find.text('Gửi báo cáo'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Xác nhận'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Đã gửi báo cáo'), findsOneWidget);
+    expect(find.text('Đã gửi thành công.'), findsOneWidget);
     expect(find.text('Về tổng quan lớp'), findsOneWidget);
     expect(teacherRepository.sendRequests.last,
         ['draft-child-child-1']);
@@ -593,8 +597,11 @@ void main() {
     await tester.ensureVisible(find.text('Duyệt'));
     await tester.tap(find.text('Duyệt'));
     await tester.pumpAndSettle();
-    await tester.ensureVisible(find.text('Hoàn thành'));
-    await tester.tap(find.text('Hoàn thành'));
+    await tester.ensureVisible(find.text('Gửi báo cáo'));
+    await tester.tap(find.text('Gửi báo cáo'));
+    await tester.pumpAndSettle();
+    expect(find.text('Xác nhận muốn gửi thông báo'), findsOneWidget);
+    await tester.tap(find.text('Xác nhận'));
     await tester.pumpAndSettle();
 
     expect(find.text('Đã gửi thành công.'), findsOneWidget);
@@ -639,13 +646,16 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Duyệt tất cả'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Xác nhận gửi cho cả lớp'));
+    await tester.ensureVisible(find.text('Gửi báo cáo'));
+    await tester.tap(find.text('Gửi báo cáo'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Xác nhận'));
     await tester.pumpAndSettle();
 
     expect(find.text('Đã gửi 1 báo cáo; còn 1 báo cáo chưa gửi. Vui lòng thử lại.'),
         findsOneWidget);
-    expect(find.text('Đã gửi báo cáo'), findsNothing);
-    expect(find.text('Xác nhận gửi cho cả lớp'), findsOneWidget);
+    expect(find.text('Đã gửi thành công.'), findsNothing);
+    expect(find.text('Gửi báo cáo'), findsOneWidget);
   });
 
   testWidgets('Skipping an unmatched segment offers Figma reprocessing action',

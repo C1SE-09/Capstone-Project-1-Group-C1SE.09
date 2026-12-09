@@ -1547,7 +1547,8 @@ void main() {
           ),
       isTrue,
     );
-    expect(find.text('Hoàn thành'), findsOneWidget);
+    expect(find.text('Gửi báo cáo'), findsOneWidget);
+    expect(find.byIcon(Icons.send_rounded), findsOneWidget);
     expect(find.text('Bỏ duyệt'), findsOneWidget);
     expect(tester.getTopLeft(find.byType(SurfaceBox)), const Offset(20, 383));
     expect(tester.getSize(find.byType(SurfaceBox)), const Size(352, 246));
@@ -1559,16 +1560,17 @@ void main() {
       KPalette.gardenVoice.badText,
     );
     expect(
-      tester.getTopLeft(find.widgetWithText(FilledButton, 'Hoàn thành')),
+      tester.getTopLeft(find.widgetWithText(FilledButton, 'Gửi báo cáo')),
       const Offset(20, 643),
     );
     expect(
-      tester.getSize(find.widgetWithText(FilledButton, 'Hoàn thành')),
+      tester.getSize(find.widgetWithText(FilledButton, 'Gửi báo cáo')),
       const Size(350, 48),
     );
     expect(
       tester
-          .widget<FilledButton>(find.widgetWithText(FilledButton, 'Hoàn thành'))
+          .widget<FilledButton>(
+              find.widgetWithText(FilledButton, 'Gửi báo cáo'))
           .onPressed,
       isNotNull,
     );
@@ -2611,10 +2613,15 @@ void main() {
     await tester.tap(find.text('Duyệt tất cả'));
     await tester.pumpAndSettle();
     await captureUi(tester, 'teacher-review-classwide-gv');
-    expect(find.text('Xác nhận gửi cho cả lớp'), findsOneWidget);
-    await tester.tap(find.text('Xác nhận gửi cho cả lớp'));
+    await tester.ensureVisible(find.text('Gửi báo cáo'));
+    expect(find.text('Gửi báo cáo'), findsOneWidget);
+    await tester.tap(find.text('Gửi báo cáo'));
+    await tester.pumpAndSettle();
+    expect(find.text('Xác nhận muốn gửi thông báo'), findsOneWidget);
+    await tester.tap(find.text('Xác nhận'));
     await tester.pumpAndSettle();
     await captureUi(tester, 'teacher-done-classwide-gv');
+    expect(find.text('Đã gửi thành công.'), findsOneWidget);
     expect(find.text('Về tổng quan lớp'), findsOneWidget);
 
     await tester.pumpWidget(RepaintBoundary(
