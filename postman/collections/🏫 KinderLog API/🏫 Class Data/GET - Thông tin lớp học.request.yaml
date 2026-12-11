@@ -1,5 +1,0 @@
-$kind: http-request
-description: Trả về thông tin chi tiết 1 lớp học.
-url: "{{base_url}}/api/class/{{class_id_a}}"
-method: GET
-order: 1000
