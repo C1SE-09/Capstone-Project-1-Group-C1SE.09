@@ -7,7 +7,6 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import useSWR from "swr";
-import Link from "next/link";
 import SchoolAdminLayout from "@/components/SchoolAdminLayout";
 import { ProgressBar, Spinner } from "@/components/ui-school";
 import { ApiError, getStoredSchoolAdmin, getToken } from "@/lib/api";
@@ -57,10 +56,13 @@ function toneFromRate(r: number): "ok" | "warn" | "bad" {
   return "bad";
 }
 
+type TrendRange = 7 | 30 | 365;
+
 export default function SchoolAdminOverviewPage() {
   const { lang } = useLanguage();
   const [ready, setReady] = useState(false);
   const [schoolName, setSchoolName] = useState("");
+  const [trendDays, setTrendDays] = useState<TrendRange>(7);
 
   useEffect(() => {
     const stored = getStoredSchoolAdmin();
@@ -85,7 +87,7 @@ export default function SchoolAdminOverviewPage() {
   );
 
   const { data: trends } = useSWR<ReportTrend[]>(
-    ready ? ["/api/admin/dashboard/report-trends", { days: 7 }] : null,
+    ready ? ["/api/admin/dashboard/report-trends", { days: trendDays }] : null,
     ([url, q]) =>
       apiFetch<ReportTrend[]>(url, {
         query: q as Record<string, string | number>,
@@ -192,99 +194,6 @@ export default function SchoolAdminOverviewPage() {
 
             </div>
 
-            {/* ─── Khối Chức năng Quản lý nhanh (Figma 454:3574 & 3575) ─── */}
-            <div>
-              <div className="text-xs font-bold uppercase tracking-wider text-[#8C9BA5] mb-3">
-                {lang === "en" ? "Core Management Modules" : "Chức năng quản lý chính"}
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                <Link
-                  href="/school-admin/teachers"
-                  className="group bg-white rounded-[24px] border border-[#E5E8EB] p-5 shadow-soft hover:border-[#087F70] hover:shadow-pop transition flex flex-col justify-between"
-                >
-                  <div>
-                    <div className="w-10 h-10 rounded-2xl bg-[#E6F3EB] text-[#087F70] flex items-center justify-center font-bold text-xl mb-3 group-hover:scale-105 transition">
-                      👩‍🏫
-                    </div>
-                    <div className="font-extrabold text-base text-[#102737] group-hover:text-[#087F70] transition">
-                      {lang === "en" ? "Teachers Management" : "Quản lý Giáo viên"}
-                    </div>
-                    <p className="text-xs text-[#65727D] mt-1 line-clamp-2">
-                      {lang === "en" ? "Inline editing via Web Grid, class assignment, and Excel." : "Nhập và sửa trực tiếp trên lưới Web Grid, phân công lớp và Excel."}
-                    </p>
-                  </div>
-                  <div className="mt-4 pt-3 border-t border-[#E5E8EB] flex items-center justify-between text-xs font-bold text-[#087F70]">
-                    <span>{lang === "en" ? "Manage" : "Vào quản lý"}</span>
-                    <span>→</span>
-                  </div>
-                </Link>
-
-                <Link
-                  href="/school-admin/students"
-                  className="group bg-white rounded-[24px] border border-[#E5E8EB] p-5 shadow-soft hover:border-[#087F70] hover:shadow-pop transition flex flex-col justify-between"
-                >
-                  <div>
-                    <div className="w-10 h-10 rounded-2xl bg-[#E6F3EB] text-[#087F70] flex items-center justify-center font-bold text-xl mb-3 group-hover:scale-105 transition">
-                      👶
-                    </div>
-                    <div className="font-extrabold text-base text-[#102737] group-hover:text-[#087F70] transition">
-                      {lang === "en" ? "Students Management" : "Quản lý Học sinh"}
-                    </div>
-                    <p className="text-xs text-[#65727D] mt-1 line-clamp-2">
-                      {lang === "en" ? "School-wide student profiles, health summary, and class assignment." : "Hồ sơ học sinh toàn trường, tóm tắt thông tin sức khỏe và phân lớp."}
-                    </p>
-                  </div>
-                  <div className="mt-4 pt-3 border-t border-[#E5E8EB] flex items-center justify-between text-xs font-bold text-[#087F70]">
-                    <span>{lang === "en" ? "Manage" : "Vào quản lý"}</span>
-                    <span>→</span>
-                  </div>
-                </Link>
-
-                <Link
-                  href="/school-admin/parents"
-                  className="group bg-white rounded-[24px] border border-[#E5E8EB] p-5 shadow-soft hover:border-[#087F70] hover:shadow-pop transition flex flex-col justify-between"
-                >
-                  <div>
-                    <div className="w-10 h-10 rounded-2xl bg-[#E6F3EB] text-[#087F70] flex items-center justify-center font-bold text-xl mb-3 group-hover:scale-105 transition">
-                      👨‍👩‍👧
-                    </div>
-                    <div className="font-extrabold text-base text-[#102737] group-hover:text-[#087F70] transition">
-                      {lang === "en" ? "Parents Management" : "Quản lý Phụ huynh"}
-                    </div>
-                    <p className="text-xs text-[#65727D] mt-1 line-clamp-2">
-                      {lang === "en" ? "Parents directory, linked accounts, and contact phone numbers." : "Danh sách phụ huynh, tài khoản liên kết và số điện thoại liên lạc."}
-                    </p>
-                  </div>
-                  <div className="mt-4 pt-3 border-t border-[#E5E8EB] flex items-center justify-between text-xs font-bold text-[#087F70]">
-                    <span>{lang === "en" ? "Manage" : "Vào quản lý"}</span>
-                    <span>→</span>
-                  </div>
-                </Link>
-
-                <Link
-                  href="/school-admin/schedules"
-                  className="group bg-white rounded-[24px] border border-[#E5E8EB] p-5 shadow-soft hover:border-[#087F70] hover:shadow-pop transition flex flex-col justify-between"
-                >
-                  <div>
-                    <div className="w-10 h-10 rounded-2xl bg-[#E6F3EB] text-[#087F70] flex items-center justify-center font-bold text-xl mb-3 group-hover:scale-105 transition">
-                      📅
-                    </div>
-                    <div className="font-extrabold text-base text-[#102737] group-hover:text-[#087F70] transition">
-                      {lang === "en" ? "Timetable & Schedules" : "Thời khóa biểu"}
-                    </div>
-                    <p className="text-xs text-[#65727D] mt-1 line-clamp-2">
-                      {lang === "en" ? "Weekly class schedules with automatic room & time conflict checks." : "Lịch theo lớp và theo tuần, kiểm tra xung đột phòng và giờ."}
-                    </p>
-                  </div>
-                  <div className="mt-4 pt-3 border-t border-[#E5E8EB] flex items-center justify-between text-xs font-bold text-[#087F70]">
-                    <span>{lang === "en" ? "Manage" : "Vào quản lý"}</span>
-                    <span>→</span>
-                  </div>
-                </Link>
-              </div>
-            </div>
-
             {/* ─── Tiến độ lớp & Biểu đồ xu hướng ─── */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
               
@@ -357,15 +266,46 @@ export default function SchoolAdminOverviewPage() {
                 )}
               </div>
 
-              {/* Biểu đồ xu hướng 7 ngày (5 cols) */}
+              {/* Biểu đồ xu hướng báo cáo (5 cols) */}
               <div className="lg:col-span-5 bg-white rounded-[24px] border border-[#E5E8EB] p-6 shadow-soft flex flex-col justify-between">
                 <div>
-                  <h2 className="font-extrabold text-base text-[#102737]">
-                    {lang === "en" ? "7-Day Report Trend" : "Xu hướng báo cáo 7 ngày"}
-                  </h2>
-                  <p className="text-xs text-[#65727D] mt-0.5">
-                    {lang === "en" ? "Total daily reports sent to parents" : "Tổng số sổ liên lạc gửi phụ huynh"}
-                  </p>
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <h2 className="font-extrabold text-base text-[#102737]">
+                        {trendDays === 7
+                          ? lang === "en" ? "1-Week Report Trend" : "Xu hướng báo cáo 1 tuần"
+                          : trendDays === 30
+                          ? lang === "en" ? "1-Month Report Trend" : "Xu hướng báo cáo 1 tháng"
+                          : lang === "en" ? "1-Year Report Trend" : "Xu hướng báo cáo 1 năm"}
+                      </h2>
+                      <p className="text-xs text-[#65727D] mt-0.5">
+                        {lang === "en" ? "Total daily reports sent to parents" : "Tổng số sổ liên lạc gửi phụ huynh"}
+                      </p>
+                    </div>
+                    <div className="inline-flex items-center gap-1 rounded-full bg-[#F4F6F8] p-1">
+                      {([
+                        { days: 7 as TrendRange, vi: "1 tuần", en: "1W" },
+                        { days: 30 as TrendRange, vi: "1 tháng", en: "1M" },
+                        { days: 365 as TrendRange, vi: "1 năm", en: "1Y" },
+                      ]).map((opt) => {
+                        const active = trendDays === opt.days;
+                        return (
+                          <button
+                            key={opt.days}
+                            type="button"
+                            onClick={() => setTrendDays(opt.days)}
+                            className={`px-2.5 py-1 rounded-full text-[11px] font-bold transition cursor-pointer ${
+                              active
+                                ? "bg-[#087F70] text-white shadow-soft"
+                                : "text-[#65727D] hover:text-[#102737]"
+                            }`}
+                          >
+                            {lang === "en" ? opt.en : opt.vi}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
 
                   <div className="flex items-center gap-4 text-xs mt-3 mb-2">
                     <div className="flex items-center gap-1.5">
@@ -540,6 +480,8 @@ function TrendChart({
 
             {points.map((p, i) => {
               const isHovered = hoverIndex === i;
+              const dense = points.length > 15;
+              if (dense && !isHovered) return null;
               return (
                 <g key={i}>
                   <circle
@@ -589,7 +531,7 @@ function TrendChart({
               }}
             >
               <div className="font-bold border-b border-white/20 pb-0.5 mb-1 text-center">
-                {lang === "en" ? "Date" : "Ngày"} {formatDateLabel(hoveredPoint.label)}
+                {formatTooltipTitle(hoveredPoint.label, lang)}
               </div>
               <div className="flex items-center gap-2">
                 <span className="w-2 h-2 rounded-full bg-[#087F70]" />
@@ -605,10 +547,15 @@ function TrendChart({
           <div className="relative w-full h-6 mt-1">
             {points.map((p, i) => {
               const isHovered = hoverIndex === i;
+              const dense = points.length > 12;
+              const showTick = !dense || isHovered || i === 0 || i === points.length - 1 || i % 5 === 0;
+              if (!showTick) return null;
               return (
                 <div
                   key={i}
-                  className={`absolute -translate-x-1/2 text-center text-[11px] transition-all cursor-pointer ${
+                  className={`absolute -translate-x-1/2 text-center transition-all cursor-pointer ${
+                    points.length > 8 ? "text-[10px]" : "text-[11px]"
+                  } ${
                     isHovered
                       ? "font-bold text-[#102737] scale-105"
                       : "font-medium text-[#65727D]"
@@ -674,6 +621,16 @@ function toSmoothPath(
 function formatDateLabel(iso: string) {
   if (!iso) return "";
   const parts = iso.split("-");
+  if (parts.length === 2) return `${parts[1]}/${parts[0].slice(2)}`;
   if (parts.length !== 3) return iso;
   return `${parts[2]}/${parts[1]}`;
+}
+
+function formatTooltipTitle(iso: string, lang: string) {
+  if (!iso) return "";
+  const parts = iso.split("-");
+  if (parts.length === 2) {
+    return lang === "en" ? `Month ${parts[1]}/${parts[0]}` : `Tháng ${parts[1]}/${parts[0]}`;
+  }
+  return `${lang === "en" ? "Date" : "Ngày"} ${formatDateLabel(iso)}`;
 }

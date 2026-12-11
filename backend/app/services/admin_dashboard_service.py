@@ -133,9 +133,46 @@ def get_classes_progress(db: Session, target_date: date | None = None) -> list[C
 
 
 def get_report_trends(db: Session, days: int = 7) -> list[ReportTrendItem]:
-    """Lấy xu hướng tạo và duyệt báo cáo theo N ngày gần nhất."""
-    days = max(1, min(days, 60))
+    """Lấy xu hướng tạo và duyệt báo cáo theo N ngày gần nhất (hoặc 12 tháng khi days > 90)."""
+    days = max(1, min(days, 365))
     today = get_today()
+
+    if days > 90:
+        # Gom theo 12 tháng gần nhất kết thúc ở tháng hiện tại
+        start_ym = today.year * 12 + (today.month - 1) - 11
+        start_year, start_month = divmod(start_ym, 12)
+        start_date = today.replace(year=start_year, month=start_month + 1, day=1)
+
+        reports = (
+            db.query(DailyReport)
+            .filter(DailyReport.report_date >= start_date, DailyReport.report_date <= today)
+            .all()
+        )
+
+        month_map: dict[str, dict[str, int]] = {}
+        for offset in range(12):
+            y, m0 = divmod(start_ym + offset, 12)
+            month_map[f"{y:04d}-{m0 + 1:02d}"] = {"total": 0, "sent": 0, "draft": 0}
+
+        for r in reports:
+            m_str = r.report_date.strftime("%Y-%m")
+            if m_str in month_map:
+                month_map[m_str]["total"] += 1
+                if r.status in SENT_STATUSES:
+                    month_map[m_str]["sent"] += 1
+                elif r.status == DailyReportStatus.DRAFT:
+                    month_map[m_str]["draft"] += 1
+
+        return [
+            ReportTrendItem(
+                report_date=m_str,
+                total_reports=data["total"],
+                sent_reports=data["sent"],
+                draft_reports=data["draft"],
+            )
+            for m_str, data in sorted(month_map.items())
+        ]
+
     start_date = today - timedelta(days=days - 1)
 
     reports = (
