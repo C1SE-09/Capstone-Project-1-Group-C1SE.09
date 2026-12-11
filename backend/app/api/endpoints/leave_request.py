@@ -3,7 +3,7 @@
 import logging
 import uuid
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile
+from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, Response, UploadFile
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
@@ -13,8 +13,8 @@ from app.core.security import get_current_user
 from app.models.leave_request import LeaveRequest, LeaveRequestStatus, LeaveType
 from app.models.user import User
 from app.schemas.leave_request_schema import (
-    LeaveBatchCreateResponse, LeaveRequestAttachmentResponse, LeaveRequestBatchSummary,
-    LeaveRequestCancelResponse, LeaveRequestCreate, LeaveRequestPage, LeaveRequestReject,
+    LeaveBatchCreateResponse, LeaveRequestApprove, LeaveRequestAttachmentResponse, LeaveRequestBatchSummary,
+    LeaveRequestCancelResponse, LeaveRequestCreate, LeaveRequestPage,
     LeaveRequestResponse, LeaveRequestReviewResponse, ParentLeaveRequestCreate, StudentLeaveHistoryResponse,
 )
 from app.services.attendance_sync_service import cancel_leave_request as cancel_request
@@ -39,7 +39,7 @@ def _to_response_dto(req: LeaveRequest, actor: User | None = None) -> LeaveReque
         expected_arrival_time=req.expected_arrival_time, attachment_url=req.attachment_url,
         meal_warning_acknowledged=req.meal_warning_acknowledged,
         submitted_after_cutoff=req.submitted_after_cutoff, contact_phone=req.contact_phone or "",
-        status=req.status, reject_reason=req.reject_reason, reviewed_by=req.approved_by,
+        status=req.status, teacher_note=req.teacher_note, reviewed_by=req.approved_by,
         reviewed_at=req.action_at, action_at=req.action_at, created_at=req.created_at, updated_at=req.updated_at,
         child_name=req.child.full_name if req.child else None,
         child_avatar_url=req.child.avatar_url if req.child else None,
@@ -159,25 +159,19 @@ def get_leave_request(
 
 @router.post("/{request_id}/approve", response_model=LeaveRequestReviewResponse)
 def approve_leave_request(
-    request_id: uuid.UUID, db: Session = Depends(get_db), current_user: User = Depends(get_current_user),
+    request_id: uuid.UUID,
+    payload: LeaveRequestApprove | None = Body(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
-    req, synced = review_request(db, request_id, current_user, LeaveRequestStatus.APPROVED)
+    note = payload.teacher_note if payload is not None else None
+    req, synced = review_request(
+        db, request_id, current_user, LeaveRequestStatus.APPROVED, teacher_note=note,
+    )
     logger.info("Duyệt đơn: id=%s", req.leave_id)
     _queue_review_notification(req)
     return LeaveRequestReviewResponse(**_to_response_dto(req, current_user).model_dump(), success=True,
         message="Đã duyệt đơn xin phép", synced_attendance_count=synced)
-
-
-@router.post("/{request_id}/reject", response_model=LeaveRequestReviewResponse)
-def reject_leave_request(
-    request_id: uuid.UUID, payload: LeaveRequestReject,
-    db: Session = Depends(get_db), current_user: User = Depends(get_current_user),
-):
-    req, _ = review_request(db, request_id, current_user, LeaveRequestStatus.REJECTED, reject_reason=payload.reason)
-    logger.info("Từ chối đơn: id=%s", req.leave_id)
-    _queue_review_notification(req)
-    return LeaveRequestReviewResponse(**_to_response_dto(req, current_user).model_dump(), success=True,
-        message="Đã từ chối đơn", synced_attendance_count=0)
 
 
 def _queue_review_notification(req: LeaveRequest) -> None:

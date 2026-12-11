@@ -253,17 +253,17 @@ class _HistoryCard extends StatelessWidget {
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(color: context.k.inkSoft)),
-                    if (item.status == LeaveStatus.rejected &&
-                        item.rejectReason?.isNotEmpty == true) ...[
+                    if (item.status == LeaveStatus.approved &&
+                        item.teacherNote?.isNotEmpty == true) ...[
                       const SizedBox(height: 6),
                       Container(
                           width: double.infinity,
                           padding: const EdgeInsets.symmetric(
                               horizontal: 10, vertical: 8),
                           decoration: BoxDecoration(
-                              color: context.k.badTint,
+                              color: context.k.brandTint,
                               borderRadius: BorderRadius.circular(8)),
-                          child: Text('${context.l10n?.requestRejectReason ?? "Lý do từ chối"}: ${item.rejectReason}',
+                          child: Text('Ghi chú của giáo viên: ${item.teacherNote}',
                               style: TextStyle(
                                   fontSize: 12.5, color: context.k.ink))),
                     ],
@@ -271,7 +271,7 @@ class _HistoryCard extends StatelessWidget {
                     Text(
                         item.status == LeaveStatus.pending
                             ? 'Gửi ${requestTimestamp(item.createdAt)}${item.attachmentUrl == null ? '' : ' · Có đính kèm giấy khám'}'
-                            : '${item.status == LeaveStatus.cancelled ? 'Phụ huynh đã hủy đơn' : '${item.reviewerName ?? 'Giáo viên'} ${item.status == LeaveStatus.approved ? 'đã duyệt' : 'đã từ chối'}'}${item.reviewedAt == null ? '' : ' · ${requestTimestamp(item.reviewedAt!)}'}',
+                            : '${item.status == LeaveStatus.cancelled ? 'Phụ huynh đã hủy đơn' : '${item.reviewerName ?? 'Giáo viên'} đã duyệt'}${item.reviewedAt == null ? '' : ' · ${requestTimestamp(item.reviewedAt!)}'}',
                         style:
                             TextStyle(fontSize: 12, color: context.k.inkSoft)),
                   ])),
