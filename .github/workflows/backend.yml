@@ -12,6 +12,17 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Lint code with Ruff
+        uses: astral-sh/ruff-action@v3
+        with:
+          args: "check backend/"
+
   test:
     runs-on: ubuntu-latest
 
@@ -31,41 +42,45 @@ jobs:
           --health-retries 5
 
     steps:
-    - name: Checkout Code
-      uses: actions/checkout@v4
+      - name: Checkout Code
+        uses: actions/checkout@v4
 
-    - name: Set up Python 3.11
-      uses: actions/setup-python@v5
-      with:
-        python-version: "3.11"
-        cache: "pip"
-        cache-dependency-path: backend/requirements.txt
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
 
-    - name: Install dependencies
-      run: |
-        python -m pip install --upgrade pip
-        # Cài đặt PyTorch CPU (bỏ torchvision và torchaudio vì backend không sử dụng)
-        pip install torch --index-url https://download.pytorch.org/whl/cpu
-        # Lọc bỏ extra-index-url cu121, các gói nvidia và torch để tránh kéo bản GPU
-        grep -v -E "extra-index-url|nvidia-|torch" backend/requirements.txt > req_ci.txt
-        pip install -r req_ci.txt
-        pip install ruff pytest httpx pytest-cov
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
 
-    - name: Lint code with Ruff
-      run: ruff check backend/
+      - name: Cache backend virtualenv
+        id: venv-cache
+        uses: actions/cache@v4
+        with:
+          path: backend/.venv
+          key: backend-venv-py311-${{ hashFiles('backend/requirements.txt') }}
 
-    - name: Run Tests
-      env:
-        DATABASE_URL: postgresql+psycopg://postgres:testpassword@localhost:5432/test_db
-        REDIS_URL: redis://localhost:6379/0
-        CELERY_BROKER_URL: redis://localhost:6379/0
-        CELERY_RESULT_BACKEND: redis://localhost:6379/1
-        MINIO_ENDPOINT: localhost:9000
-        MINIO_USER: minioadmin
-        MINIO_PASSWORD: minioadmin123
-        MINIO_BUCKET: audio
-        MINIO_SECURE: "false"
-        SECRET_KEY: test-secret-key
-        JWT_SECRET_KEY: test-jwt-secret-key
-        PYTHONPATH: ${{ github.workspace }}/backend
-      run: pytest backend/tests/ -v
+      - name: Install dependencies into venv
+        if: steps.venv-cache.outputs.cache-hit != 'true'
+        run: |
+          uv venv backend/.venv --python 3.11
+          uv pip install --python backend/.venv/bin/python torch --index-url https://download.pytorch.org/whl/cpu
+          grep -v -E "extra-index-url|nvidia-|torch" backend/requirements.txt > req_ci.txt
+          uv pip install --python backend/.venv/bin/python -r req_ci.txt
+          uv pip install --python backend/.venv/bin/python pytest httpx pytest-cov pytest-xdist
+
+      - name: Run Tests (parallel by file)
+        env:
+          DATABASE_URL: postgresql+psycopg://postgres:testpassword@localhost:5432/test_db
+          REDIS_URL: redis://localhost:6379/0
+          CELERY_BROKER_URL: redis://localhost:6379/0
+          CELERY_RESULT_BACKEND: redis://localhost:6379/1
+          MINIO_ENDPOINT: localhost:9000
+          MINIO_USER: minioadmin
+          MINIO_PASSWORD: minioadmin123
+          MINIO_BUCKET: audio
+          MINIO_SECURE: "false"
+          SECRET_KEY: test-secret-key
+          JWT_SECRET_KEY: test-jwt-secret-key
+          PYTHONPATH: ${{ github.workspace }}/backend
+        run: backend/.venv/bin/pytest backend/tests/ -n auto --dist=loadfile --durations=10 -q
