@@ -111,11 +111,14 @@ def create_request(db: Session, payload: ParentLeaveRequestCreate, user: User) -
 
 
 def review_request(
-    db: Session, request_id: uuid.UUID, user: User, decision: LeaveRequestStatus,
-    now: datetime | None = None, reject_reason: str | None = None,
+    db: Session, request_id: uuid.UUID, user: User,
+    decision: LeaveRequestStatus = LeaveRequestStatus.APPROVED,
+    now: datetime | None = None, teacher_note: str | None = None,
 ) -> tuple[LeaveRequest, int]:
     from app.services.attendance_sync_service import sync_leave_request_to_attendance
 
+    if decision != LeaveRequestStatus.APPROVED:
+        raise HTTPException(status_code=400, detail="Hệ thống chỉ hỗ trợ duyệt đơn xin phép")
     req = db.scalar(select(LeaveRequest).where(LeaveRequest.leave_id == request_id)
                     .with_for_update(of=LeaveRequest).execution_options(populate_existing=True))
     if req is None:
@@ -123,15 +126,14 @@ def review_request(
     verify_class_access(req.class_id, user, db)
     if req.status != LeaveRequestStatus.PENDING:
         raise HTTPException(status_code=400, detail="Đơn đã được xử lý trước đó")
-    if decision == LeaveRequestStatus.APPROVED and (
-        req.child is None or req.child.status != ChildStatus.ENROLLED or req.child.class_id != req.class_id
-    ):
+    if req.child is None or req.child.status != ChildStatus.ENROLLED or req.child.class_id != req.class_id:
         raise HTTPException(status_code=409, detail="Hồ sơ bé đã thay đổi. Vui lòng tạo lại đơn theo lớp hiện tại")
-    req.status = decision
+    cleaned_note = teacher_note.strip() if isinstance(teacher_note, str) else None
+    req.status = LeaveRequestStatus.APPROVED
     req.approved_by = user.user_id
     req.action_at = now or datetime.now(vn_tz)
-    req.reject_reason = reject_reason if decision == LeaveRequestStatus.REJECTED else None
-    synced = sync_leave_request_to_attendance(db, req, user.teacher_id) if decision == LeaveRequestStatus.APPROVED else []
+    req.teacher_note = cleaned_note or None
+    synced = sync_leave_request_to_attendance(db, req, user.teacher_id)
     db.commit()
     db.refresh(req)
     return req, len(synced)

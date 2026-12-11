@@ -31,7 +31,7 @@ void main() {
       home: Scaffold(
           body: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
-        child: LeaveRequestCard(item: item, onApprove: () {}, onReject: () {}),
+        child: LeaveRequestCard(item: item, onApprove: (_) {}),
       )),
     ));
     await tester.pumpAndSettle();

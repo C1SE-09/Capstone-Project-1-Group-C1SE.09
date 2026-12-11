@@ -601,7 +601,10 @@ class _ApprovalCaptureRepository extends HttpLeaveRequestRepository {
       );
 
   @override
-  Future<LeaveRequestEntity> approveLeaveRequest(String requestId) async =>
+  Future<LeaveRequestEntity> approveLeaveRequest(
+    String requestId, {
+    String? teacherNote,
+  }) async =>
       LeaveRequestEntity(
         requestId: request.requestId,
         childId: request.childId,
@@ -611,6 +614,7 @@ class _ApprovalCaptureRepository extends HttpLeaveRequestRepository {
         toDate: request.toDate,
         reason: request.reason,
         status: LeaveStatus.approved,
+        teacherNote: teacherNote,
         createdAt: request.createdAt,
         childName: request.childName,
         requestType: request.requestType,
@@ -2037,15 +2041,12 @@ void main() {
     await tester
         .tap(find.byKey(const ValueKey('leave-request-preview-request-1')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Từ chối'));
-    await tester.pumpAndSettle();
+    expect(find.text('Từ chối'), findsNothing);
     await tester.enterText(find.byType(TextField),
-        'Gia đình vui lòng bổ sung giấy khám bệnh của bé rồi gửi lại giúp cô nhé.');
+        'Cô đã ghi nhận đơn xin nghỉ của bé, chúc bé mau khỏe nhé.');
     await tester.pumpAndSettle();
-    await captureUi(tester, 'teacher-reject');
+    await captureUi(tester, 'teacher-approve-note');
     expect(tester.takeException(), isNull);
-    await tester.binding.handlePopRoute();
-    await tester.pumpAndSettle();
 
     await tester.pumpWidget(RepaintBoundary(
       key: const ValueKey('capture'),

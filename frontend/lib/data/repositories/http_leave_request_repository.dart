@@ -295,33 +295,24 @@ class HttpLeaveRequestRepository {
     }
   }
 
-  /// Duyệt đơn 1 chạm
-  Future<LeaveRequestEntity> approveLeaveRequest(String requestId) async {
-    try {
-      final response = await _post(
-          '/api/leave-requests/${Uri.encodeComponent(requestId)}/approve',
-          data: {});
-      return LeaveRequestEntity.fromJson(response.data as Map<String, dynamic>);
-    } on DioException catch (e) {
-      throw _failure(
-          e.response?.data, e.response?.statusCode, 'Không thể phê duyệt đơn');
-    }
-  }
-
-  /// Từ chối đơn kèm lý do bắt buộc
-  Future<LeaveRequestEntity> rejectLeaveRequest({
-    required String requestId,
-    required String rejectReason,
+  /// Duyệt đơn kèm ghi chú tùy chọn của giáo viên
+  Future<LeaveRequestEntity> approveLeaveRequest(
+    String requestId, {
+    String? teacherNote,
   }) async {
     try {
+      final trimmedNote = teacherNote?.trim();
       final response = await _post(
-        '/api/leave-requests/${Uri.encodeComponent(requestId)}/reject',
-        data: {'reject_reason': rejectReason.trim()},
+        '/api/leave-requests/${Uri.encodeComponent(requestId)}/approve',
+        data: {
+          if (trimmedNote != null && trimmedNote.isNotEmpty)
+            'teacher_note': trimmedNote,
+        },
       );
       return LeaveRequestEntity.fromJson(response.data as Map<String, dynamic>);
     } on DioException catch (e) {
       throw _failure(
-          e.response?.data, e.response?.statusCode, 'Không thể từ chối đơn');
+          e.response?.data, e.response?.statusCode, 'Không thể phê duyệt đơn');
     }
   }
 
