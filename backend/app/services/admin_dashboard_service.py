@@ -314,6 +314,16 @@ def get_daily_reports_by_date(
             )
         )
 
+    status_priority = {"read": 0, "sent": 1, "draft": 2, "missing": 3}
+    all_items.sort(key=lambda it: (status_priority.get(it.status, 9), it.class_name, it.child_name))
+
+    latest_q = db.query(func.max(DailyReport.report_date))
+    if class_id is not None:
+        latest_q = latest_q.join(Child, DailyReport.child_id == Child.child_id).filter(
+            Child.class_id == class_id
+        )
+    latest_date = latest_q.scalar()
+
     if status == "sent":
         filtered_items = [item for item in all_items if item.status in ("sent", "read")]
     elif status in ("draft", "missing", "read"):
@@ -323,6 +333,7 @@ def get_daily_reports_by_date(
 
     return AdminDailyReportListResponse(
         report_date=target_date.isoformat(),
+        latest_report_date=latest_date.isoformat() if latest_date else None,
         total_children=len(all_items),
         sent_count=sent_count,
         draft_count=draft_count,
