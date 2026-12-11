@@ -4,11 +4,12 @@ import logging
 import os
 import socket
 import time
+import uuid
 from datetime import UTC, date, datetime, timedelta
 
 import redis
 from app.config import get_today, settings
-from app.models.child import Child, Parent
+from app.models.child import Child, ChildStatus, Parent
 from app.models.report import (
     DailyReport,
     DailyReportStatus,
@@ -17,8 +18,11 @@ from app.models.report import (
 )
 from app.models.user import Class_, School, Teacher
 from app.schemas.admin_dashboard import (
+    AdminDailyReportItem,
+    AdminDailyReportListResponse,
     AdminOverviewStats,
     ClassProgressStat,
+    DailyReportActivityItem,
     ReportTrendItem,
     ServiceHealthItem,
     SystemHealthStats,
@@ -26,7 +30,7 @@ from app.schemas.admin_dashboard import (
 )
 from sqlalchemy import Date, cast, func, text
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 logger = logging.getLogger(__name__)
 
@@ -172,6 +176,127 @@ def get_report_trends(db: Session, days: int = 7) -> list[ReportTrendItem]:
             )
             for m_str, data in sorted(month_map.items())
         ]
+
+
+def get_daily_reports_by_date(
+    db: Session,
+    report_date: date | None = None,
+    class_id: uuid.UUID | None = None,
+    status: str | None = None,
+    search: str | None = None,
+) -> AdminDailyReportListResponse:
+    """Lấy danh sách báo cáo hằng ngày của toàn bộ học sinh đang theo học."""
+    target_date = report_date or get_today()
+
+    child_query = (
+        db.query(Child, Class_.name)
+        .outerjoin(Class_, Child.class_id == Class_.class_id)
+        .filter(Child.status == ChildStatus.ENROLLED)
+    )
+    if class_id is not None:
+        child_query = child_query.filter(Child.class_id == class_id)
+
+    rows = child_query.order_by(Class_.name.asc(), Child.full_name.asc()).all()
+
+    keyword = search.strip().lower() if search and search.strip() else None
+    if keyword:
+        rows = [
+            (child, cls_name)
+            for child, cls_name in rows
+            if keyword in (child.full_name or "").lower()
+            or keyword in (child.nickname or "").lower()
+        ]
+
+    child_ids = [child.child_id for child, _ in rows]
+
+    reports_by_child: dict[uuid.UUID, DailyReport] = {}
+    if child_ids:
+        reports = (
+            db.query(DailyReport)
+            .options(selectinload(DailyReport.activities))
+            .filter(
+                DailyReport.report_date == target_date,
+                DailyReport.child_id.in_(child_ids),
+            )
+            .all()
+        )
+        for rep in reports:
+            if rep.child_id is not None:
+                reports_by_child[rep.child_id] = rep
+
+    # Map giáo viên phụ trách theo lớp để hiển thị kể cả khi bé chưa có báo cáo
+    teacher_by_class: dict[uuid.UUID, str] = {}
+    for t in db.query(Teacher).filter(Teacher.class_id.isnot(None)).all():
+        if t.class_id is not None and t.class_id not in teacher_by_class:
+            teacher_by_class[t.class_id] = t.full_name
+
+    all_items: list[AdminDailyReportItem] = []
+    sent_count = 0
+    draft_count = 0
+    missing_count = 0
+
+    for child, cls_name in rows:
+        rep = reports_by_child.get(child.child_id)
+        if rep is None:
+            norm_status = "missing"
+            missing_count += 1
+        elif rep.status == DailyReportStatus.READ:
+            norm_status = "read"
+            sent_count += 1
+        elif rep.status in SENT_STATUSES:
+            norm_status = "sent"
+            sent_count += 1
+        else:
+            norm_status = "draft"
+            draft_count += 1
+
+        rep_teacher = rep.teacher.full_name if rep and rep.teacher else None
+        fallback_teacher = teacher_by_class.get(child.class_id) if child.class_id else None
+
+        activities = []
+        if rep is not None:
+            activities = [
+                DailyReportActivityItem(
+                    category=act.category.value if hasattr(act.category, "value") else str(act.category),
+                    title=act.title,
+                    description=act.description,
+                )
+                for act in sorted(rep.activities, key=lambda a: a.entry_order)
+            ]
+
+        all_items.append(
+            AdminDailyReportItem(
+                child_id=str(child.child_id),
+                child_name=child.full_name,
+                nickname=child.nickname,
+                class_id=str(child.class_id) if child.class_id else None,
+                class_name=cls_name or "",
+                teacher_name=rep_teacher or fallback_teacher,
+                report_id=str(rep.daily_report_id) if rep else None,
+                report_date=target_date.isoformat(),
+                status=norm_status,
+                summary_text=rep.summary_text if rep else None,
+                sent_at=rep.sent_at.isoformat() if rep and rep.sent_at else None,
+                read_at=rep.read_at.isoformat() if rep and rep.read_at else None,
+                activities=activities,
+            )
+        )
+
+    if status == "sent":
+        filtered_items = [item for item in all_items if item.status in ("sent", "read")]
+    elif status in ("draft", "missing", "read"):
+        filtered_items = [item for item in all_items if item.status == status]
+    else:
+        filtered_items = all_items
+
+    return AdminDailyReportListResponse(
+        report_date=target_date.isoformat(),
+        total_children=len(all_items),
+        sent_count=sent_count,
+        draft_count=draft_count,
+        missing_count=missing_count,
+        items=filtered_items,
+    )
 
     start_date = today - timedelta(days=days - 1)
 

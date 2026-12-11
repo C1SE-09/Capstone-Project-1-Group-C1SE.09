@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import uuid
 from datetime import date
 
 from app.core.admin_security import require_admin
@@ -9,6 +10,7 @@ from app.core.security import get_current_user
 from app.models.admin_user import AdminUser
 from app.models.user import User, UserRole
 from app.schemas.admin_dashboard import (
+    AdminDailyReportListResponse,
     AdminOverviewStats,
     ClassProgressStat,
     ReportTrendItem,
@@ -81,6 +83,29 @@ def get_report_trends(
 ) -> list[ReportTrendItem]:
     """Thống kê số lượng báo cáo (nháp / đã gửi) theo từng ngày để vẽ biểu đồ đường hoặc cột."""
     return admin_dashboard_service.get_report_trends(db, days=days)
+
+
+@router.get(
+    "/daily-reports",
+    response_model=AdminDailyReportListResponse,
+    summary="Danh sách báo cáo hằng ngày theo ngày và lớp",
+)
+def get_daily_reports(
+    report_date: date | None = Query(None, description="Ngày cần xem báo cáo (YYYY-MM-DD, mặc định hôm nay)"),
+    class_id: uuid.UUID | None = Query(None, description="Lọc theo lớp học"),
+    status_filter: str | None = Query(None, alias="status", description="Lọc trạng thái: sent | draft | missing"),
+    search: str | None = Query(None, description="Tìm theo tên hoặc biệt danh của bé"),
+    db: Session = Depends(get_db),
+    _: User | None = Depends(check_admin_access),
+) -> AdminDailyReportListResponse:
+    """Trả về danh sách báo cáo hằng ngày của từng học sinh để School Admin theo dõi."""
+    return admin_dashboard_service.get_daily_reports_by_date(
+        db,
+        report_date=report_date,
+        class_id=class_id,
+        status=status_filter,
+        search=search,
+    )
 
 
 @router.get(
