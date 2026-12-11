@@ -177,6 +177,38 @@ def get_report_trends(db: Session, days: int = 7) -> list[ReportTrendItem]:
             for m_str, data in sorted(month_map.items())
         ]
 
+    start_date = today - timedelta(days=days - 1)
+
+    reports = (
+        db.query(DailyReport)
+        .filter(DailyReport.report_date >= start_date, DailyReport.report_date <= today)
+        .all()
+    )
+
+    day_map: dict[str, dict[str, int]] = {}
+    for i in range(days):
+        d_str = (start_date + timedelta(days=i)).isoformat()
+        day_map[d_str] = {"total": 0, "sent": 0, "draft": 0}
+
+    for r in reports:
+        d_str = r.report_date.isoformat()
+        if d_str in day_map:
+            day_map[d_str]["total"] += 1
+            if r.status in SENT_STATUSES:
+                day_map[d_str]["sent"] += 1
+            elif r.status == DailyReportStatus.DRAFT:
+                day_map[d_str]["draft"] += 1
+
+    return [
+        ReportTrendItem(
+            report_date=d_str,
+            total_reports=data["total"],
+            sent_reports=data["sent"],
+            draft_reports=data["draft"],
+        )
+        for d_str, data in sorted(day_map.items())
+    ]
+
 
 def get_daily_reports_by_date(
     db: Session,
@@ -297,38 +329,6 @@ def get_daily_reports_by_date(
         missing_count=missing_count,
         items=filtered_items,
     )
-
-    start_date = today - timedelta(days=days - 1)
-
-    reports = (
-        db.query(DailyReport)
-        .filter(DailyReport.report_date >= start_date, DailyReport.report_date <= today)
-        .all()
-    )
-
-    day_map: dict[str, dict[str, int]] = {}
-    for i in range(days):
-        d_str = (start_date + timedelta(days=i)).isoformat()
-        day_map[d_str] = {"total": 0, "sent": 0, "draft": 0}
-
-    for r in reports:
-        d_str = r.report_date.isoformat()
-        if d_str in day_map:
-            day_map[d_str]["total"] += 1
-            if r.status in SENT_STATUSES:
-                day_map[d_str]["sent"] += 1
-            elif r.status == DailyReportStatus.DRAFT:
-                day_map[d_str]["draft"] += 1
-
-    return [
-        ReportTrendItem(
-            report_date=d_str,
-            total_reports=data["total"],
-            sent_reports=data["sent"],
-            draft_reports=data["draft"],
-        )
-        for d_str, data in sorted(day_map.items())
-    ]
 
 
 def get_voice_record_stats(db: Session) -> VoiceRecordStats:
