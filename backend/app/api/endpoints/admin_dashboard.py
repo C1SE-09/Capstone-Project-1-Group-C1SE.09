@@ -75,7 +75,7 @@ def get_classes_progress(
     summary="Biểu đồ xu hướng báo cáo",
 )
 def get_report_trends(
-    days: int = Query(7, ge=1, le=60, description="Số ngày gần nhất cần thống kê (1 - 60 ngày)"),
+    days: int = Query(7, ge=1, le=365, description="Số ngày gần nhất cần thống kê (1 - 365 ngày)"),
     db: Session = Depends(get_db),
     _: User | None = Depends(check_admin_access),
 ) -> list[ReportTrendItem]:
