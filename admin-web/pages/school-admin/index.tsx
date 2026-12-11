@@ -380,21 +380,25 @@ function TrendChart({
 
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
 
-  const { w, h, padding, points, total } = useMemo(() => {
+  const { w, h, padLeft, padRight, padTop, padBottom, maxYVal, points, total } = useMemo(() => {
     const w = containerWidth > 0 ? containerWidth : 480;
-    const h = 180;
-    const padding = 20;
-    const max = Math.max(
+    const h = 190;
+    const padLeft = 36;
+    const padRight = 16;
+    const padTop = 16;
+    const padBottom = 16;
+    const rawMax = Math.max(
       1,
       ...data.map((d) => Math.max(d.sent_reports, d.draft_reports)),
     );
+    const maxYVal = Math.max(3, Math.ceil(rawMax / 3) * 3);
     const total = data.length;
-    const innerW = w - padding * 2;
-    const innerH = h - padding * 2;
+    const innerW = w - padLeft - padRight;
+    const innerH = h - padTop - padBottom;
     const points = data.map((d, i) => {
-      const x = padding + (innerW * i) / Math.max(1, total - 1);
-      const sentY = padding + innerH - (d.sent_reports / max) * innerH;
-      const draftY = padding + innerH - (d.draft_reports / max) * innerH;
+      const x = padLeft + (innerW * i) / Math.max(1, total - 1);
+      const sentY = padTop + innerH - (d.sent_reports / maxYVal) * innerH;
+      const draftY = padTop + innerH - (d.draft_reports / maxYVal) * innerH;
       return {
         x,
         sentY,
@@ -404,11 +408,11 @@ function TrendChart({
         draft: d.draft_reports,
       };
     });
-    return { w, h, padding, points, total };
+    return { w, h, padLeft, padRight, padTop, padBottom, maxYVal, points, total };
   }, [data, containerWidth]);
 
-  const bottomY = h - padding;
-  const topY = padding;
+  const bottomY = h - padBottom;
+  const topY = padTop;
   const sentCurve = toSmoothPath(
     points.map((p) => ({ x: p.x, y: p.sentY })),
     topY,
@@ -421,19 +425,20 @@ function TrendChart({
   );
 
   const hoveredPoint = hoverIndex !== null ? points[hoverIndex] : null;
+  const yTicks = [0, 1, 2, 3];
 
   return (
-    <div ref={containerRef} className="relative w-full select-none pt-1 min-h-[200px]">
+    <div ref={containerRef} className="relative w-full select-none pt-1 min-h-[210px]">
       {isLoading ? (
-        <div className="flex items-center justify-center h-[180px]">
+        <div className="flex items-center justify-center h-[190px]">
           <Spinner />
         </div>
       ) : data.length === 0 ? (
-        <div className="flex items-center justify-center h-[180px] text-[#65727D] text-xs">
+        <div className="flex items-center justify-center h-[190px] text-[#65727D] text-xs">
           {lang === "en" ? "No trend data yet." : "Chưa có dữ liệu xu hướng."}
         </div>
       ) : containerWidth === 0 ? (
-        <div className="flex items-center justify-center h-[180px]">
+        <div className="flex items-center justify-center h-[190px]">
           <Spinner />
         </div>
       ) : (
@@ -443,18 +448,41 @@ function TrendChart({
             className="w-full block overflow-visible"
             style={{ height: h }}
           >
-            {[0, 0.33, 0.66, 1].map((p, idx) => {
-              const y = padding + (h - padding * 2) * (1 - p);
+            {/* Trục Y bên trái */}
+            <line
+              x1={padLeft}
+              x2={padLeft}
+              y1={padTop}
+              y2={h - padBottom}
+              stroke="#D4DBE0"
+              strokeWidth={1}
+            />
+
+            {yTicks.map((step) => {
+              const ratio = step / 3;
+              const y = padTop + (h - padTop - padBottom) * (1 - ratio);
+              const val = Math.round(maxYVal * ratio);
               return (
-                <line
-                  key={idx}
-                  x1={padding}
-                  x2={w - padding}
-                  y1={y}
-                  y2={y}
-                  stroke="#E5E8EB"
-                  strokeDasharray="3 3"
-                />
+                <g key={step}>
+                  <line
+                    x1={padLeft}
+                    x2={w - padRight}
+                    y1={y}
+                    y2={y}
+                    stroke="#E5E8EB"
+                    strokeDasharray={step === 0 ? undefined : "3 3"}
+                  />
+                  <text
+                    x={padLeft - 8}
+                    y={y + 3.5}
+                    textAnchor="end"
+                    fontSize={10}
+                    fontWeight={600}
+                    fill="#8C9BA5"
+                  >
+                    {val}
+                  </text>
+                </g>
               );
             })}
 
@@ -505,7 +533,7 @@ function TrendChart({
             })}
 
             {points.map((p, i) => {
-              const colW = (w - padding * 2) / Math.max(1, total - 1);
+              const colW = (w - padLeft - padRight) / Math.max(1, total - 1);
               return (
                 <rect
                   key={i}
