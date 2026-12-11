@@ -36,6 +36,7 @@ interface AdminDailyReportItem {
 
 interface DailyReportListResponse {
   report_date: string;
+  latest_report_date?: string | null;
   total_children: number;
   sent_count: number;
   draft_count: number;
@@ -337,6 +338,27 @@ export default function SchoolAdminDailyReportsPage() {
           </div>
         )}
 
+        {data &&
+          data.sent_count === 0 &&
+          data.draft_count === 0 &&
+          data.latest_report_date &&
+          data.latest_report_date !== reportDate && (
+            <div className="p-3.5 bg-[#FEF6E6] border border-[#B0791B]/30 text-[#B0791B] rounded-[16px] text-xs flex flex-wrap items-center justify-between gap-3">
+              <span>
+                {lang === "en"
+                  ? `No reports on ${reportDate}. Latest available date: ${data.latest_report_date}.`
+                  : `Ngày ${reportDate} chưa có báo cáo nào. Ngày gần nhất có dữ liệu là ${data.latest_report_date}.`}
+              </span>
+              <button
+                type="button"
+                onClick={() => setReportDate(data.latest_report_date!)}
+                className="px-3 py-1.5 rounded-[10px] bg-[#B0791B] text-white font-bold hover:opacity-90 transition cursor-pointer"
+              >
+                {lang === "en" ? `View ${data.latest_report_date}` : `Xem ngày ${data.latest_report_date}`}
+              </button>
+            </div>
+          )}
+
         {/* Bảng danh sách */}
         <div className="bg-white rounded-[24px] border border-[#E5E8EB] shadow-soft overflow-hidden">
           {isLoading ? (
@@ -391,7 +413,9 @@ export default function SchoolAdminDailyReportsPage() {
                           <p className="text-xs text-[#65727D] line-clamp-2">
                             {item.summary_text ||
                               (item.activities.length > 0
-                                ? item.activities.map((a) => a.title).join(" · ")
+                                ? item.activities
+                                    .map((a) => (a.description ? `${a.title}: ${a.description}` : a.title))
+                                    .join(" · ")
                                 : "—")}
                           </p>
                         </td>

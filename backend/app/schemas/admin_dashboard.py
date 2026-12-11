@@ -113,6 +113,7 @@ class AdminDailyReportListResponse(BaseModel):
     """Danh sách báo cáo hằng ngày toàn trường theo ngày lọc."""
 
     report_date: str
+    latest_report_date: str | None = None
     total_children: int
     sent_count: int
     draft_count: int
