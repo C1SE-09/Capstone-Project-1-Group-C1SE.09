@@ -13,7 +13,6 @@ Voice-driven daily reports and kindergarten management platform for Vietnamese k
 ├── admin-web/        Next.js 15.5 Web Portal (School Admin & System/Bug-Report Admin)
 ├── backend/          FastAPI API, SQLAlchemy 2.0, Alembic migrations, Celery workers & Beat, RunPod STT
 ├── frontend/         Flutter mobile/web client for Teachers & Parents
-├── docs/             Architecture, API specs, design references & deployment guides
 ├── postman/          Postman API collections
 ├── docker-compose.yml
 └── .github/workflows/ CI/CD pipelines (Backend, Flutter, Admin Web, VPS deploy)

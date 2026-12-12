@@ -469,6 +469,7 @@ class Teacher(Base, TimestampMixin):
         Index("ix_teacher_class_id", "class_id"),
         Index("ix_teacher_email", "email"),
         Index("ix_teacher_status", "status"),
+        Index("ix_teacher_created_at", "created_at"),
         {"comment": "Teachers / educators registered in ADARK"},
     )
 
