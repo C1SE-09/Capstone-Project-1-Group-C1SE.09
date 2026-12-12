@@ -206,23 +206,21 @@ class _ParentRequestDetailScreenState extends State<ParentRequestDetailScreen> {
                             const SizedBox(height: 6),
                             Text(request.reason),
                           ])),
-                      if (request.status == LeaveStatus.rejected &&
-                          request.rejectReason?.isNotEmpty == true) ...[
+                      if (request.status == LeaveStatus.approved &&
+                          request.teacherNote?.isNotEmpty == true) ...[
                         const SizedBox(height: 12),
                         ParentRequestCard(
-                            color: context.k.badTint,
+                            color: context.k.brandTint,
                             child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text(
-                                      context.l10n?.requestRejectReason ??
-                                          'Lý do từ chối',
+                                  Text('Ghi chú của giáo viên',
                                       style: TextStyle(
-                                          color: context.k.bad,
+                                          color: context.k.brand,
                                           fontWeight: FontWeight.w600)),
                                   const SizedBox(height: 6),
-                                  Text(request.rejectReason!,
-                                      style: TextStyle(color: context.k.bad)),
+                                  Text(request.teacherNote!,
+                                      style: TextStyle(color: context.k.ink)),
                                 ])),
                       ],
                       if (request.attachmentUrl != null) ...[
@@ -321,7 +319,6 @@ class _ReviewStatus extends StatelessWidget {
     final (ink, tint) = switch (request.status) {
       LeaveStatus.pending => (k.warnDeep, k.warnTint),
       LeaveStatus.approved => (k.ok, k.okTint),
-      LeaveStatus.rejected => (k.bad, k.badTint),
       LeaveStatus.cancelled => (k.inkSoft, k.surfaceSunken),
     };
     return ParentRequestCard(
@@ -393,8 +390,6 @@ class _Timeline extends StatelessWidget {
                 context.l10n?.requestWaitingTeacher ?? 'Đang chờ giáo viên duyệt',
               LeaveStatus.approved =>
                 context.l10n?.requestTeacherApproved ?? 'Giáo viên đã duyệt',
-              LeaveStatus.rejected =>
-                context.l10n?.requestTeacherRejected ?? 'Giáo viên đã từ chối',
               LeaveStatus.cancelled =>
                 context.l10n?.requestParentCancelled ?? 'Phụ huynh đã hủy đơn',
             },

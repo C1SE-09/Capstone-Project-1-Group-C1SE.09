@@ -47,7 +47,7 @@ Map<String, dynamic> requestJson({String status = 'pending'}) => {
       'status': status,
       'created_at': '2026-10-28T10:00:00+07:00',
       'attachment_url': null,
-      'reject_reason': null,
+      'teacher_note': null,
       'reviewed_by': null,
       'reviewed_at': null,
       'child_name': 'Nguyễn Minh An',
@@ -57,9 +57,9 @@ Map<String, dynamic> requestJson({String status = 'pending'}) => {
 
 void main() {
   test(
-      'approve reject and cancel 401 each make one mutation attempt without replay',
+      'approve and cancel 401 each make one mutation attempt without replay',
       () async {
-    for (final action in ['approve', 'reject', 'cancel']) {
+    for (final action in ['approve', 'cancel']) {
       final transport =
           RequestTransport((_) => jsonBody({'detail': 'Phiên hết hạn'}, 401));
       final repository = HttpLeaveRequestRepository(
@@ -67,9 +67,8 @@ void main() {
             ..httpClientAdapter = transport);
       await expectLater(
           switch (action) {
-            'approve' => repository.approveLeaveRequest('request-1'),
-            'reject' => repository.rejectLeaveRequest(
-                requestId: 'request-1', rejectReason: 'Bổ sung thông tin'),
+            'approve' => repository.approveLeaveRequest('request-1',
+                teacherNote: 'Ghi chú'),
             _ => repository.cancelRequest('request-1'),
           },
           throwsA(isA<LeaveRequestException>()));
@@ -218,11 +217,11 @@ void main() {
     expect(old.expectedArrivalTime, isNull);
     expect(old.mealWarningAcknowledged, isFalse);
     final late = LeaveRequestEntity.fromJson({
-      ...requestJson(status: 'rejected'),
+      ...requestJson(status: 'approved'),
       'request_type': 'late_arrival',
       'expected_arrival_time': '08:30:00',
       'meal_warning_acknowledged': true,
-      'reject_reason': 'Vui lòng cập nhật giờ dự kiến',
+      'teacher_note': 'Cô đã ghi nhận giờ bé đến',
       'reviewed_by': 'teacher-1',
       'reviewer_name': 'Cô Hương',
       'reviewed_at': '2026-10-28T11:00:00+07:00',
@@ -230,9 +229,9 @@ void main() {
     expect(late.requestType, LeaveRequestType.lateArrival);
     expect(late.expectedArrivalTime, '08:30:00');
     expect(late.mealWarningAcknowledged, isTrue);
-    expect(late.status, LeaveStatus.rejected);
+    expect(late.status, LeaveStatus.approved);
     expect(late.reviewerName, 'Cô Hương');
-    expect(late.rejectReason, 'Vui lòng cập nhật giờ dự kiến');
+    expect(late.teacherNote, 'Cô đã ghi nhận giờ bé đến');
   });
 
   test('mine passes child, status and pagination; detail reads fresh DTO',

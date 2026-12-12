@@ -479,24 +479,32 @@ def test_routes_require_authentication(env):
         assert getattr(env.client, method)(path, **kwargs).status_code == 401
 
 
-@pytest.mark.parametrize("action", ["approve", "reject"])
-def test_review_locks_only_request_and_refuses_a_second_transition(env, action):
+def test_review_locks_only_request_and_refuses_a_second_transition(env):
     req = seed_request(env)
     env.actor = env.teacher
-    kwargs = {"json": {"reject_reason": "Không phù hợp"}} if action == "reject" else {}
-    url = f"/api/leave-requests/{req.request_id}/{action}"
-    first = env.client.post(url, **kwargs)
+    url = f"/api/leave-requests/{req.request_id}/approve"
+    first = env.client.post(url, json={"teacher_note": "Cô đã ghi nhận"})
     assert first.status_code == 200, first.text
     assert first.json()["reviewer_name"] == "Cô Mai"
-    second = env.client.post(url, **kwargs)
+    assert first.json()["teacher_note"] == "Cô đã ghi nhận"
+    second = env.client.post(url)
     assert second.status_code == 400
     locks = [str(s.compile(dialect=postgresql.dialect())) for s in env.statements
              if getattr(s, "_for_update_arg", None) is not None]
     assert locks and all("FOR UPDATE OF leave_request" in text for text in locks)
 
 
-@pytest.mark.parametrize("action", ["approve", "reject"])
-def test_review_queues_parent_notification_after_persisting_decision(env, action, monkeypatch):
+def test_reject_endpoint_is_removed(env):
+    req = seed_request(env)
+    env.actor = env.teacher
+    response = env.client.post(
+        f"/api/leave-requests/{req.request_id}/reject",
+        json={"reject_reason": "Không phù hợp"},
+    )
+    assert response.status_code in (404, 405), response.text
+
+
+def test_review_queues_parent_notification_after_persisting_decision(env, monkeypatch):
     from types import SimpleNamespace
     from app.api.endpoints import leave_request as routes
 
@@ -509,13 +517,14 @@ def test_review_queues_parent_notification_after_persisting_decision(env, action
         SimpleNamespace(delay=lambda request_id: queued.append(request_id)),
         raising=False,
     )
-    kwargs = {"json": {"reject_reason": "Không phù hợp"}} if action == "reject" else {}
 
     response = env.client.post(
-        f"/api/leave-requests/{req.request_id}/{action}", **kwargs
+        f"/api/leave-requests/{req.request_id}/approve",
+        json={"teacher_note": "Chúc bé mau khỏe"},
     )
 
     assert response.status_code == 200, response.text
+    assert response.json()["teacher_note"] == "Chúc bé mau khỏe"
     assert queued == [str(req.request_id)]
 
 
@@ -533,14 +542,12 @@ def test_review_refreshes_cached_pending_state_before_transition(env):
     assert req.status == LeaveRequestStatus.REJECTED
 
 
-@pytest.mark.parametrize("action", ["approve", "reject"])
-def test_review_rejects_parent_or_other_class_teacher(env, action):
+def test_review_rejects_parent_or_other_class_teacher(env):
     req = seed_request(env, child_id=env.other_child.child_id,
                        class_id=env.other_class.class_id, parent_id=env.parents[2].parent_id)
-    kwargs = {"json": {"reject_reason": "Không phù hợp"}} if action == "reject" else {}
     for actor in [env.parents[2], env.teacher]:
         env.actor = actor
-        assert env.client.post(f"/api/leave-requests/{req.request_id}/{action}", **kwargs).status_code == 403
+        assert env.client.post(f"/api/leave-requests/{req.request_id}/approve").status_code == 403
     env.db.refresh(req)
     assert req.status == LeaveRequestStatus.PENDING
 
@@ -656,14 +663,14 @@ def test_teacher_list_and_parent_history_carry_type_eta_and_decision(env):
     assert history["items"][0]["expected_arrival_time"] == "09:00:00"
 
 
-def test_review_does_not_log_medical_or_rejection_reason(env, caplog):
+def test_review_does_not_log_medical_or_teacher_note(env, caplog):
     req = seed_request(env, reason="Thông tin y tế riêng tư")
     env.actor = env.teacher
     with caplog.at_level("INFO"):
-        response = env.client.post(f"/api/leave-requests/{req.request_id}/reject",
-                                   json={"reject_reason": "Lý do riêng tư"})
+        response = env.client.post(f"/api/leave-requests/{req.request_id}/approve",
+                                   json={"teacher_note": "Ghi chú riêng tư"})
     assert response.status_code == 200, response.text
-    assert "Lý do riêng tư" not in caplog.text
+    assert "Ghi chú riêng tư" not in caplog.text
     assert "Thông tin y tế riêng tư" not in caplog.text
 
 

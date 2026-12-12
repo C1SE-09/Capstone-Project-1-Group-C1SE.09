@@ -684,3 +684,192 @@ def test_report_dict_includes_responses():
         assert payload["responses"][0]["content"] == "Bé An sốt nhẹ"
         assert payload["responses"][0]["author_name"] == "Mẹ An"
     engine.dispose()
+
+
+# ===========================================================================
+# 9) Gỡ tin nhắn kiểu Messenger (unsend)
+# ===========================================================================
+
+
+def test_parent_can_unsend_own_text_message(env):
+    as_user(env, env.parents[0])
+    created = env.client.post(
+        f"/api/report-responses/reports/{env.report.daily_report_id}",
+        json={"content": "Tin nhắn gửi nhầm"},
+    )
+    assert created.status_code == 201
+    response_id = created.json()["response"]["response_id"]
+
+    unsend_resp = env.client.post(f"/api/report-responses/{response_id}/unsend")
+    assert unsend_resp.status_code == 200
+    body = unsend_resp.json()["response"]
+    assert body["is_unsent"] is True
+    assert body["unsent_at"] is not None
+    assert body["content"] == ""
+    assert body["has_image"] is False
+    assert body["has_audio"] is False
+
+    # Idempotent khi gọi lại lần thứ 2
+    first_unsent_at = body["unsent_at"]
+    again = env.client.post(f"/api/report-responses/{response_id}/unsend")
+    assert again.status_code == 200
+    assert again.json()["response"]["is_unsent"] is True
+    assert again.json()["response"]["unsent_at"] == first_unsent_at
+
+    # Giáo viên xem danh sách cũng thấy tin đã gỡ và không tính là chưa đọc
+    as_user(env, env.teacher)
+    listed = env.client.get(
+        f"/api/report-responses/reports/{env.report.daily_report_id}",
+        params={"mark_read": False},
+    )
+    assert listed.status_code == 200
+    assert listed.json()["unread_count"] == 0
+    assert listed.json()["responses"][0]["is_unsent"] is True
+    assert listed.json()["responses"][0]["content"] == ""
+
+
+def test_teacher_can_unsend_own_message(env):
+    as_user(env, env.teacher)
+    created = env.client.post(
+        f"/api/report-responses/reports/{env.report.daily_report_id}/reply",
+        json={"content": "Cô nhắn nhầm lớp ạ"},
+    )
+    assert created.status_code == 201
+    response_id = created.json()["response"]["response_id"]
+
+    unsend_resp = env.client.post(f"/api/report-responses/{response_id}/unsend")
+    assert unsend_resp.status_code == 200
+    assert unsend_resp.json()["response"]["is_unsent"] is True
+    assert unsend_resp.json()["response"]["content"] == ""
+
+
+def test_unsend_clears_image_and_audio_attachments(env, monkeypatch):
+    deleted_paths: list[str] = []
+    image_path = f"/api/report-responses/attachments/{env.child.child_id}/{uuid.uuid4()}"
+    audio_path = f"/api/report-responses/audio/{env.child.child_id}/{uuid.uuid4()}"
+
+    monkeypatch.setattr(
+        routes.attachments,
+        "save_attachment",
+        lambda **kwargs: image_path,
+    )
+    monkeypatch.setattr(
+        routes.attachments,
+        "save_audio_attachment",
+        lambda **kwargs: audio_path,
+    )
+    monkeypatch.setattr(
+        routes.attachments,
+        "delete_attachment_by_path",
+        lambda path: deleted_paths.append(path) or True,
+    )
+
+    as_user(env, env.parents[0])
+    img_resp = env.client.post(
+        f"/api/report-responses/reports/{env.report.daily_report_id}/with-image",
+        data={"content": "Ảnh gửi nhầm"},
+        files={"file": ("photo.jpg", b"\xff\xd8\xff" + b"0" * 32, "image/jpeg")},
+    )
+    assert img_resp.status_code == 201
+    img_id = img_resp.json()["response"]["response_id"]
+
+    audio_resp = env.client.post(
+        f"/api/report-responses/reports/{env.report.daily_report_id}/with-audio",
+        data={"content": "Tin nhắn thoại (5 giây)", "duration": "5"},
+        files={"file": ("voice.m4a", b"\x00\x00\x00\x20ftypM4A " + b"0" * 32, "audio/m4a")},
+    )
+    assert audio_resp.status_code == 201
+    audio_id = audio_resp.json()["response"]["response_id"]
+
+    u1 = env.client.post(f"/api/report-responses/{img_id}/unsend")
+    assert u1.status_code == 200
+    b1 = u1.json()["response"]
+    assert b1["is_unsent"] is True
+    assert b1["image_url"] is None
+    assert b1["has_image"] is False
+
+    u2 = env.client.post(f"/api/report-responses/{audio_id}/unsend")
+    assert u2.status_code == 200
+    b2 = u2.json()["response"]
+    assert b2["is_unsent"] is True
+    assert b2["audio_url"] is None
+    assert b2["audio_duration"] is None
+    assert b2["has_audio"] is False
+
+    assert deleted_paths == [image_path, audio_path]
+
+
+def test_only_author_can_unsend_message(env):
+    # Mẹ An gửi tin
+    as_user(env, env.parents[0])
+    parent_msg = env.client.post(
+        f"/api/report-responses/reports/{env.report.daily_report_id}",
+        json={"content": "Nhờ cô xem giúp bé"},
+    )
+    parent_msg_id = parent_msg.json()["response"]["response_id"]
+
+    # Bố An (cùng bé nhưng không phải tác giả) → 403
+    as_user(env, env.parents[1])
+    assert (
+        env.client.post(f"/api/report-responses/{parent_msg_id}/unsend").status_code
+        == 403
+    )
+
+    # Giáo viên cố gỡ tin của phụ huynh → 403
+    as_user(env, env.teacher)
+    assert (
+        env.client.post(f"/api/report-responses/{parent_msg_id}/unsend").status_code
+        == 403
+    )
+
+    # Phụ huynh lớp khác → 403
+    as_user(env, env.parents[2])
+    assert (
+        env.client.post(f"/api/report-responses/{parent_msg_id}/unsend").status_code
+        == 403
+    )
+
+    # Giáo viên gửi tin, phụ huynh cố gỡ → 403
+    as_user(env, env.teacher)
+    teacher_msg = env.client.post(
+        f"/api/report-responses/reports/{env.report.daily_report_id}/reply",
+        json={"content": "Cô đã ghi nhận ạ"},
+    )
+    teacher_msg_id = teacher_msg.json()["response"]["response_id"]
+
+    as_user(env, env.parents[0])
+    assert (
+        env.client.post(f"/api/report-responses/{teacher_msg_id}/unsend").status_code
+        == 403
+    )
+
+
+def test_resolved_message_can_still_be_unsent_and_unsent_cannot_be_resolved(env):
+    as_user(env, env.parents[0])
+    created = env.client.post(
+        f"/api/report-responses/reports/{env.report.daily_report_id}",
+        json={"content": "Tin đã được cô xử lý"},
+    )
+    response_id = created.json()["response"]["response_id"]
+
+    # Giáo viên đánh dấu đã xử lý
+    as_user(env, env.teacher)
+    res = env.client.post(
+        f"/api/report-responses/{response_id}/resolve",
+        json={"resolved": True},
+    )
+    assert res.status_code == 200
+
+    # Phụ huynh vẫn được phép gỡ tin của mình sau khi đã xử lý
+    as_user(env, env.parents[0])
+    unsend_resp = env.client.post(f"/api/report-responses/{response_id}/unsend")
+    assert unsend_resp.status_code == 200
+    assert unsend_resp.json()["response"]["is_unsent"] is True
+
+    # Giáo viên không thể đánh dấu xử lý một tin nhắn đã bị gỡ
+    as_user(env, env.teacher)
+    resolve_after = env.client.post(
+        f"/api/report-responses/{response_id}/resolve",
+        json={"resolved": True},
+    )
+    assert resolve_after.status_code == 409

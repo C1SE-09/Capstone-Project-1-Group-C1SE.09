@@ -21,7 +21,7 @@ import { formatSchoolName } from "@/lib/locale-helper";
 
 interface Props {
   children: ReactNode;
-  active: "overview" | "teachers" | "students" | "parents" | "schedules" | "classes" | "health-exam" | "account" | "features" | string;
+  active: "overview" | "teachers" | "students" | "parents" | "schedules" | "classes" | "health-exam" | "reports" | "account" | "features" | string;
   pageTitle?: string;
   pageAction?: ReactNode;
 }
@@ -40,8 +40,8 @@ const PRIMARY_NAV: NavLinkSpec[] = [
   { id: "parents", label: "Quản lý Phụ huynh", icon: "family", href: "/school-admin/parents" },
   { id: "schedules", label: "Thời khóa biểu", icon: "calendar", href: "/school-admin/schedules" },
   { id: "classes", label: "Quản lý Lớp học", icon: "class", href: "/school-admin/classes" },
+  { id: "reports", label: "Báo cáo hằng ngày", icon: "report", href: "/school-admin/reports" },
   { id: "health-exam", label: "Khám sức khỏe", icon: "health", href: "/school-admin/health-exam" },
-  { id: "account", label: "Tài khoản trường", icon: "person", href: "/school-admin/account" },
 ];
 
 function NavIcon({ name }: { name: string }) {
@@ -87,6 +87,12 @@ function NavIcon({ name }: { name: string }) {
       return (
         <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor">
           <path d="M19 3H5c-1.1 0-1.99.9-1.99 2L3 19c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-1 11h-4v4h-4v-4H6v-4h4V6h4v4h4v4z" />
+        </svg>
+      );
+    case "report":
+      return (
+        <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor">
+          <path d="M14 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z" />
         </svg>
       );
     case "person":
@@ -181,7 +187,11 @@ export default function SchoolAdminLayout({
                 }`}
               >
                 <NavIcon name={item.icon} />
-                <span className="truncate">{t(`nav.${item.id === "health-exam" ? "healthExam" : item.id}`, item.label)}</span>
+                <span className="truncate">
+                  {item.id === "reports"
+                    ? lang === "en" ? "Daily Reports" : "Báo cáo hằng ngày"
+                    : t(`nav.${item.id === "health-exam" ? "healthExam" : item.id}`, item.label)}
+                </span>
               </Link>
             );
           })}

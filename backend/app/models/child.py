@@ -16,7 +16,7 @@ Design decisions
 * ``TimestampMixin`` injects ``created_at`` / ``updated_at`` from ``base.py``.
 * ``medical_allergies`` is stored as free-text ``Text`` column so teachers can
   enter unstructured notes (e.g. "dị ứng tôm, lạc") without a rigid schema.
-  AI extraction (Gemini) can parse these later if needed.
+  AI extraction (PyTorch LSTM + Rule-based) can parse these later if needed.
 * Parent → Child is one-to-many (1-n): one Parent account (shared by both
   father and mother of a household) owns multiple children.
   This keeps auth simple – one Firebase UID per family.

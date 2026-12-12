@@ -7,10 +7,10 @@ services:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB}
-    # Bind mọi interface: worker RunPod (ngoài Internet) cần kết nối tới DB.
-    # An toàn nhờ PostgreSQL password + ufw chỉ cho IP RunPod.
+    # Chỉ bind nội bộ (127.0.0.1) hoặc IP VPN (Tailscale) qua INTERNAL_BIND_IP.
+    # Không bind 0.0.0.0 vì Docker tự mở iptables bỏ qua UFW.
     ports:
-      - "${POSTGRES_HOST_PORT}:5432"
+      - "${INTERNAL_BIND_IP:-127.0.0.1}:${POSTGRES_HOST_PORT:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -29,9 +29,9 @@ services:
     command: redis-server --appendonly yes --requirepass ${REDIS_PASSWORD}
     volumes:
       - redis_data:/data
-    # Bind mọi interface: worker RunPod cần kết nối tới Redis (queue audio).
+    # Chỉ bind nội bộ (127.0.0.1) hoặc IP VPN (Tailscale) qua INTERNAL_BIND_IP.
     ports:
-      - "6379:6379"
+      - "${INTERNAL_BIND_IP:-127.0.0.1}:6379:6379"
     environment:
       # REDISCLI_AUTH cho phép `redis-cli ping` không cần -a (không in warning).
       REDISCLI_AUTH: ${REDIS_PASSWORD}
@@ -50,7 +50,7 @@ services:
       MINIO_ROOT_USER: ${MINIO_USER}
       MINIO_ROOT_PASSWORD: ${MINIO_PASSWORD}
     ports:
-      - "9000:9000"   # MinIO API
+      - "${INTERNAL_BIND_IP:-127.0.0.1}:9000:9000"   # MinIO API (qua Nginx/Tailscale)
       - "127.0.0.1:9001:9001"   # MinIO Console (chỉ bind localhost, không expose ra Internet)
     volumes:
       - minio_data:/data
@@ -66,9 +66,9 @@ services:
     container_name: kinderlog_api
     restart: unless-stopped
     env_file: .env
-    # Bind mọi interface: app Flutter chạy ngoài Internet cần gọi API.
+    # Mặc định bind localhost (sau Nginx/Caddy). Nếu chạy trực tiếp không qua proxy, đặt API_BIND_IP=0.0.0.0 trong .env.
     ports:
-      - "8000:8000"
+      - "${API_BIND_IP:-127.0.0.1}:8000:8000"
     volumes:
       - ./backend:/app
     depends_on:

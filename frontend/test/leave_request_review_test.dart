@@ -41,7 +41,7 @@ class MockLeaveRequestRepository extends HttpLeaveRequestRepository {
   ];
   bool failReviewedRequests = false;
   bool approveCalled = false;
-  String? rejectReasonReceived;
+  String? teacherNoteReceived;
 
   @override
   Future<LeaveRequestEntity> getRequest(String id) async => [
@@ -75,8 +75,12 @@ class MockLeaveRequestRepository extends HttpLeaveRequestRepository {
   }
 
   @override
-  Future<LeaveRequestEntity> approveLeaveRequest(String requestId) async {
+  Future<LeaveRequestEntity> approveLeaveRequest(
+    String requestId, {
+    String? teacherNote,
+  }) async {
     approveCalled = true;
+    teacherNoteReceived = teacherNote;
     final item = pendingList.firstWhere((e) => e.requestId == requestId);
     pendingList.remove(item);
     final approvedItem = LeaveRequestEntity(
@@ -88,6 +92,7 @@ class MockLeaveRequestRepository extends HttpLeaveRequestRepository {
       toDate: item.toDate,
       reason: item.reason,
       status: LeaveStatus.approved,
+      teacherNote: teacherNote,
       createdAt: item.createdAt,
       childName: item.childName,
       parentName: item.parentName,
@@ -97,33 +102,6 @@ class MockLeaveRequestRepository extends HttpLeaveRequestRepository {
     );
     reviewedList.add(approvedItem);
     return approvedItem;
-  }
-
-  @override
-  Future<LeaveRequestEntity> rejectLeaveRequest({
-    required String requestId,
-    required String rejectReason,
-  }) async {
-    rejectReasonReceived = rejectReason;
-    final item = pendingList.firstWhere((e) => e.requestId == requestId);
-    pendingList.remove(item);
-    final rejectedItem = LeaveRequestEntity(
-      requestId: item.requestId,
-      childId: item.childId,
-      parentId: item.parentId,
-      classId: item.classId,
-      fromDate: item.fromDate,
-      toDate: item.toDate,
-      reason: item.reason,
-      status: LeaveStatus.rejected,
-      rejectReason: rejectReason,
-      createdAt: item.createdAt,
-      childName: item.childName,
-      parentName: item.parentName,
-      reviewedAt: DateTime.now(),
-    );
-    reviewedList.add(rejectedItem);
-    return rejectedItem;
   }
 }
 
@@ -284,7 +262,7 @@ void main() {
     expect(find.text('Nguyễn Văn Ba'), findsOneWidget);
     expect(find.byType(TabBar), findsNothing);
     expect(find.text('Duyệt đơn'), findsOneWidget);
-    expect(find.text('Từ chối'), findsOneWidget);
+    expect(find.text('Từ chối'), findsNothing);
     await tester.tap(find.text('Duyệt đơn'));
     await tester.pumpAndSettle();
     expect(mockRepo.approveCalled, isTrue);
@@ -388,7 +366,7 @@ void main() {
     expect(find.text('Đã duyệt'), findsOneWidget);
   });
 
-  testWidgets('Reject action opens dialog with mandatory reason validation',
+  testWidgets('Teacher can approve with optional note and no reject button exists',
       (tester) async {
     final mockRepo = MockLeaveRequestRepository();
 
@@ -403,36 +381,21 @@ void main() {
 
     await tester.pumpAndSettle();
 
-    // Bấm Từ chối
     await tester.tap(find.byKey(const ValueKey('leave-request-preview-req-1')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Từ chối'));
-    await tester.pumpAndSettle();
 
-    // Kiểm tra Dialog hiển thị
-    expect(find.text('Từ chối đơn'), findsOneWidget);
-    final confirmButtonFinder =
-        find.widgetWithText(FilledButton, 'Gửi từ chối');
-    expect(confirmButtonFinder, findsOneWidget);
+    expect(find.text('Từ chối'), findsNothing);
+    expect(find.text('Duyệt đơn'), findsOneWidget);
+    expect(find.byType(TextField), findsOneWidget);
 
-    // Khi ô nhập đang trống, nút không được kích hoạt (onPressed là null)
-    final initialButton = tester.widget<FilledButton>(confirmButtonFinder);
-    expect(initialButton.onPressed, isNull);
-
-    // Nhập lý do từ chối
     await tester.enterText(
-        find.byType(TextField), 'Trùng lịch thi bé cần có mặt');
+        find.byType(TextField), 'Cô đã ghi nhận, chúc bé mau khỏe');
     await tester.pumpAndSettle();
 
-    // Nút đã sẵn sàng
-    final enabledButton = tester.widget<FilledButton>(confirmButtonFinder);
-    expect(enabledButton.onPressed, isNotNull);
-
-    // Xác nhận từ chối
-    await tester.tap(confirmButtonFinder);
+    await tester.tap(find.text('Duyệt đơn'));
     await tester.pumpAndSettle();
 
-    expect(mockRepo.rejectReasonReceived, 'Trùng lịch thi bé cần có mặt');
-    expect(find.text('Từ chối'), findsOneWidget);
+    expect(mockRepo.approveCalled, isTrue);
+    expect(mockRepo.teacherNoteReceived, 'Cô đã ghi nhận, chúc bé mau khỏe');
   });
 }

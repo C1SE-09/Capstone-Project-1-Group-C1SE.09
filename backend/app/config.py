@@ -19,6 +19,8 @@ class Settings(BaseSettings):
     debug: bool = False
     jwt_secret_key: str = "change-me"
     cors_origins: str = (
+        "https://kinderlog.cv,"
+        "https://www.kinderlog.cv,"
         "https://web-kinderlog.vercel.app,"
         "https://admin-web-kinderlog.vercel.app,"
         "http://localhost:3000,"
@@ -26,9 +28,6 @@ class Settings(BaseSettings):
         "http://127.0.0.1:3000,"
         "http://127.0.0.1:3001"
     )
-
-    # AI (optional until sprint 2)
-    gemini_api_key: str = ""
 
     # Firebase Cloud Messaging (push notification) — đường dẫn service account JSON
     firebase_credentials_path: str = ""

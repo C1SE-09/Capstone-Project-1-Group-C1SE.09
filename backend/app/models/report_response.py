@@ -223,6 +223,18 @@ class ReportResponse(Base, TimestampMixin):
         nullable=True,
         comment="Thời điểm đánh dấu đã xử lý (UTC)",
     )
+    is_unsent: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default="false",
+        comment="Tin nhắn đã bị người gửi gỡ hay chưa",
+    )
+    unsent_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        comment="Thời điểm người gửi gỡ tin nhắn (UTC)",
+    )
 
     # --- Relationships ---
     daily_report: Mapped[DailyReport] = relationship(

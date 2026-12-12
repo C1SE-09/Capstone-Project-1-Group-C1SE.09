@@ -774,44 +774,78 @@ def batch_delete_classes(payload: BatchDeleteRequest, db: Session = Depends(get_
 @router.get("/parents")
 def list_parents(db: Session = Depends(get_db)):
     parents = db.query(Parent).order_by(Parent.created_at.desc()).all()
+    if not parents:
+        return []
+
+    parent_ids = [p.parent_id for p in parents]
+    parent_rel_by_id = {p.parent_id: p.relationship_ for p in parents}
+
+    # Batch load 1: toàn bộ User gắn với các phụ huynh (thay vì N queries)
+    users = db.query(User).filter(User.parent_id.in_(parent_ids)).all()
+    username_by_parent: dict[uuid.UUID, str] = {
+        u.parent_id: u.username for u in users if u.parent_id is not None
+    }
+
+    # Batch load 2: toàn bộ quan hệ parent_child + child + class (thay vì N*M lazy queries)
+    pc_rows = (
+        db.query(ParentChild.parent_id, Child, Class_.name)
+        .join(Child, ParentChild.child_id == Child.child_id)
+        .outerjoin(Class_, Child.class_id == Class_.class_id)
+        .filter(ParentChild.parent_id.in_(parent_ids))
+        .all()
+    )
+
+    children_by_parent: dict[uuid.UUID, list[tuple[Child, str]]] = {}
+    seen_by_parent: dict[uuid.UUID, set[uuid.UUID]] = {}
+    for pid, child, class_name in pc_rows:
+        seen = seen_by_parent.setdefault(pid, set())
+        if child.child_id not in seen:
+            seen.add(child.child_id)
+            children_by_parent.setdefault(pid, []).append((child, class_name or ""))
+
+    # Batch load 3: Fallback lấy học sinh liên kết qua Child.parent_id (dữ liệu seed / legacy)
+    legacy_rows = (
+        db.query(Child, Class_.name)
+        .outerjoin(Class_, Child.class_id == Class_.class_id)
+        .filter(Child.parent_id.in_(parent_ids))
+        .all()
+    )
+    sync_params: list[dict] = []
+    for child, class_name in legacy_rows:
+        pid = child.parent_id
+        if pid is None:
+            continue
+        seen = seen_by_parent.setdefault(pid, set())
+        if child.child_id not in seen:
+            seen.add(child.child_id)
+            children_by_parent.setdefault(pid, []).append((child, class_name or ""))
+            sync_params.append(
+                {
+                    "id": uuid.uuid4(),
+                    "pid": pid,
+                    "cid": child.child_id,
+                    "rel": parent_rel_by_id.get(pid) or "Phụ huynh",
+                }
+            )
+
+    if sync_params:
+        db.execute(
+            text(
+                "INSERT INTO parent_child (id, parent_id, child_id, relationship, is_primary, can_pickup, created_at, updated_at) "
+                "VALUES (:id, :pid, :cid, :rel, true, true, now(), now()) "
+                "ON CONFLICT (parent_id, child_id) DO NOTHING"
+            ),
+            sync_params,
+        )
+        db.commit()
+
     results = []
-    need_commit = False
     for p in parents:
         children_info = []
         child_ids = []
         children_list = []
 
-        seen_child_ids = set()
-        p_children = []
-        for c in p.children:
-            if c.child_id not in seen_child_ids:
-                seen_child_ids.add(c.child_id)
-                p_children.append(c)
-
-        # Fallback: Lấy các học sinh liên kết qua khóa ngoại trực tiếp Child.parent_id (dữ liệu seed / legacy)
-        legacy_children = db.query(Child).filter(Child.parent_id == p.parent_id).all()
-        for c in legacy_children:
-            if c.child_id not in seen_child_ids:
-                seen_child_ids.add(c.child_id)
-                p_children.append(c)
-                # Tự động đồng bộ vào bảng parent_child để các lần truy vấn sau luôn có trong p.children
-                db.execute(
-                    text(
-                        "INSERT INTO parent_child (id, parent_id, child_id, relationship, is_primary, can_pickup, created_at, updated_at) "
-                        "VALUES (:id, :pid, :cid, :rel, true, true, now(), now()) "
-                        "ON CONFLICT (parent_id, child_id) DO NOTHING"
-                    ),
-                    {
-                        "id": uuid.uuid4(),
-                        "pid": p.parent_id,
-                        "cid": c.child_id,
-                        "rel": p.relationship_ or "Phụ huynh",
-                    },
-                )
-                need_commit = True
-
-        for c in p_children:
-            c_class = c.class_.name if c.class_ else ""
+        for c, c_class in children_by_parent.get(p.parent_id, []):
             children_info.append(f"{c.full_name} ({c_class})" if c_class else c.full_name)
             child_ids.append(str(c.child_id))
             children_list.append({
@@ -826,7 +860,6 @@ def list_parents(db: Session = Depends(get_db)):
             if children_info
             else "Chưa liên kết học sinh"
         )
-        user = db.query(User).filter(User.parent_id == p.parent_id).first()
 
         results.append(
             {
@@ -835,7 +868,7 @@ def list_parents(db: Session = Depends(get_db)):
                 "phone": p.phone,
                 "email": p.email or "",
                 "relationship": p.relationship_ or "",
-                "username": user.username if user else None,
+                "username": username_by_parent.get(p.parent_id),
                 "status": p.status.value if hasattr(p.status, "value") else str(p.status),
                 "children_summary": children_summary,
                 "child_id": child_ids[0] if child_ids else None,
@@ -843,8 +876,6 @@ def list_parents(db: Session = Depends(get_db)):
                 "children": children_list,
             }
         )
-    if need_commit:
-        db.commit()
     return results
 
 

@@ -14,13 +14,12 @@ class LeaveRequestCard extends StatefulWidget {
       {super.key,
       required this.item,
       required this.onApprove,
-      required this.onReject,
       this.onAttachment,
       this.processing = false,
       this.initiallyExpanded = true,
       this.className});
   final LeaveRequestEntity item;
-  final VoidCallback onApprove, onReject;
+  final ValueChanged<String?> onApprove;
   final VoidCallback? onAttachment;
   final bool processing, initiallyExpanded;
   final String? className;
@@ -30,6 +29,13 @@ class LeaveRequestCard extends StatefulWidget {
 
 class _LeaveRequestCardState extends State<LeaveRequestCard> {
   late bool _open = widget.initiallyExpanded;
+  final TextEditingController _noteController = TextEditingController();
+
+  @override
+  void dispose() {
+    _noteController.dispose();
+    super.dispose();
+  }
   Future<void> _call() async {
     final uri = phoneCallUri(widget.item.contactPhone);
     if (uri == null) return;
@@ -157,27 +163,52 @@ class _LeaveRequestCardState extends State<LeaveRequestCard> {
                     phoneCallUri(item.contactPhone) == null ? null : _call,
                 child: Text(maskedPhone(item.contactPhone),
                     style: const TextStyle(fontSize: 12)))),
-        if (item.rejectReason?.isNotEmpty == true)
-          Text('${l10n?.rejectReasonLabel ?? 'Lý do từ chối'}: ${item.rejectReason}',
-              style: TextStyle(fontSize: 12, color: k.bad)),
+        if (item.teacherNote?.isNotEmpty == true)
+          Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Container(
+                  width: double.infinity,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  decoration: BoxDecoration(
+                      color: k.brandTint,
+                      borderRadius: BorderRadius.circular(10)),
+                  child: Text('Ghi chú của giáo viên: ${item.teacherNote}',
+                      style: TextStyle(fontSize: 12, color: k.ink)))),
         if (pending) ...[
           const SizedBox(height: 10),
-          Row(children: [
-            Expanded(
-                child: OutlinedButton(
-                    onPressed: widget.processing ? null : widget.onReject,
-                    style: OutlinedButton.styleFrom(
-                        foregroundColor: k.bad,
-                        side: BorderSide(color: k.bad),
-                        minimumSize: const Size(0, 48),
-                        shape: const StadiumBorder()),
-                    child: Text(l10n?.rejectAction ?? 'Từ chối'))),
-            const SizedBox(width: 8),
-            Expanded(
-                child: MedicationAction(
-                    label: l10n?.approveAction ?? 'Duyệt đơn',
-                    onPressed: widget.processing ? null : widget.onApprove)),
-          ])
+          TextField(
+            controller: _noteController,
+            enabled: !widget.processing,
+            maxLines: 2,
+            maxLength: 500,
+            decoration: InputDecoration(
+              hintText: 'Ghi chú của giáo viên (tùy chọn)...',
+              counterText: '',
+              filled: true,
+              fillColor: k.surfaceSunken,
+              contentPadding:
+                  const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: BorderSide(color: k.line),
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: BorderSide(color: k.line),
+              ),
+            ),
+            style: TextStyle(fontSize: 13, color: k.ink),
+          ),
+          const SizedBox(height: 10),
+          MedicationAction(
+              label: l10n?.approveAction ?? 'Duyệt đơn',
+              onPressed: widget.processing
+                  ? null
+                  : () {
+                      final note = _noteController.text.trim();
+                      widget.onApprove(note.isEmpty ? null : note);
+                    }),
         ],
       ],
     ]));

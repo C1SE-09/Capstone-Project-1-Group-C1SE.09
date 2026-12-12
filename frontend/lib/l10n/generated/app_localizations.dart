@@ -4550,8 +4550,16 @@ abstract class AppLocalizations {
   /// **'No reports match this filter.'**
   String get noReportsMatchFilter;
 
+  /// No description provided for @historyEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'No reports yet.'**
   String get historyEmpty;
 
+  /// No description provided for @historyPartial.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load reports for {count, plural, =1{one child} other{{count} children}}.'**
   String historyPartial(int count);
 
   /// No description provided for @dailyReportDateRow.
@@ -6198,6 +6206,42 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Mark as resolved'**
   String get discussionMarkHandled;
+
+  /// No description provided for @discussionYouUnsentMessage.
+  ///
+  /// In en, this message translates to:
+  /// **'You unsent a message'**
+  String get discussionYouUnsentMessage;
+
+  /// No description provided for @discussionMessageUnsent.
+  ///
+  /// In en, this message translates to:
+  /// **'This message was unsent'**
+  String get discussionMessageUnsent;
+
+  /// No description provided for @discussionUnsendAction.
+  ///
+  /// In en, this message translates to:
+  /// **'Unsend message'**
+  String get discussionUnsendAction;
+
+  /// No description provided for @discussionUnsendConfirmTitle.
+  ///
+  /// In en, this message translates to:
+  /// **'Unsend this message for everyone?'**
+  String get discussionUnsendConfirmTitle;
+
+  /// No description provided for @discussionUnsendConfirmBody.
+  ///
+  /// In en, this message translates to:
+  /// **'This message will be removed for both sides and cannot be undone.'**
+  String get discussionUnsendConfirmBody;
+
+  /// No description provided for @discussionUnsendFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not unsend message. Please try again.'**
+  String get discussionUnsendFailed;
 
   /// No description provided for @discussionAttachedImage.
   ///

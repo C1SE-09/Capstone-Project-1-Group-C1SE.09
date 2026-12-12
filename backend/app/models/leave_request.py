@@ -164,7 +164,13 @@ class LeaveRequest(Base, TimestampMixin):
     reject_reason: Mapped[str | None] = mapped_column(
         String(500),
         nullable=True,
-        comment="Lý do từ chối nếu không duyệt",
+        comment="Lý do từ chối nếu không duyệt (lịch sử)",
+    )
+
+    teacher_note: Mapped[str | None] = mapped_column(
+        String(500),
+        nullable=True,
+        comment="Ghi chú của giáo viên khi duyệt đơn",
     )
 
     action_at: Mapped[datetime | None] = mapped_column(

@@ -57,6 +57,12 @@ class ReportResponseOut(BaseModel):
     resolved_at: datetime | None = Field(
         None, description="Thời điểm đánh dấu đã xử lý (UTC)"
     )
+    is_unsent: bool = Field(
+        False, description="Tin nhắn đã bị người gửi gỡ chưa"
+    )
+    unsent_at: datetime | None = Field(
+        None, description="Thời điểm gỡ tin nhắn (UTC)"
+    )
     created_at: datetime | None = Field(None, description="Thời điểm gửi (UTC)")
     updated_at: datetime | None = Field(None, description="Lần sửa gần nhất (UTC)")
 
@@ -113,4 +119,11 @@ class ReportResponseResolveResponse(BaseModel):
     """Response sau khi đánh dấu đã xử lý."""
 
     response: ReportResponseOut = Field(..., description="Phản hồi sau khi cập nhật")
+    message: str = Field(..., description="Thông báo kết quả")
+
+
+class ReportResponseUnsendResponse(BaseModel):
+    """Response sau khi gỡ tin nhắn."""
+
+    response: ReportResponseOut = Field(..., description="Phản hồi sau khi gỡ")
     message: str = Field(..., description="Thông báo kết quả")

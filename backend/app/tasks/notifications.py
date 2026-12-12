@@ -37,7 +37,7 @@ def _deliver_leave_request_notification(db, request_id: str) -> dict:
     request = db.query(LeaveRequest).filter(LeaveRequest.leave_id == request_uuid).first()
     if request is None:
         return {"sent": 0, "removed": 0, "reason": "request_not_found"}
-    if request.status not in (LeaveRequestStatus.APPROVED, LeaveRequestStatus.REJECTED):
+    if request.status != LeaveRequestStatus.APPROVED:
         return {"sent": 0, "removed": 0, "reason": "not_reviewed"}
 
     child = request.child
@@ -48,20 +48,25 @@ def _deliver_leave_request_notification(db, request_id: str) -> dict:
         return {"sent": 0, "removed": 0, "reason": "no_device_tokens"}
 
     status = request.status.value
-    decision = "được duyệt" if request.status == LeaveRequestStatus.APPROVED else "bị từ chối"
     child_name = child.full_name.strip() if child.full_name else (child.nickname or "bé")
+    raw_note = getattr(request, "teacher_note", None)
+    teacher_note = raw_note.strip() if isinstance(raw_note, str) else ""
+    body = f"Đơn xin phép của {child_name} đã được duyệt"
+    if teacher_note:
+        body = f"{body}. Ghi chú của giáo viên: {teacher_note}"
     sent = removed = 0
     for device_token in tokens:
         try:
             send_push_notification(
                 token=device_token.token,
                 title="KinderLog",
-                body=f"Đơn xin phép của {child_name} đã {decision}",
+                body=body,
                 data={
                     "type": "leave_request_reviewed",
                     "request_id": str(request.leave_id),
                     "child_id": str(request.child_id),
                     "status": status,
+                    **({"teacher_note": teacher_note} if teacher_note else {}),
                 },
             )
             sent += 1

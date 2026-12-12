@@ -25,7 +25,6 @@ String requestStatusLabel(LeaveStatus status, [BuildContext? context]) {
   return switch (status) {
     LeaveStatus.pending => l10n?.leaveRequestsPending ?? 'Chờ duyệt',
     LeaveStatus.approved => l10n?.leaveRequestsApproved ?? 'Đã duyệt',
-    LeaveStatus.rejected => l10n?.leaveRequestsRejected ?? 'Từ chối',
     LeaveStatus.cancelled => l10n?.leaveRequestsCancelled ?? 'Đã hủy',
   };
 }
@@ -205,7 +204,6 @@ class ParentRequestStatus extends StatelessWidget {
       LeaveStatus.pending => (k.warnDeep, k.warnTint),
       LeaveStatus.approved =>
         gardenVoice ? (k.surface, k.brand) : (k.ok, k.okTint),
-      LeaveStatus.rejected => (k.bad, k.badTint),
       LeaveStatus.cancelled => (k.inkSoft, k.surfaceSunken),
     };
     return Container(
@@ -213,9 +211,7 @@ class ParentRequestStatus extends StatelessWidget {
       decoration:
           BoxDecoration(color: tint, borderRadius: BorderRadius.circular(20)),
       child: Text(
-          gardenVoice && status == LeaveStatus.rejected
-              ? (context.l10n?.leaveRequestsRejected ?? 'Đã từ chối')
-              : requestStatusLabel(status, context),
+          requestStatusLabel(status, context),
           style: TextStyle(
               color: ink,
               fontSize: gardenVoice ? 12 : 10,

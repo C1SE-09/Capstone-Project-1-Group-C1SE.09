@@ -11,6 +11,8 @@ import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/router";
 import useSWR from "swr";
 import SchoolAdminLayout from "@/components/SchoolAdminLayout";
+import ParentDetailModal from "@/components/ParentDetailModal";
+import StudentDetailModal from "@/components/StudentDetailModal";
 import {
   ClassFilterSelect,
   ConfirmDialog,
@@ -44,6 +46,7 @@ import {
   ChildPayload,
   Parent,
   SchoolClass,
+  Teacher,
   createChild,
   createParent,
   deleteChild,
@@ -51,6 +54,7 @@ import {
   getChildren,
   getClasses,
   getParents,
+  getTeachers,
   updateChild,
 } from "@/lib/admin-api";
 
@@ -361,6 +365,7 @@ export default function SchoolAdminStudentsPage() {
   const [selectedClassId, setSelectedClassId] = useState("");
   const [classes, setClasses] = useState<SchoolClass[]>([]);
   const [parents, setParents] = useState<Parent[]>([]);
+  const [teachers, setTeachers] = useState<Teacher[]>([]);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
   // Chế độ Chỉnh sửa hàng loạt (Bulk Edit) & Dropdown Multi-select Phụ huynh
@@ -379,6 +384,8 @@ export default function SchoolAdminStudentsPage() {
   const [openParentDropdownId, setOpenParentDropdownId] = useState<string | null>(null);
   const [parentSearchQuery, setParentSearchQuery] = useState("");
   const [editing, setEditing] = useState<Child | null>(null);
+  const [viewingChild, setViewingChild] = useState<Child | null>(null);
+  const [viewingParent, setViewingParent] = useState<Parent | null>(null);
   const [form, setForm] = useState<FormState>(EMPTY);
   const [saving, setSaving] = useState(false);
   const [confirmDel, setConfirmDel] = useState<Child | null>(null);
@@ -400,20 +407,23 @@ export default function SchoolAdminStudentsPage() {
       return;
     }
     setReady(true);
-    Promise.all([getClasses().catch(() => []), getParents().catch(() => [])]).then(
-      ([c, p]) => {
-        setClasses(c);
-        setParents(p);
-      },
-    );
+    Promise.all([
+      getClasses().catch(() => []),
+      getParents().catch(() => []),
+      getTeachers().catch(() => []),
+    ]).then(([c, p, ts]) => {
+      setClasses(c);
+      setParents(p);
+      setTeachers(ts);
+    });
   }, []);
 
   const { data: children, error: childrenError, mutate } = useSWR<Child[]>(
     ready ? "students" : null,
     () => getChildren(),
     {
-      refreshInterval: drawerOpen || importOpen || !!duplicateAlert ? 0 : 30000,
-      revalidateOnFocus: !(drawerOpen || importOpen || !!duplicateAlert),
+      refreshInterval: drawerOpen || importOpen || !!duplicateAlert || !!viewingChild || !!viewingParent ? 0 : 30000,
+      revalidateOnFocus: !(drawerOpen || importOpen || !!duplicateAlert || !!viewingChild || !!viewingParent),
     },
   );
 
@@ -457,6 +467,22 @@ export default function SchoolAdminStudentsPage() {
         (c.care_notes || "").toLowerCase().includes(q),
     );
   }, [children, query, selectedClassId]);
+
+  // Thông tin lớp đang lọc và danh sách giáo viên quản lý lớp đó
+  const filteredClassObj = useMemo(
+    () => (selectedClassId ? classes.find((c) => c.id === selectedClassId) ?? null : null),
+    [classes, selectedClassId],
+  );
+
+  const classTeachers = useMemo(() => {
+    if (!selectedClassId) return [];
+    return teachers.filter(
+      (teacher) =>
+        teacher.class_id === selectedClassId ||
+        (teacher.class_ids && teacher.class_ids.includes(selectedClassId)) ||
+        (teacher.classes && teacher.classes.some((cl) => cl.id === selectedClassId)),
+    );
+  }, [teachers, selectedClassId]);
 
   // Lớp đang chọn trong form — dùng để cảnh báo sắp đầy sĩ số.
   const selectedClass = useMemo(
@@ -1392,6 +1418,66 @@ export default function SchoolAdminStudentsPage() {
         </div>
       </div>
 
+      {/* Thanh thông tin lớp & giáo viên quản lý khi lọc theo lớp */}
+      {selectedClassId && filteredClassObj && (
+        <div className="mb-4 px-4 py-3 rounded-[18px] bg-[#F4FBF9] border border-[#CFE8E2] flex flex-wrap items-center justify-between gap-3 shadow-2xs">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white border border-[#CFE8E2] font-bold text-[#16665a]">
+              <span>🏫</span>
+              <span>{formatClassName(filteredClassObj.name, lang)}</span>
+            </span>
+            {filteredClassObj.room_number && (
+              <span className="text-ink-soft">
+                {lang === "en" ? `Room ${filteredClassObj.room_number}` : `Phòng ${filteredClassObj.room_number}`}
+              </span>
+            )}
+            <span className="text-slate-300">•</span>
+            <span className="text-ink-soft">
+              {lang === "en" ? (
+                <>
+                  Students: <strong className="text-ink">{filtered.length}</strong>
+                  {filteredClassObj.capacity != null ? `/${filteredClassObj.capacity}` : ""}
+                </>
+              ) : (
+                <>
+                  Sĩ số: <strong className="text-ink">{filtered.length}</strong>
+                  {filteredClassObj.capacity != null ? `/${filteredClassObj.capacity}` : ""}
+                </>
+              )}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="font-semibold text-[#16665a] flex items-center gap-1">
+              <span>👩‍🏫</span>
+              <span>{lang === "en" ? "Class Teacher:" : "Giáo viên quản lý:"}</span>
+            </span>
+            {classTeachers.length > 0 ? (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {classTeachers.map((teacher) => (
+                  <span
+                    key={teacher.id}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white border border-[#CFE8E2] text-ink font-semibold"
+                    title={teacher.email || teacher.phone || teacher.full_name}
+                  >
+                    <span>{teacher.full_name}</span>
+                    {teacher.phone && (
+                      <span className="text-[11px] font-normal text-ink-soft">
+                        ({teacher.phone})
+                      </span>
+                    )}
+                  </span>
+                ))}
+              </div>
+            ) : (
+              <span className="italic text-ink-faint">
+                {lang === "en" ? "No teacher assigned" : "Chưa phân công giáo viên"}
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Banner thông báo các dòng có thay đổi chưa lưu */}
       {isEditMode && dirtyRows.length > 0 && (
         <div className="mb-3 px-4 py-2.5 bg-amber-50 border border-amber-200 text-amber-900 rounded-lg flex items-center justify-between shadow-sm animate-fadeIn">
@@ -1590,12 +1676,24 @@ export default function SchoolAdminStudentsPage() {
                       {/* Cột Họ tên: Avatar + Tên (đậm) + Biệt danh */}
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-2.5 min-w-0">
-                          <div
-                            className="w-8 h-8 flex items-center justify-center rounded-full text-white text-xs font-semibold shrink-0 shadow-2xs"
-                            style={{ background: "#8A5E12" }}
-                          >
-                            {(rowData.full_name || "B").charAt(0).toUpperCase()}
-                          </div>
+                          {isEditMode ? (
+                            <div
+                              className="w-8 h-8 flex items-center justify-center rounded-full text-white text-xs font-semibold shrink-0 shadow-2xs"
+                              style={{ background: "#8A5E12" }}
+                            >
+                              {(rowData.full_name || "B").charAt(0).toUpperCase()}
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setViewingChild(c)}
+                              className="w-8 h-8 flex items-center justify-center rounded-full text-white text-xs font-semibold shrink-0 shadow-2xs cursor-pointer transition-transform hover:scale-105 focus:outline-none focus:ring-2 focus:ring-[#16665a]/40"
+                              style={{ background: "#8A5E12" }}
+                              title={lang === "en" ? "View student details" : "Xem chi tiết hồ sơ học sinh"}
+                            >
+                              {(rowData.full_name || "B").charAt(0).toUpperCase()}
+                            </button>
+                          )}
                           <div className="flex flex-col gap-0.5 flex-1 min-w-0">
                             {isEditMode ? (
                               <>
@@ -1624,14 +1722,19 @@ export default function SchoolAdminStudentsPage() {
                               </>
                             ) : (
                               <>
-                                <div className="w-full px-2 py-0.5 border border-transparent rounded font-semibold text-slate-800 text-sm truncate">
+                                <button
+                                  type="button"
+                                  onClick={() => setViewingChild(c)}
+                                  className="w-full text-left px-2 py-0.5 border border-transparent rounded font-semibold text-slate-800 hover:text-[#16665a] hover:underline text-sm truncate cursor-pointer transition-colors"
+                                  title={lang === "en" ? "Click to view full student profile & health details" : "Nhấn để xem chi tiết hồ sơ & sức khỏe học sinh"}
+                                >
                                   {c.full_name}
                                   {isDirty && (
                                     <span className="ml-1.5 text-[10px] text-amber-700 bg-amber-100 px-1.5 py-0.2 rounded font-normal">
                                       {lang === "en" ? "unsaved" : "chưa lưu"}
                                     </span>
                                   )}
-                                </div>
+                                </button>
                                 <div className="w-full px-2 py-0.5 border border-transparent rounded text-xs text-slate-500 font-normal truncate">
                                   {c.nickname ? (lang === "en" ? `Nickname: ${c.nickname}` : `Biệt danh: ${c.nickname}`) : "—"}
                                 </div>
@@ -2324,6 +2427,61 @@ export default function SchoolAdminStudentsPage() {
           </div>
         </Modal>
       )}
+
+      <StudentDetailModal
+        child={viewingChild}
+        onClose={() => setViewingChild(null)}
+        onEdit={(child) => {
+          setViewingChild(null);
+          openEdit(child);
+        }}
+        onGoToHealthExam={(child) => {
+          setViewingChild(null);
+          const params = new URLSearchParams();
+          if (child.class_id) params.set("class", child.class_id);
+          params.set("child", child.id);
+          router.push(`/school-admin/health-exam?${params.toString()}`);
+        }}
+        onViewParent={(parentId) => {
+          const found = parents.find((p) => p.id === parentId);
+          if (found) {
+            setViewingChild(null);
+            setViewingParent(found);
+            return;
+          }
+          const linked = viewingChild?.parents?.find((p) => p.id === parentId);
+          if (linked) {
+            setViewingChild(null);
+            setViewingParent({
+              id: linked.id,
+              full_name: linked.name,
+              phone: linked.phone,
+              email: linked.email,
+              username: null,
+              status: "active",
+              relationship: linked.relationship,
+              children_summary: viewingChild?.full_name || "",
+              child_id: viewingChild?.id || null,
+              child_ids: viewingChild ? [viewingChild.id] : [],
+              children: [],
+            });
+          }
+        }}
+      />
+
+      <ParentDetailModal
+        parent={viewingParent}
+        allChildren={children ?? []}
+        onClose={() => setViewingParent(null)}
+        onEdit={() => {
+          setViewingParent(null);
+          router.push("/school-admin/parents");
+        }}
+        onViewChild={(child) => {
+          setViewingParent(null);
+          setViewingChild(child);
+        }}
+      />
 
       <ConfirmDialog
         open={!!confirmDel}
