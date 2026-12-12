@@ -90,14 +90,17 @@ class _ParentNotificationsState extends State<ParentNotifications> {
   }
 
   String _resolveTeacherName(DailyReport report) {
+    final isEn = LocaleController.instance.isEnglish;
     if (widget.children.isNotEmpty && report.childId != null) {
       final match = widget.children.firstWhere(
         (c) => c.child.childId == report.childId,
         orElse: () => widget.children.first,
       );
-      return match.teacherName;
+      final formatted = match.formattedTeacherNames(isEn: isEn);
+      return formatted.isNotEmpty ? formatted : match.teacherName;
     }
-    return widget.teacherName;
+    final formatted = LocaleController.formatTeacherName(widget.teacherName, isEn: isEn);
+    return widget.teacherName.trim().isNotEmpty ? formatted : widget.teacherName;
   }
 
   @override

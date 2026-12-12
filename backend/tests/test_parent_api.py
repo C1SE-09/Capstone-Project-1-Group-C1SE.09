@@ -132,20 +132,22 @@ class TestGetParent:
 class TestGetParentPrimaryChild:
     """GET /api/parent/{id}/child — bổ sung liên hệ GVCN + phòng cho màn parent."""
 
-    def _wire(self, mock_db, parent, child, class_, teacher):
+    def _wire(self, mock_db, parent, child, class_, teachers):
+        teacher_list = teachers if isinstance(teachers, list) else [teachers]
         mock_db.query.return_value.filter.return_value.first.side_effect = [
             parent,
             class_,
-            teacher,
         ]
         mock_db.query.return_value.filter.return_value.order_by.return_value.all.return_value = [child]
+        mock_db.query.return_value.filter.return_value.all.return_value = teacher_list
+        mock_db.execute.return_value.fetchall.return_value = []
 
     def test_child_payload_includes_teacher_contact_and_room(self, client, mock_db):
         parent = _make_parent(PARENT_A)
         child = _make_child(PARENT_A)
         class_ = _make_class(child.class_id)
         teacher = _make_teacher(class_.class_id)
-        self._wire(mock_db, parent, child, class_, teacher)
+        self._wire(mock_db, parent, child, class_, [teacher])
 
         resp = client.get(f"/api/parent/{PARENT_A}/child")
         assert resp.status_code == 200, resp.text
@@ -156,9 +158,58 @@ class TestGetParentPrimaryChild:
         # Giữ nguyên phần frontend đang dùng
         assert body["class_name"] == "Mầm A"
         assert body["teacher_name"] == "Cô Nguyễn Thị Mai"
+        assert body["teacher_names"] == ["Cô Nguyễn Thị Mai"]
+        assert len(body["teachers"]) == 1
         assert "children" in body
         assert len(body["children"]) == 1
         assert body["children"][0]["child"]["child_id"] == str(child.child_id)
+
+    def test_child_payload_includes_both_class_teachers(self, client, mock_db):
+        parent = _make_parent(PARENT_A)
+        child = _make_child(PARENT_A)
+        class_ = _make_class(child.class_id)
+        t1 = _make_teacher(class_.class_id)
+        t1.full_name = "Cô Nguyễn Thị Mai"
+        t2 = Teacher(
+            teacher_id=uuid.uuid4(),
+            class_id=None,
+            full_name="Cô Trần Ngọc An",
+            email="co.an@kinderlog.vn",
+            phone="0987000111",
+        )
+
+        teacher_q = MagicMock()
+        teacher_q.filter.return_value.all.side_effect = [[t1], [t2]]
+
+        def _query(model, *args, **kwargs):
+            q = MagicMock()
+            if model is Parent:
+                q.filter.return_value.first.return_value = parent
+            elif model is Child:
+                q.filter.return_value.order_by.return_value.all.return_value = [child]
+            elif model is Class_:
+                q.filter.return_value.first.return_value = class_
+            elif model is Teacher:
+                return teacher_q
+            return q
+
+        mock_db.query.side_effect = _query
+        mock_db.execute.return_value.fetchall.return_value = [(t2.teacher_id,)]
+
+        resp = client.get(f"/api/parent/{PARENT_A}/child")
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["teacher_name"] == "Cô Nguyễn Thị Mai, Cô Trần Ngọc An"
+        assert body["teacher_names"] == ["Cô Nguyễn Thị Mai", "Cô Trần Ngọc An"]
+        assert [t["full_name"] for t in body["teachers"]] == [
+            "Cô Nguyễn Thị Mai",
+            "Cô Trần Ngọc An",
+        ]
+        assert body["teachers"][1]["phone"] == "0987000111"
+        assert body["children"][0]["teacher_names"] == [
+            "Cô Nguyễn Thị Mai",
+            "Cô Trần Ngọc An",
+        ]
 
     def test_child_payload_multiple_children_uses_cached_class(self, client, mock_db):
         parent = _make_parent(PARENT_A)
@@ -172,12 +223,13 @@ class TestGetParentPrimaryChild:
         mock_db.query.return_value.filter.return_value.first.side_effect = [
             parent,
             class_,
-            teacher,
         ]
         mock_db.query.return_value.filter.return_value.order_by.return_value.all.return_value = [
             child1,
             child2,
         ]
+        mock_db.query.return_value.filter.return_value.all.return_value = [teacher]
+        mock_db.execute.return_value.fetchall.return_value = []
 
         resp = client.get(f"/api/parent/{PARENT_A}/child")
         assert resp.status_code == 200, resp.text

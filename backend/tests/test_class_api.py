@@ -101,6 +101,53 @@ def test_list_classes_ok(admin_client, mock_db):
     assert body[0]["student_count"] == 12
 
 
+def test_list_classes_includes_both_teachers(admin_client, mock_db):
+    c = _make_class("Lớp Mầm A")
+    t1 = Teacher(
+        teacher_id=uuid.uuid4(),
+        school_id=SCHOOL_ID,
+        class_id=c.class_id,
+        full_name="Nguyễn Thị Mai",
+        email="mai@gmail.com",
+        phone="0901000001",
+    )
+    t2 = Teacher(
+        teacher_id=uuid.uuid4(),
+        school_id=SCHOOL_ID,
+        class_id=None,
+        full_name="Trần Ngọc An",
+        email="an@gmail.com",
+        phone="0901000002",
+    )
+
+    teacher_q = MagicMock()
+    teacher_q.filter.return_value.all.side_effect = [[t1], [t2]]
+
+    def _query(model, *args, **kwargs):
+        q = MagicMock()
+        if model is Class_:
+            q.filter.return_value.order_by.return_value.all.return_value = [c]
+        elif model is Child:
+            q.filter.return_value.count.return_value = 20
+        elif model is Teacher:
+            return teacher_q
+        return q
+
+    mock_db.query.side_effect = _query
+    mock_db.execute.return_value.fetchall.return_value = [(t2.teacher_id, c.class_id)]
+
+    resp = admin_client.get("/api/admin/classes")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert len(body) == 1
+    assert body[0]["teacher_count"] == 2
+    assert body[0]["teacher_names"] == ["Nguyễn Thị Mai", "Trần Ngọc An"]
+    assert [t["full_name"] for t in body[0]["teachers"]] == [
+        "Nguyễn Thị Mai",
+        "Trần Ngọc An",
+    ]
+
+
 # ── POST /classes ─────────────────────────────────────────────────────────
 
 def test_create_class_ok(admin_client, mock_db):

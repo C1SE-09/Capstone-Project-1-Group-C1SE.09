@@ -22,7 +22,7 @@ import {
 } from "@/components/ui-school";
 import { clearToken, getErrorMessage, getErrorStatus, getStoredSchoolAdmin, getToken } from "@/lib/api";
 import { useLanguage } from "@/lib/language-context";
-import { formatClassName, localizeGradeLabel } from "@/lib/locale-helper";
+import { formatClassName, formatTeacherName, formatTeacherNames, localizeGradeLabel } from "@/lib/locale-helper";
 import { exportToExcel } from "@/lib/excel-helper";
 import {
   SchoolClass,
@@ -102,7 +102,9 @@ export default function SchoolAdminClassesPage() {
       (c) =>
         c.name.toLowerCase().includes(q) ||
         (c.grade_label || "").toLowerCase().includes(q) ||
-        (c.room_number || "").toLowerCase().includes(q),
+        (c.room_number || "").toLowerCase().includes(q) ||
+        (c.teacher_names || []).some((tn) => tn.toLowerCase().includes(q)) ||
+        (c.teachers || []).some((t) => t.full_name.toLowerCase().includes(q)),
     );
   }, [classes, query]);
 
@@ -124,14 +126,22 @@ export default function SchoolAdminClassesPage() {
       return;
     }
     const headers = ["Tên lớp", "Khối", "Phòng", "Sĩ số tối đa", "Số học sinh", "Giáo viên"];
-    const rows = filtered.map((c) => [
-      c.name,
-      c.grade_label || "",
-      c.room_number || "",
-      c.capacity != null ? String(c.capacity) : "",
-      c.student_count != null ? String(c.student_count) : "",
-      `${c.teacher_count ?? 0}/${c.max_teachers ?? MAX_TEACHERS_PER_CLASS}`,
-    ]);
+    const rows = filtered.map((c) => {
+      const names = c.teacher_names?.length
+        ? c.teacher_names
+        : (c.teachers || []).map((t) => t.full_name);
+      const teacherText = names.length > 0
+        ? `${formatTeacherNames(names, lang)} (${c.teacher_count ?? names.length}/${c.max_teachers ?? MAX_TEACHERS_PER_CLASS})`
+        : `${c.teacher_count ?? 0}/${c.max_teachers ?? MAX_TEACHERS_PER_CLASS}`;
+      return [
+        c.name,
+        c.grade_label || "",
+        c.room_number || "",
+        c.capacity != null ? String(c.capacity) : "",
+        c.student_count != null ? String(c.student_count) : "",
+        teacherText,
+      ];
+    });
     exportToExcel("danh_sach_lop.xlsx", "Lop", headers, rows);
     setToast({ msg: `Đã xuất ${rows.length} lớp ra file Excel`, tone: "ok" });
   }
@@ -309,7 +319,7 @@ export default function SchoolAdminClassesPage() {
           <SearchBar
             value={query}
             onChange={setQuery}
-            placeholder={lang === "en" ? "Search class, grade, room..." : "Tìm lớp, khối, phòng..."}
+            placeholder={lang === "en" ? "Search class, grade, room, teacher..." : "Tìm lớp, khối, phòng, giáo viên..."}
           />
         </div>
       </div>
@@ -473,9 +483,32 @@ export default function SchoolAdminClassesPage() {
                         </Pill>
                       </td>
                       <td className="px-4 py-3">
-                        <Pill tone={teacherCount >= maxTeachers ? "ok" : "warn"}>
-                          {teacherCount}/{maxTeachers}
-                        </Pill>
+                        <div className="flex flex-col items-start gap-1">
+                          {(() => {
+                            const names = c.teacher_names?.length
+                              ? c.teacher_names
+                              : (c.teachers || []).map((t) => t.full_name);
+                            if (names.length === 0) {
+                              return (
+                                <span className="text-xs italic text-ink-faint">
+                                  {lang === "en" ? "Unassigned" : "Chưa phân công"}
+                                </span>
+                              );
+                            }
+                            return (
+                              <div className="flex flex-col gap-0.5">
+                                {names.map((tName, tIdx) => (
+                                  <span key={`${c.id}-t-${tIdx}`} className="text-xs font-medium text-ink">
+                                    • {formatTeacherName(tName, lang)}
+                                  </span>
+                                ))}
+                              </div>
+                            );
+                          })()}
+                          <Pill tone={teacherCount >= maxTeachers ? "ok" : "warn"}>
+                            {teacherCount}/{maxTeachers}
+                          </Pill>
+                        </div>
                       </td>
                       <td className="px-4 py-3 text-right whitespace-nowrap">
                         <div className="inline-flex items-center justify-end gap-2">
@@ -629,6 +662,37 @@ export default function SchoolAdminClassesPage() {
             </FormField>
           );
         })()}
+        {editing && (
+          <div className="rounded-control border border-line bg-[#FAFBFB] px-3 py-2.5 text-xs space-y-1.5">
+            <div className="font-semibold text-ink">
+              {lang === "en"
+                ? `Assigned Teachers (${editing.teacher_count ?? (editing.teachers?.length || 0)}/${editing.max_teachers ?? MAX_TEACHERS_PER_CLASS})`
+                : `Giáo viên phụ trách (${editing.teacher_count ?? (editing.teachers?.length || 0)}/${editing.max_teachers ?? MAX_TEACHERS_PER_CLASS})`}
+            </div>
+            {editing.teachers && editing.teachers.length > 0 ? (
+              <div className="space-y-1">
+                {editing.teachers.map((t) => (
+                  <div key={t.id} className="flex items-center justify-between gap-2 text-ink-soft">
+                    <span className="font-medium text-ink">• {formatTeacherName(t.full_name, lang)}</span>
+                    {t.phone && <span className="text-[11px]">{t.phone}</span>}
+                  </div>
+                ))}
+              </div>
+            ) : editing.teacher_names && editing.teacher_names.length > 0 ? (
+              <div className="space-y-1">
+                {editing.teacher_names.map((tName, idx) => (
+                  <div key={idx} className="font-medium text-ink">
+                    • {formatTeacherName(tName, lang)}
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="italic text-ink-faint">
+                {lang === "en" ? "No teachers assigned yet." : "Chưa phân công giáo viên."}
+              </div>
+            )}
+          </div>
+        )}
         {editing && (editing.student_count ?? 0) > 0 && (
           <div className="text-xs rounded-control px-3 py-2" style={{ background: "#F6EED9", color: "#8A5E12" }}>
             {lang === "en"

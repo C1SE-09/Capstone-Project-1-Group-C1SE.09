@@ -10,7 +10,7 @@ import SchoolAdminLayout from "@/components/SchoolAdminLayout";
 import { Spinner } from "@/components/ui-school";
 import { ApiError, apiFetch, getStoredSchoolAdmin, getToken } from "@/lib/api";
 import { useLanguage } from "@/lib/language-context";
-import { formatClassName, formatTeacherName } from "@/lib/locale-helper";
+import { formatClassName, formatTeacherName, formatTeacherNames } from "@/lib/locale-helper";
 
 interface DailyReportActivity {
   category: string;
@@ -25,6 +25,7 @@ interface AdminDailyReportItem {
   class_id: string | null;
   class_name: string;
   teacher_name: string | null;
+  class_teacher_names?: string[];
   report_id: string | null;
   report_date: string;
   status: "sent" | "read" | "draft" | "missing";
@@ -166,12 +167,20 @@ export default function SchoolAdminDailyReportsPage() {
       const actText = item.activities
         .map((a) => `${a.title}${a.description ? `: ${a.description}` : ""}`)
         .join(" | ");
+      const displayTeachers = formatTeacherNames(
+        item.class_teacher_names?.length
+          ? item.class_teacher_names
+          : item.teacher_name
+          ? [item.teacher_name]
+          : [],
+        lang,
+      );
       return [
         csvEscape(item.report_date),
         csvEscape(item.class_name),
         csvEscape(item.child_name),
         csvEscape(item.nickname),
-        csvEscape(item.teacher_name),
+        csvEscape(displayTeachers === "—" ? "" : displayTeachers),
         csvEscape(statusMeta(item.status, lang).label),
         csvEscape(formatTime(item.sent_at)),
         csvEscape(item.summary_text),
@@ -397,7 +406,14 @@ export default function SchoolAdminDailyReportsPage() {
                           {item.class_name ? formatClassName(item.class_name, lang) : "—"}
                         </td>
                         <td className="py-3 px-4 text-[#65727D]">
-                          {item.teacher_name ? formatTeacherName(item.teacher_name, lang) : "—"}
+                          {formatTeacherNames(
+                            item.class_teacher_names?.length
+                              ? item.class_teacher_names
+                              : item.teacher_name
+                              ? [item.teacher_name]
+                              : [],
+                            lang,
+                          )}
                         </td>
                         <td className="py-3 px-4">
                           <span className={`inline-flex px-2.5 py-1 rounded-full text-xs font-bold ${st.cls}`}>
@@ -461,7 +477,14 @@ export default function SchoolAdminDailyReportsPage() {
                 <p className="text-xs text-[#65727D] mt-0.5">
                   {selected.class_name ? formatClassName(selected.class_name, lang) : ""} ·{" "}
                   {selected.report_date} ·{" "}
-                  {selected.teacher_name ? formatTeacherName(selected.teacher_name, lang) : "—"}
+                  {formatTeacherNames(
+                    selected.class_teacher_names?.length
+                      ? selected.class_teacher_names
+                      : selected.teacher_name
+                      ? [selected.teacher_name]
+                      : [],
+                    lang,
+                  )}
                 </p>
               </div>
               <button
@@ -478,6 +501,16 @@ export default function SchoolAdminDailyReportsPage() {
                 <span className={`px-3 py-1 rounded-full font-bold ${statusMeta(selected.status, lang).cls}`}>
                   {statusMeta(selected.status, lang).label}
                 </span>
+                {selected.teacher_name &&
+                  selected.class_teacher_names &&
+                  selected.class_teacher_names.length > 0 &&
+                  formatTeacherName(selected.teacher_name, lang) !==
+                    formatTeacherNames(selected.class_teacher_names, lang) && (
+                    <span className="text-[#65727D]">
+                      {lang === "en" ? "Sent by:" : "Người gửi:"}{" "}
+                      <b>{formatTeacherName(selected.teacher_name, lang)}</b>
+                    </span>
+                  )}
                 {selected.sent_at && (
                   <span className="text-[#65727D]">
                     {lang === "en" ? "Sent at:" : "Gửi lúc:"} <b>{formatTime(selected.sent_at)}</b>

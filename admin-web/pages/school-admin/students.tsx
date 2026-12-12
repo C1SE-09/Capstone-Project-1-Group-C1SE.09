@@ -32,7 +32,7 @@ import {
 } from "@/components/ui-school";
 import { clearToken, getErrorMessage, getErrorStatus, getStoredSchoolAdmin, getToken, refreshAccessToken } from "@/lib/api";
 import { useLanguage } from "@/lib/language-context";
-import { formatClassName, localizeGender } from "@/lib/locale-helper";
+import { formatClassName, formatTeacherName, localizeGender } from "@/lib/locale-helper";
 import {
   ExcelSheetData,
   exportMultiSheetToExcel,
@@ -523,9 +523,10 @@ export default function SchoolAdminStudentsPage() {
     if (!selectedClassId) return [];
     return teachers.filter(
       (teacher) =>
-        teacher.class_id === selectedClassId ||
-        (teacher.class_ids && teacher.class_ids.includes(selectedClassId)) ||
-        (teacher.classes && teacher.classes.some((cl) => cl.id === selectedClassId)),
+        teacher.status !== "inactive" &&
+        (teacher.class_id === selectedClassId ||
+          (teacher.class_ids && teacher.class_ids.includes(selectedClassId)) ||
+          (teacher.classes && teacher.classes.some((cl) => cl.id === selectedClassId))),
     );
   }, [teachers, selectedClassId]);
 
@@ -1498,7 +1499,13 @@ export default function SchoolAdminStudentsPage() {
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <span className="font-semibold text-[#16665a] flex items-center gap-1">
               <span>👩‍🏫</span>
-              <span>{lang === "en" ? "Class Teacher:" : "Giáo viên quản lý:"}</span>
+              <span>
+                {lang === "en"
+                  ? classTeachers.length > 1
+                    ? "Class Teachers:"
+                    : "Class Teacher:"
+                  : "Giáo viên quản lý:"}
+              </span>
             </span>
             {classTeachers.length > 0 ? (
               <div className="flex flex-wrap items-center gap-1.5">
@@ -1508,7 +1515,7 @@ export default function SchoolAdminStudentsPage() {
                     className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white border border-[#CFE8E2] text-ink font-semibold"
                     title={teacher.email || teacher.phone || teacher.full_name}
                   >
-                    <span>{teacher.full_name}</span>
+                    <span>{formatTeacherName(teacher.full_name, lang)}</span>
                     {teacher.phone && (
                       <span className="text-[11px] font-normal text-ink-soft">
                         ({teacher.phone})

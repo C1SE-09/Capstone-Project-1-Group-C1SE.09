@@ -274,4 +274,50 @@ void main() {
     // Chấm đỏ biến mất
     expect(find.byKey(const ValueKey('parent-report-unread-dot')), findsNothing);
   });
+
+  testWidgets('hiển thị cả 2 giáo viên lớp trên thẻ bé không tràn ở 320dp chữ 200%',
+      (tester) async {
+    tester.view.physicalSize = const Size(320, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: kinderTheme(),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(textScaler: const TextScaler.linear(2)),
+          child: child!,
+        ),
+        home: Scaffold(
+          body: GardenVoiceParentOverview(
+            parent: const Parent(parentId: 'parent-1', fullName: 'Trần Văn Tuấn'),
+            overview: const ChildOverview(
+              child: Child(
+                childId: 'child-1',
+                classId: 'class-1',
+                fullName: 'Nguyễn Minh An',
+              ),
+              className: 'Mầm A',
+              teacherName: 'Nguyễn Thị Mai, Trần Ngọc An',
+              teacherNames: ['Nguyễn Thị Mai', 'Trần Ngọc An'],
+            ),
+            report: null,
+            unreadCount: 0,
+            onOpenReport: (_) {},
+            onOpenNotifications: () {},
+            onOpenTimetable: () {},
+            onOpenRequests: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('Cô Nguyễn Thị Mai\nCô Trần Ngọc An'),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
 }
