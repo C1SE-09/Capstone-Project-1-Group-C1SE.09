@@ -120,6 +120,7 @@ class Child(Base, TimestampMixin):
         Index("ix_child_class_id", "class_id"),
         Index("ix_child_status", "status"),
         Index("ix_child_full_name", "full_name"),
+        Index("ix_child_created_at", "created_at"),
         {"comment": "Children / pupils enrolled in kindergarten classes"},
     )
 
@@ -326,6 +327,7 @@ class Parent(Base, TimestampMixin):
         Index("ix_parent_phone", "phone"),
         Index("ix_parent_email", "email"),
         Index("ix_parent_status", "status"),
+        Index("ix_parent_created_at", "created_at"),
         {
             "comment": "Parent / guardian accounts registered in ADARK"
         },

@@ -387,6 +387,7 @@ class VoiceRecord(Base, TimestampMixin):
         Index("ix_voice_record_status", "status"),
         Index("ix_voice_record_recorded_at", "recorded_at"),
         Index("ix_voice_record_session_id", "session_id"),
+        Index("ix_voice_record_class_recorded_at", "class_id", "recorded_at"),
         {"comment": "Raw audio recordings uploaded by teachers for AI transcription"},
     )
 
@@ -632,6 +633,7 @@ class ClassBroadcastReport(Base, TimestampMixin):
         Index("ix_broadcast_teacher_id", "teacher_id"),
         Index("ix_broadcast_report_date", "report_date"),
         Index("ix_broadcast_status", "status"),
+        Index("ix_broadcast_class_report_date", "class_id", "report_date"),
         {"comment": "Broadcast daily reports summarizing common class activities"},
     )
 
@@ -827,6 +829,8 @@ class DailyReport(Base, TimestampMixin):
         Index("ix_daily_report_status", "status"),
         Index("ix_daily_report_report_type", "report_type"),
         Index("ix_daily_report_source_broadcast_id", "source_broadcast_id"),
+        Index("ix_daily_report_child_date", "child_id", "report_date"),
+        Index("ix_daily_report_teacher_date", "teacher_id", "report_date"),
         {"comment": "Structured daily reports submitted by teachers for each child"},
     )
 
