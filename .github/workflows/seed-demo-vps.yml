@@ -13,10 +13,15 @@ on:
           - upsert
           - dry-run
       start_date:
-        description: "Ngày bắt đầu đổ dữ liệu lịch sử (YYYY-MM-DD, kéo thẳng tới ngày hiện tại)"
+        description: "Ngày bắt đầu đổ dữ liệu lịch sử (YYYY-MM-DD)"
         type: string
         required: true
         default: "2026-09-01"
+      end_date:
+        description: "Ngày kết thúc đổ dữ liệu (YYYY-MM-DD; để trống = tự động lấy ngày hôm kia, chừa trống 2 ngày gần nhất)"
+        type: string
+        required: false
+        default: ""
       confirm:
         description: "Gõ chính xác chữ SEED để xác nhận chạy trên VPS"
         type: string
@@ -39,19 +44,24 @@ jobs:
             echo "❌ start_date phải có định dạng YYYY-MM-DD (nhận được: '${{ github.event.inputs.start_date }}')"
             exit 1
           fi
-          echo "✅ Xác nhận hợp lệ. Chế độ: ${{ github.event.inputs.mode }} | Từ ngày: ${{ github.event.inputs.start_date }}"
+          if [ -n "${{ github.event.inputs.end_date }}" ] && ! echo "${{ github.event.inputs.end_date }}" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'; then
+            echo "❌ end_date phải có định dạng YYYY-MM-DD (nhận được: '${{ github.event.inputs.end_date }}')"
+            exit 1
+          fi
+          echo "✅ Xác nhận hợp lệ. Chế độ: ${{ github.event.inputs.mode }} | Từ: ${{ github.event.inputs.start_date }} | Đến: ${{ github.event.inputs.end_date || 'ngày hôm kia (hôm nay - 2)' }}"
 
       - name: SSH and Seed Demo Data on VPS
         uses: appleboy/ssh-action@v1.0.3
         env:
           SEED_MODE: ${{ github.event.inputs.mode }}
           START_DATE: ${{ github.event.inputs.start_date }}
+          END_DATE: ${{ github.event.inputs.end_date }}
         with:
           host: ${{ secrets.VPS_HOST }}
           username: ${{ secrets.VPS_USERNAME }}
           key: ${{ secrets.VPS_SSH_KEY }}
           port: ${{ secrets.VPS_PORT || 22 }}
-          envs: SEED_MODE,START_DATE
+          envs: SEED_MODE,START_DATE,END_DATE
           script: |
             set -e
 
@@ -114,13 +124,18 @@ jobs:
               echo "✅ Backup thành công: $BACKUP_FILE"
             fi
 
-            echo "🌱 Đang chạy scripts.seed_demo (chế độ: $SEED_MODE, từ ngày: $START_DATE)..."
+            EXTRA_ARGS=""
+            if [ -n "$END_DATE" ]; then
+              EXTRA_ARGS="--end-date $END_DATE"
+            fi
+
+            echo "🌱 Đang chạy scripts.seed_demo (chế độ: $SEED_MODE, từ ngày: $START_DATE, đến ngày: ${END_DATE:-ngày hôm kia})..."
             if [ "$SEED_MODE" = "dry-run" ]; then
-              docker compose exec -T api python -m scripts.seed_demo --start-date "$START_DATE" --dry-run
+              docker compose exec -T api python -m scripts.seed_demo --start-date "$START_DATE" $EXTRA_ARGS --dry-run
             elif [ "$SEED_MODE" = "upsert" ]; then
-              docker compose exec -T api python -m scripts.seed_demo --start-date "$START_DATE"
+              docker compose exec -T api python -m scripts.seed_demo --start-date "$START_DATE" $EXTRA_ARGS
             elif [ "$SEED_MODE" = "reset" ]; then
-              docker compose exec -T api python -m scripts.seed_demo --start-date "$START_DATE" --reset --yes
+              docker compose exec -T api python -m scripts.seed_demo --start-date "$START_DATE" $EXTRA_ARGS --reset --yes
             else
               echo "❌ Chế độ không hợp lệ: $SEED_MODE"
               exit 1
@@ -178,7 +193,11 @@ jobs:
                   (SELECT min(date) FROM attendance_record) AS min_attendance_date,
                   (SELECT max(date) FROM attendance_record) AS max_attendance_date,
                   (SELECT min(report_date) FROM daily_report) AS min_report_date,
-                  (SELECT max(report_date) FROM daily_report) AS max_report_date;
+                  (SELECT max(report_date) FROM daily_report) AS max_report_date,
+                  (SELECT max(to_date) FROM leave_request) AS max_leave_date,
+                  (SELECT count(*) FROM attendance_record WHERE date >= ((NOW() AT TIME ZONE '\''Asia/Ho_Chi_Minh'\'')::date - 1)) AS last2days_attendance,
+                  (SELECT count(*) FROM daily_report WHERE report_date >= ((NOW() AT TIME ZONE '\''Asia/Ho_Chi_Minh'\'')::date - 1)) AS last2days_reports,
+                  (SELECT count(*) FROM leave_request WHERE from_date >= ((NOW() AT TIME ZONE '\''Asia/Ho_Chi_Minh'\'')::date - 1) OR to_date >= ((NOW() AT TIME ZONE '\''Asia/Ho_Chi_Minh'\'')::date - 1)) AS last2days_leaves;
               "'
             fi
 

@@ -23,12 +23,13 @@ from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import sessionmaker
 
+from app.config import get_today
 from app.models.attendance import AttendanceRecord, AttendanceStatus
 from app.models.base import Base
 from app.models.child import Child, Parent, ParentChild
 from app.models.health_examination import HealthCategory
 from app.models.leave_request import LeaveStatus, LeaveType
-from app.models.report import DailyReport, DailyReportStatus
+from app.models.report import DailyReport
 from app.models.schedule import ClassSchedule
 from app.models.user import Class_, School, Teacher
 from app.services.who_growth import classify_bmi_who
@@ -56,8 +57,10 @@ from scripts.seed_demo import (
     TEACHER_TRANG,
     TEACHER_VY,
     UNEXAMINED_CHILD_INDICES,
+    VN_TZ,
     apply_seed,
     build_dataset,
+    get_default_end_date,
     main,
     validate_dataset,
 )
@@ -68,13 +71,13 @@ def _compile_pg_uuid_for_sqlite(_type, _compiler, **_kw):
     return "CHAR(32)"
 
 FIXED_START = date(2026, 9, 1)
-FIXED_TODAY = date(2026, 12, 11)
-FIXED_NOW = datetime(2026, 12, 11, 13, 0, 0, tzinfo=timezone.utc)
+FIXED_END = date(2026, 12, 10)  # Ngay hom kia (2026-12-12 - 2 ngay)
+FIXED_NOW = datetime(2026, 12, 10, 10, 0, 0, tzinfo=timezone.utc)
 
 
 def test_counts_and_structure():
-    ds = build_dataset(start_date=FIXED_START, today=FIXED_TODAY, now=FIXED_NOW)
-    validate_dataset(ds, today=FIXED_TODAY)
+    ds = build_dataset(start_date=FIXED_START, today=FIXED_END, now=FIXED_NOW)
+    validate_dataset(ds, today=FIXED_END)
 
     assert len(ds.schools) == 1
     assert len(ds.classes) == 10
@@ -88,13 +91,13 @@ def test_counts_and_structure():
     assert len(ds.rooms) == 20
     assert len(ds.class_schedules) == 600
 
-    # Du lieu xuyen suot tu 01/09 den 11/12 (4 thang: 9, 10, 11, 12)
+    # Du lieu xuyen suot tu 01/09 den 10/12 (4 thang: 9, 10, 11, 12)
     att_dates = {a.date for a in ds.attendance_records}
     rep_dates = {r.report_date for r in ds.daily_reports}
     assert min(att_dates) == FIXED_START
-    assert max(att_dates) == FIXED_TODAY
+    assert max(att_dates) == FIXED_END
     assert min(rep_dates) == FIXED_START
-    assert max(rep_dates) == FIXED_TODAY
+    assert max(rep_dates) == FIXED_END
     assert {d.month for d in att_dates} == {9, 10, 11, 12}
     assert {d.month for d in rep_dates} == {9, 10, 11, 12}
     # Quoc khanh 02/09 khong co diem danh
@@ -116,7 +119,7 @@ def test_counts_and_structure():
 
 
 def test_class_distribution_and_siblings():
-    ds = build_dataset(start_date=FIXED_START, today=FIXED_TODAY, now=FIXED_NOW)
+    ds = build_dataset(start_date=FIXED_START, today=FIXED_END, now=FIXED_NOW)
 
     per_class: dict[uuid.UUID, int] = {}
     for c in ds.children:
@@ -137,7 +140,7 @@ def test_class_distribution_and_siblings():
 
 
 def test_preserves_original_seed_demo_and_seed_sql_records():
-    ds = build_dataset(start_date=FIXED_START, today=FIXED_TODAY, now=FIXED_NOW)
+    ds = build_dataset(start_date=FIXED_START, today=FIXED_END, now=FIXED_NOW)
 
     school = ds.schools[0]
     assert school.school_id == SCHOOL_ID
@@ -228,7 +231,7 @@ def test_preserves_original_seed_demo_and_seed_sql_records():
 
 
 def test_foreign_keys_and_who_health_classification():
-    ds = build_dataset(start_date=FIXED_START, today=FIXED_TODAY, now=FIXED_NOW)
+    ds = build_dataset(start_date=FIXED_START, today=FIXED_END, now=FIXED_NOW)
 
     user_ids = {u.user_id for u in ds.users}
     teacher_ids = {t.teacher_id for t in ds.teachers}
@@ -269,20 +272,19 @@ def test_foreign_keys_and_who_health_classification():
         assert att.child_id in child_by_id
         assert att.teacher_id in teacher_ids
 
-    # Moi don da duyet trong ngay hoc phai khop attendance (tru Mam A hom nay)
+    # Moi don da duyet trong ngay hoc phai khop attendance
     for lr in ds.leave_requests:
         if lr.status != LeaveStatus.APPROVED:
             continue
         cur = lr.from_date
         while cur <= lr.to_date:
-            if FIXED_START <= cur <= FIXED_TODAY and cur.weekday() < 5 and not (cur.month == 9 and cur.day == 2):
-                if not (cur == FIXED_TODAY and lr.class_id == CLASS_MAM_A):
-                    rec = att_by_child_date.get((lr.child_id, cur))
-                    assert rec is not None, f"Missing attendance for approved leave {lr.leave_id} on {cur}"
-                    if lr.type == LeaveType.LATE:
-                        assert rec.status == AttendanceStatus.LATE
-                    else:
-                        assert rec.status == AttendanceStatus.EXCUSED_ABSENT
+            if FIXED_START <= cur <= FIXED_END and cur.weekday() < 5 and not (cur.month == 9 and cur.day == 2):
+                rec = att_by_child_date.get((lr.child_id, cur))
+                assert rec is not None, f"Missing attendance for approved leave {lr.leave_id} on {cur}"
+                if lr.type == LeaveType.LATE:
+                    assert rec.status == AttendanceStatus.LATE
+                else:
+                    assert rec.status == AttendanceStatus.EXCUSED_ABSENT
             cur += timedelta(days=1)
 
     for exam in ds.health_examinations:
@@ -312,44 +314,49 @@ def test_foreign_keys_and_who_health_classification():
     assert (set(child_by_id.keys()) - examined_children) == unexamined_expected
 
 
-def test_live_demo_readiness_on_today():
-    ds = build_dataset(start_date=FIXED_START, today=FIXED_TODAY, now=FIXED_NOW)
+def test_cutoff_at_day_before_yesterday_leaves_last_two_days_empty():
+    assert get_default_end_date() == get_today() - timedelta(days=2)
 
+    ds = build_dataset(start_date=FIXED_START, today=FIXED_END, now=FIXED_NOW)
+    validate_dataset(ds, today=FIXED_END)
+
+    def _vn_date(dt: datetime) -> date:
+        if dt.tzinfo is None:
+            return dt.replace(tzinfo=timezone.utc).astimezone(VN_TZ).date()
+        return dt.astimezone(VN_TZ).date()
+
+    # 2 ngay gan nhat (11/12 va 12/12) hoan toan khong co du lieu o bat ky bang nao
+    last_two_days = {FIXED_END + timedelta(days=1), FIXED_END + timedelta(days=2)}
+    assert all(a.date not in last_two_days and a.date <= FIXED_END for a in ds.attendance_records)
+    assert all(r.report_date not in last_two_days and r.report_date <= FIXED_END for r in ds.daily_reports)
+    assert all(b.report_date not in last_two_days and b.report_date <= FIXED_END for b in ds.class_broadcast_reports)
+    assert all(vs.recorded_at not in last_two_days and vs.recorded_at <= FIXED_END for vs in ds.voice_recording_sessions)
+    assert all(vr.recorded_at not in last_two_days and vr.recorded_at <= FIXED_END for vr in ds.voice_records)
+    assert all(lr.from_date <= FIXED_END and lr.to_date <= FIXED_END for lr in ds.leave_requests)
+    assert all(ex.examination_date <= FIXED_END for ex in ds.health_examinations)
+    assert all(_vn_date(hi.reported_at) <= FIXED_END for hi in ds.health_incidents)
+    assert all(_vn_date(bg.created_at) <= FIXED_END and _vn_date(bg.updated_at) <= FIXED_END for bg in ds.bug_reports)
+    assert all(_vn_date(rr.created_at) <= FIXED_END for rr in ds.report_responses)
+
+    # Ngay hom kia (FIXED_END = 10/12, thu 5) co du lieu day du cho ca 10 lop (ke ca Mam A)
     mam_a_children = {c.child_id for c in ds.children if c.class_id == CLASS_MAM_A}
-
-    # 7 ngay bao cao gan nhat deu co du lieu (T-6..T)
-    report_dates = {r.report_date for r in ds.daily_reports}
-    for offset in range(7):
-        expected_date = FIXED_TODAY - timedelta(days=offset)
-        assert expected_date in report_dates
-
-    # Lop Mam A hom nay chua co bao cao va chua diem danh
-    assert not [r for r in ds.daily_reports if r.child_id in mam_a_children and r.report_date == FIXED_TODAY]
-    assert not [a for a in ds.attendance_records if a.class_id == CLASS_MAM_A and a.date == FIXED_TODAY]
-
-    # Lop Mam B hom nay tat ca be di hoc deu SENT (bo qua be vang mat)
-    mam_b_children = {c.child_id for c in ds.children if c.class_id == CLASS_MAM_B}
-    mam_b_absent_today = {
-        a.child_id for a in ds.attendance_records
-        if a.class_id == CLASS_MAM_B
-        and a.date == FIXED_TODAY
-        and a.status in (AttendanceStatus.ABSENT, AttendanceStatus.EXCUSED_ABSENT)
+    mam_a_end_att = [a for a in ds.attendance_records if a.class_id == CLASS_MAM_A and a.date == FIXED_END]
+    mam_a_end_absent = {
+        a.child_id for a in mam_a_end_att if a.status in (AttendanceStatus.ABSENT, AttendanceStatus.EXCUSED_ABSENT)
     }
-    mam_b_today = [r for r in ds.daily_reports if r.child_id in mam_b_children and r.report_date == FIXED_TODAY]
-    assert len(mam_b_today) == len(mam_b_children) - len(mam_b_absent_today)
-    assert all(r.status == DailyReportStatus.SENT for r in mam_b_today)
+    mam_a_end_reports = [r for r in ds.daily_reports if r.child_id in mam_a_children and r.report_date == FIXED_END]
+    assert len(mam_a_end_att) == len(mam_a_children)
+    assert len(mam_a_end_reports) == len(mam_a_children) - len(mam_a_end_absent)
 
-    # Lop Mam A hom nay co dung 2 don PENDING (1 single_day + 1 late)
-    pending_mam_a = [
-        lr for lr in ds.leave_requests
-        if lr.class_id == CLASS_MAM_A and lr.from_date == FIXED_TODAY and lr.status == LeaveStatus.PENDING
-    ]
-    assert len(pending_mam_a) == 2
-    assert {lr.type for lr in pending_mam_a} == {LeaveType.SINGLE_DAY, LeaveType.LATE}
+    # Thu nghiem moc cuoi tuan (Thu 7 12/12): khong sinh bao cao cho lop khong diem danh va khong vuot moc
+    weekend_end = date(2026, 12, 12)
+    ds_weekend = build_dataset(start_date=FIXED_END - timedelta(days=10), today=weekend_end)
+    validate_dataset(ds_weekend, today=weekend_end)
+    assert all(r.report_date <= weekend_end for r in ds_weekend.daily_reports)
 
 
 def test_daily_reports_match_attendance_and_vary_across_days():
-    ds = build_dataset(start_date=FIXED_START, today=FIXED_TODAY, now=FIXED_NOW)
+    ds = build_dataset(start_date=FIXED_START, today=FIXED_END, now=FIXED_NOW)
 
     absent_keys = {
         (a.child_id, a.date)
@@ -358,12 +365,12 @@ def test_daily_reports_match_attendance_and_vary_across_days():
     }
     report_keys = {(r.child_id, r.report_date) for r in ds.daily_reports}
 
-    # 1) Tuyet doi khong co bao cao cho be vang mat (ke ca hom nay: be 24 Mam B, be 33 Choi A)
+    # 1) Tuyet doi khong co bao cao cho be vang mat (ke ca ngay ket thuc: be 24 Mam B, be 33 Choi A)
     assert not (absent_keys & report_keys)
-    assert (uuid.UUID("dddddddd-0000-0000-0000-000000000024"), FIXED_TODAY) not in report_keys
-    assert (uuid.UUID("dddddddd-0000-0000-0000-000000000033"), FIXED_TODAY) not in report_keys
+    assert (uuid.UUID("dddddddd-0000-0000-0000-000000000024"), FIXED_END) not in report_keys
+    assert (uuid.UUID("dddddddd-0000-0000-0000-000000000033"), FIXED_END) not in report_keys
 
-    # 2) Moi ngay di hoc qua khu va moi lop: so bao cao == si so - so vang
+    # 2) Moi ngay di hoc <= FIXED_END va moi lop: so bao cao == si so - so vang
     child_class = {c.child_id: c.class_id for c in ds.children}
     enrolled_per_class: dict[uuid.UUID, int] = {}
     for c in ds.children:
@@ -372,7 +379,7 @@ def test_daily_reports_match_attendance_and_vary_across_days():
 
     past_school_days = sorted({
         a.date for a in ds.attendance_records
-        if FIXED_START <= a.date < FIXED_TODAY and a.date.weekday() < 5
+        if FIXED_START <= a.date <= FIXED_END and a.date.weekday() < 5
     })
     assert len(past_school_days) >= 60
 
@@ -405,8 +412,8 @@ def test_apply_seed_reset_and_upsert_on_sqlite():
 
     # Dung cua so 14 ngay de chay integration test SQLite nhanh gon ma van du tat ca bang
     ds = build_dataset(
-        start_date=FIXED_TODAY - timedelta(days=14),
-        today=FIXED_TODAY,
+        start_date=FIXED_END - timedelta(days=14),
+        today=FIXED_END,
         now=FIXED_NOW,
     )
 
@@ -465,5 +472,6 @@ def test_cli_dry_run_exits_zero(capsys):
     captured = capsys.readouterr()
     assert "KinderLog Demo Seed Summary" in captured.out
     assert "2026-09-01" in captured.out
+    assert get_default_end_date().isoformat() in captured.out
     assert "[dry-run]" in captured.out
 
