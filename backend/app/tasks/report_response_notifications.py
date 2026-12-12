@@ -20,17 +20,19 @@ import logging
 import uuid
 from typing import Any
 
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app.core.database import SessionLocal
 from app.models.device_token import DeviceToken
 from app.models.report import DailyReport
 from app.models.report_response import ReportResponse
-from app.models.user import User
+from app.models.user import Teacher, TeacherStatus, User
 from app.services.notification_service import (
     is_invalid_token,
     send_push_notification,
 )
+from app.services.report_response_service import format_chat_preview
 from app.tasks.celery_app import celery_app
 
 logger = logging.getLogger(__name__)
@@ -56,6 +58,67 @@ def _teacher_device_tokens(db: Session, teacher_id: uuid.UUID | None) -> list[De
     )
 
 
+def _teacher_device_tokens_for_report(
+    db: Session, report: DailyReport
+) -> list[DeviceToken]:
+    """Device token của toàn bộ giáo viên đang phụ trách lớp của bé (hỗ trợ nhiều cô/lớp)."""
+    teacher_ids: set[uuid.UUID] = set()
+    if report.teacher_id is not None:
+        teacher_ids.add(report.teacher_id)
+
+    class_id = report.child.class_id if report.child is not None else None
+    if class_id is not None:
+        direct_teachers = (
+            db.query(Teacher)
+            .filter(
+                Teacher.class_id == class_id,
+                Teacher.status != TeacherStatus.INACTIVE,
+            )
+            .all()
+        )
+        for t in direct_teachers:
+            if getattr(t, "teacher_id", None) is not None:
+                teacher_ids.add(t.teacher_id)
+
+        try:
+            tc_rows = db.execute(
+                text("SELECT teacher_id FROM teacher_class WHERE class_id = :cid"),
+                {"cid": class_id},
+            ).fetchall()
+            tc_ids = [row[0] for row in tc_rows if row and row[0] is not None]
+            if tc_ids:
+                active_tc_teachers = (
+                    db.query(Teacher)
+                    .filter(
+                        Teacher.teacher_id.in_(tc_ids),
+                        Teacher.status != TeacherStatus.INACTIVE,
+                    )
+                    .all()
+                )
+                for t in active_tc_teachers:
+                    if getattr(t, "teacher_id", None) is not None:
+                        teacher_ids.add(t.teacher_id)
+        except Exception:
+            pass
+
+    if not teacher_ids:
+        return []
+
+    rows = (
+        db.query(DeviceToken)
+        .join(User, DeviceToken.user_id == User.user_id)
+        .filter(User.teacher_id.in_(teacher_ids))
+        .all()
+    )
+    seen_tokens: set[str] = set()
+    unique: list[DeviceToken] = []
+    for dt in rows:
+        if dt.token not in seen_tokens:
+            seen_tokens.add(dt.token)
+            unique.append(dt)
+    return unique
+
+
 def _parent_device_tokens(db: Session, child_id: uuid.UUID | None) -> list[DeviceToken]:
     """Device token của mọi phụ huynh được liên kết với bé."""
     if child_id is None:
@@ -72,6 +135,7 @@ def _send_pushes(
     body: str,
     data: dict[str, str],
     db: Session,
+    tag: str | None = None,
 ) -> dict[str, int]:
     """Gửi push tới nhiều token; tự xoá token không còn hợp lệ."""
     if not tokens:
@@ -88,6 +152,7 @@ def _send_pushes(
                 body=body,
                 data=data,
                 channel_id=CHANNEL_ID,
+                tag=tag,
             )
             sent += 1
         except Exception as error:
@@ -156,24 +221,43 @@ def _deliver_response_to_teacher(db: Session, response_id: str) -> dict[str, Any
 
     child_name = _child_display_name(db, report)
     author_name = _author_display_name(response, "Phụ huynh")
+    message_type, preview = format_chat_preview(response)
+    class_id = (
+        str(report.child.class_id)
+        if report.child is not None and report.child.class_id is not None
+        else ""
+    )
 
-    tokens = _teacher_device_tokens(db, report.teacher_id)
+    tokens = _teacher_device_tokens_for_report(db, report)
     if not tokens:
         logger.info(
             "[ResponseNotify] Giáo viên chưa đăng ký thiết bị (báo cáo %s)", report.daily_report_id
         )
         return {"sent": 0, "removed": 0, "reason": "no_device_tokens"}
 
-    title = "Phản hồi báo cáo mới"
-    body = f"{author_name} đã phản hồi về báo cáo của {child_name}."
+    title = f"{author_name} · Bé {child_name}"
+    body = preview
     data = {
         "type": "report_response",
         "response_id": str(response.response_id),
         "report_id": str(report.daily_report_id),
         "child_id": str(report.child_id) if report.child_id else "",
+        "class_id": class_id,
+        "sender_name": author_name,
+        "child_name": child_name,
+        "preview": preview,
+        "message_type": message_type,
+        "open_chat": "true",
     }
 
-    return _send_pushes(tokens, title=title, body=body, data=data, db=db)
+    return _send_pushes(
+        tokens,
+        title=title,
+        body=body,
+        data=data,
+        db=db,
+        tag=f"chat_{report.daily_report_id}",
+    )
 
 
 # ===========================================================================
@@ -204,6 +288,12 @@ def _deliver_reply_to_parent(db: Session, response_id: str) -> dict[str, Any]:
 
     child_name = _child_display_name(db, report)
     author_name = _author_display_name(response, "Giáo viên")
+    message_type, preview = format_chat_preview(response)
+    class_id = (
+        str(report.child.class_id)
+        if report.child is not None and report.child.class_id is not None
+        else ""
+    )
 
     tokens = _parent_device_tokens(db, report.child_id)
     if not tokens:
@@ -212,16 +302,29 @@ def _deliver_reply_to_parent(db: Session, response_id: str) -> dict[str, Any]:
         )
         return {"sent": 0, "removed": 0, "reason": "no_device_tokens"}
 
-    title = "Giáo viên đã trả lời"
-    body = f"{author_name} đã trả lời phản hồi về báo cáo của {child_name}."
+    title = f"{author_name} · Bé {child_name}"
+    body = preview
     data = {
         "type": "report_response_reply",
         "response_id": str(response.response_id),
         "report_id": str(report.daily_report_id),
         "child_id": str(report.child_id) if report.child_id else "",
+        "class_id": class_id,
+        "sender_name": author_name,
+        "child_name": child_name,
+        "preview": preview,
+        "message_type": message_type,
+        "open_chat": "true",
     }
 
-    return _send_pushes(tokens, title=title, body=body, data=data, db=db)
+    return _send_pushes(
+        tokens,
+        title=title,
+        body=body,
+        data=data,
+        db=db,
+        tag=f"chat_{report.daily_report_id}",
+    )
 
 
 # ===========================================================================

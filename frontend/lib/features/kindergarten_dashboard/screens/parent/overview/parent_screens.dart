@@ -5,6 +5,7 @@
 
 import 'package:flutter/material.dart';
 import 'package:adark_frontend/core/localization/locale_controller.dart';
+import 'package:adark_frontend/core/notifications/chat_notification_monitor.dart';
 import 'package:adark_frontend/core/notifications/push_notification_service.dart';
 import 'package:adark_frontend/data/repositories/http_dashboard_repository.dart';
 import 'package:adark_frontend/data/repositories/http_leave_request_repository.dart';
@@ -47,6 +48,7 @@ class ParentFlow extends StatefulWidget {
     this.onLogout,
     this.initialOpenReport = false,
     this.initialOpenRequests = false,
+    this.initialOpenChat = false,
     this.childId,
     this.initialReportId,
     this.initialAttendanceDate,
@@ -61,6 +63,7 @@ class ParentFlow extends StatefulWidget {
   /// True khi mở từ push notification: vào thẳng báo cáo hôm nay (Scope A).
   final bool initialOpenReport;
   final bool initialOpenRequests;
+  final bool initialOpenChat;
   final String? childId;
   final String? initialReportId;
   final String? initialAttendanceDate;
@@ -84,7 +87,18 @@ class _ParentFlowState extends State<ParentFlow> {
   @override
   void initState() {
     super.initState();
+    if (widget.repository == null) {
+      ChatNotificationMonitor.instance.start();
+    }
     _reload();
+  }
+
+  @override
+  void dispose() {
+    if (widget.repository == null) {
+      ChatNotificationMonitor.instance.stop();
+    }
+    super.dispose();
   }
 
   @override
@@ -94,6 +108,7 @@ class _ParentFlowState extends State<ParentFlow> {
         widget.initialReportId != oldWidget.initialReportId ||
         widget.initialAttendanceDate != oldWidget.initialAttendanceDate ||
         widget.initialOpenRequests != oldWidget.initialOpenRequests ||
+        widget.initialOpenChat != oldWidget.initialOpenChat ||
         widget.notificationId != oldWidget.notificationId ||
         (widget.initialOpenReport && !oldWidget.initialOpenReport)) {
       _notificationOpened = false;
@@ -178,7 +193,7 @@ class _ParentFlowState extends State<ParentFlow> {
             ));
           } else if (report != null) {
             _notificationOpened = true;
-            _openReport(data, report);
+            _openReport(data, report, openChat: widget.initialOpenChat);
             PushNotificationService.instance
                 .completePendingNotification(widget.notificationId);
           }
@@ -249,7 +264,7 @@ class _ParentFlowState extends State<ParentFlow> {
     }
   }
 
-  void _openReport(_ParentData data, DailyReport report) {
+  void _openReport(_ParentData data, DailyReport report, {bool openChat = false}) {
     if (report.hasUnreadResponses) {
       final cleared = report.copyWith(unreadResponseCount: 0);
       if (_lastData != null) {
@@ -272,6 +287,7 @@ class _ParentFlowState extends State<ParentFlow> {
       childName: targetChildOverview.child.fullNameWithNickname,
       teacherName: targetChildOverview.teacherName,
       repository: repository,
+      initialOpenChat: openChat,
       onReportRead: (updated) {
         if (!mounted) return;
         if (_lastData != null) {

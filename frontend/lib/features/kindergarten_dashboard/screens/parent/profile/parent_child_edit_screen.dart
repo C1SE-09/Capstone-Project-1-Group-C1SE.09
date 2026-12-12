@@ -86,23 +86,34 @@ class _ParentChildEditScreenState extends State<ParentChildEditScreen> {
     if (!_saving) Navigator.of(context).pop();
   }
 
+  DateTime _subtractYears(DateTime base, int years) {
+    final targetYear = base.year - years;
+    final maxDay = DateUtils.getDaysInMonth(targetYear, base.month);
+    return DateTime(
+      targetYear,
+      base.month,
+      base.day > maxDay ? maxDay : base.day,
+    );
+  }
+
   Future<void> _pickDate() async {
     if (_saving) return;
     FocusScope.of(context).unfocus();
     final today = DateUtils.dateOnly(DateTime.now());
-    final firstDate = DateTime(1900);
+    final minDob = _subtractYears(today, 6);
+    final maxDob = _subtractYears(today, 2);
     final initialDate =
         _dateOfBirth ?? DateTime(today.year - 3, today.month, today.day);
     final picked = await showDatePicker(
       context: context,
-      initialDate: initialDate.isBefore(firstDate)
-          ? firstDate
-          : initialDate.isAfter(today)
-              ? today
+      initialDate: initialDate.isBefore(minDob)
+          ? minDob
+          : initialDate.isAfter(maxDob)
+              ? maxDob
               : initialDate,
-      firstDate: firstDate,
-      lastDate: today,
-      helpText: context.l10n?.childEditDobLabel ?? 'Chọn ngày sinh của bé',
+      firstDate: minDob,
+      lastDate: maxDob,
+      helpText: context.l10n?.childEditDobLabel ?? 'Chọn ngày sinh của bé (2–6 tuổi)',
       cancelText: context.l10n?.commonCancel ?? 'Hủy',
       confirmText: context.l10n?.commonSelect ?? 'Chọn',
     );
@@ -116,15 +127,34 @@ class _ParentChildEditScreenState extends State<ParentChildEditScreen> {
   Future<void> _save() async {
     if (_saving) return;
     final l10n = LocaleController.instance.currentL10n;
+    final isEn = LocaleController.instance.isEnglish;
     final name = _name.text.trim();
     if (name.isEmpty) {
       setState(() => _error = l10n.childEditFullNameRequired);
       return;
     }
-    if (_dateOfBirth != null &&
-        DateUtils.dateOnly(_dateOfBirth!)
-            .isAfter(DateUtils.dateOnly(DateTime.now()))) {
+    final today = DateUtils.dateOnly(DateTime.now());
+    final minDob = _subtractYears(today, 6);
+    final maxDob = _subtractYears(today, 2);
+    if (_dateOfBirth == null) {
+      setState(
+        () => _error = isEn
+            ? 'Please select date of birth (age 2–6 years).'
+            : 'Vui lòng chọn ngày sinh của bé (độ tuổi bắt buộc từ 2 đến 6 tuổi).',
+      );
+      return;
+    }
+    final pickedDob = DateUtils.dateOnly(_dateOfBirth!);
+    if (pickedDob.isAfter(today)) {
       setState(() => _error = l10n.childEditDobFutureError);
+      return;
+    }
+    if (pickedDob.isBefore(minDob) || pickedDob.isAfter(maxDob)) {
+      setState(
+        () => _error = isEn
+            ? 'Student age must be between 2 and 6 years old.'
+            : 'Độ tuổi của học sinh bắt buộc từ 2 đến 6 tuổi.',
+      );
       return;
     }
     FocusScope.of(context).unfocus();

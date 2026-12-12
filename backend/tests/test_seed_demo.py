@@ -81,11 +81,11 @@ def test_counts_and_structure():
 
     assert len(ds.schools) == 1
     assert len(ds.classes) == 10
-    assert len(ds.teachers) == 10
-    assert len(ds.parents) == 235
-    assert len(ds.users) == 246  # 1 admin + 10 teachers + 235 parents
-    assert len(ds.children) == 240
-    assert len(ds.parent_children) == 240
+    assert len(ds.teachers) == 20
+    assert len(ds.parents) == 307
+    assert len(ds.users) == 328  # 1 admin + 20 teachers + 307 parents
+    assert len(ds.children) == 312
+    assert len(ds.parent_children) == 312
     assert len(ds.time_slots) == 12
     assert len(ds.subjects) == 9
     assert len(ds.rooms) == 20
@@ -127,8 +127,18 @@ def test_class_distribution_and_siblings():
         per_class[c.class_id] = per_class.get(c.class_id, 0) + 1
 
     assert len(per_class) == 10
-    for cid, cnt in per_class.items():
-        assert 20 <= cnt <= 25, f"Class {cid} has {cnt} children (expected 20..25)"
+    expected_bounds = {"Mầm": (25, 28), "Chồi": (30, 33), "Lá": (35, 38)}
+    for cls in ds.classes:
+        cnt = per_class[cls.class_id]
+        min_sz, max_sz = expected_bounds[cls.grade_label]
+        assert min_sz <= cnt <= max_sz, f"Class {cls.name} ({cls.grade_label}) has {cnt} children (expected {min_sz}..{max_sz})"
+
+    teachers_per_class: dict[uuid.UUID, int] = {}
+    for t in ds.teachers:
+        assert t.class_id is not None
+        teachers_per_class[t.class_id] = teachers_per_class.get(t.class_id, 0) + 1
+    assert len(teachers_per_class) == 10
+    assert all(cnt == 2 for cnt in teachers_per_class.values())
 
     children_per_parent: dict[uuid.UUID, list[uuid.UUID]] = {}
     for link in ds.parent_children:
@@ -164,11 +174,12 @@ def test_preserves_original_seed_demo_and_seed_sql_records():
     assert teacher_by_id[TEACHER_MAI].email == "shimarin395@gmail.com"
     assert teacher_by_id[TEACHER_LAN].full_name == "Trần Thị Lan"
     assert teacher_by_id[TEACHER_LAN].email == "teacher.lan@hoami.edu.vn"
-    all_teachers = {
+    original_teachers = {
         TEACHER_MAI, TEACHER_LAN, TEACHER_HUONG, TEACHER_THAO, TEACHER_NGOC,
         TEACHER_PHUONG, TEACHER_TRANG, TEACHER_LINH, TEACHER_HA, TEACHER_VY,
     }
-    assert set(teacher_by_id.keys()) == all_teachers
+    assert original_teachers.issubset(set(teacher_by_id.keys()))
+    assert len(teacher_by_id) == 20
     assert {t.class_id for t in ds.teachers} == {
         CLASS_MAM_A, CLASS_MAM_B, CLASS_CHOI_A, CLASS_CHOI_B, CLASS_LA_A,
         CLASS_MAM_C, CLASS_CHOI_C, CLASS_CHOI_D, CLASS_LA_B, CLASS_LA_C,
@@ -423,10 +434,10 @@ def test_apply_seed_reset_and_upsert_on_sqlite():
 
         assert db.scalar(select(func.count()).select_from(School)) == 1
         assert db.scalar(select(func.count()).select_from(Class_)) == 10
-        assert db.scalar(select(func.count()).select_from(Teacher)) == 10
-        assert db.scalar(select(func.count()).select_from(Child)) == 240
-        assert db.scalar(select(func.count()).select_from(Parent)) == 235
-        assert db.scalar(select(func.count()).select_from(ParentChild)) == 240
+        assert db.scalar(select(func.count()).select_from(Teacher)) == 20
+        assert db.scalar(select(func.count()).select_from(Child)) == 312
+        assert db.scalar(select(func.count()).select_from(Parent)) == 307
+        assert db.scalar(select(func.count()).select_from(ParentChild)) == 312
         assert db.scalar(select(func.count()).select_from(ClassSchedule)) == 600
         assert db.scalar(select(func.count()).select_from(DailyReport)) == len(ds.daily_reports)
         assert db.scalar(select(func.count()).select_from(AttendanceRecord)) == len(ds.attendance_records)
@@ -435,7 +446,7 @@ def test_apply_seed_reset_and_upsert_on_sqlite():
         mam_a = db.scalar(select(Class_).where(Class_.class_id == CLASS_MAM_A))
         assert mam_a is not None
         mam_a.room_number = "Phòng Custom Giữ Nguyên"
-        mam_a.capacity = 18  # se duoc nang len >= 25 de chua du 24 be
+        mam_a.capacity = 18  # se duoc nang len 28 (Mầm max) de chua du 26 be
 
         extra_school = School(
             school_id=uuid.uuid4(),
@@ -452,9 +463,9 @@ def test_apply_seed_reset_and_upsert_on_sqlite():
         mam_a_after = db.scalar(select(Class_).where(Class_.class_id == CLASS_MAM_A))
         assert mam_a_after is not None
         assert mam_a_after.room_number == "Phòng Custom Giữ Nguyên"
-        assert mam_a_after.capacity == 25
+        assert mam_a_after.capacity == 28
         assert db.scalar(select(func.count()).select_from(School)) == 2
-        assert db.scalar(select(func.count()).select_from(Child)) == 240
+        assert db.scalar(select(func.count()).select_from(Child)) == 312
         assert db.scalar(select(func.count()).select_from(DailyReport)) == len(ds.daily_reports)
 
         # Chay reset=True: don sach du lieu test ban, dua ve dung 1 truong chuan

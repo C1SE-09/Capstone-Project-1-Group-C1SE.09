@@ -298,3 +298,21 @@ class TestUpdateParentPhone:
         mock_db.query.return_value.filter.return_value.first.return_value = None
         resp = client.put(f"/api/parent/{PARENT_A}/child/{uuid.uuid4()}", json={"full_name": "Test"})
         assert resp.status_code == 404
+
+    def test_update_child_info_out_of_age_range_rejected(self, client, mock_db):
+        child = _make_child(PARENT_A)
+        mock_db.query.return_value.filter.return_value.first.return_value = child
+
+        too_young = client.put(
+            f"/api/parent/{PARENT_A}/child/{child.child_id}",
+            json={"date_of_birth": "2026-01-01"},
+        )
+        assert too_young.status_code == 400
+        assert "2 đến 6 tuổi" in too_young.json()["detail"]
+
+        too_old = client.put(
+            f"/api/parent/{PARENT_A}/child/{child.child_id}",
+            json={"date_of_birth": "2018-01-01"},
+        )
+        assert too_old.status_code == 400
+        assert "2 đến 6 tuổi" in too_old.json()["detail"]

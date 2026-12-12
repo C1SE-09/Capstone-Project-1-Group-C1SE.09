@@ -1,6 +1,7 @@
 import uuid
 from datetime import date
 
+from app.core.child_validation import validate_child_dob
 from app.core.database import get_db
 from app.core.security import require_any_role, require_role
 from app.models.child import Child, Parent
@@ -148,7 +149,7 @@ def update_parent_child(
     if data.nickname is not None:
         child.nickname = data.nickname.strip() if data.nickname.strip() else None
     if data.date_of_birth is not None:
-        child.date_of_birth = data.date_of_birth
+        child.date_of_birth = validate_child_dob(data.date_of_birth, required=True)
     if data.gender is not None:
         child.gender = data.gender.strip() if data.gender.strip() else None
     if data.medical_allergies is not None:

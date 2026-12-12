@@ -37,6 +37,16 @@ class MainActivity : FlutterActivity() {
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         }
 
+        val chatChannel = NotificationChannel(
+            "kinderlog_report_responses",
+            "Tin nhắn trao đổi",
+            NotificationManager.IMPORTANCE_HIGH
+        ).apply {
+            description = "Thông báo tin nhắn trao đổi giữa giáo viên và phụ huynh"
+            enableVibration(true)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+        }
+
         val emergencyChannel = NotificationChannel(
             "kinderlog_emergency",
             "Cảnh báo khẩn cấp",
@@ -49,7 +59,7 @@ class MainActivity : FlutterActivity() {
         }
 
         manager.createNotificationChannels(
-            listOf(reportsChannel, attendanceChannel, emergencyChannel)
+            listOf(reportsChannel, attendanceChannel, chatChannel, emergencyChannel)
         )
     }
 }

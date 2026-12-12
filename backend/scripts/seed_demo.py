@@ -39,6 +39,7 @@ from sqlalchemy import inspect, select, text, update
 from sqlalchemy.orm import Session
 
 from app.config import get_today
+from app.core.child_validation import validate_child_dob
 from app.core.database import SessionLocal
 from app.models.attendance import AttendanceRecord, AttendanceStatus
 from app.models.bug_report import (
@@ -113,18 +114,28 @@ CLASS_CHOI_D = uuid.UUID("aaaaaaaa-0000-0000-0000-000000000008")
 CLASS_LA_B = uuid.UUID("aaaaaaaa-0000-0000-0000-000000000009")
 CLASS_LA_C = uuid.UUID("aaaaaaaa-0000-0000-0000-000000000010")
 
-# 5 giao vien goc
+# 10 giao vien goc (co 1 / lop)
 TEACHER_MAI = uuid.UUID("bbbbbbbb-0000-0000-0000-000000000001")
 TEACHER_LAN = uuid.UUID("bbbbbbbb-0000-0000-0000-000000000002")
 TEACHER_HUONG = uuid.UUID("bbbbbbbb-0000-0000-0000-000000000003")
 TEACHER_THAO = uuid.UUID("bbbbbbbb-0000-0000-0000-000000000004")
 TEACHER_NGOC = uuid.UUID("bbbbbbbb-0000-0000-0000-000000000005")
-# 5 giao vien mo rong -> tong 10 giao vien
 TEACHER_PHUONG = uuid.UUID("bbbbbbbb-0000-0000-0000-000000000006")
 TEACHER_TRANG = uuid.UUID("bbbbbbbb-0000-0000-0000-000000000007")
 TEACHER_LINH = uuid.UUID("bbbbbbbb-0000-0000-0000-000000000008")
 TEACHER_HA = uuid.UUID("bbbbbbbb-0000-0000-0000-000000000009")
 TEACHER_VY = uuid.UUID("bbbbbbbb-0000-0000-0000-000000000010")
+# 10 giao vien thu 2 (co 2 / lop) -> tong 20 giao vien (moi lop 2 co)
+TEACHER_AN = uuid.UUID("bbbbbbbb-0000-0000-0000-000000000011")
+TEACHER_CHAU = uuid.UUID("bbbbbbbb-0000-0000-0000-000000000012")
+TEACHER_DIEP = uuid.UUID("bbbbbbbb-0000-0000-0000-000000000013")
+TEACHER_GIANG = uuid.UUID("bbbbbbbb-0000-0000-0000-000000000014")
+TEACHER_HAN = uuid.UUID("bbbbbbbb-0000-0000-0000-000000000015")
+TEACHER_NHI = uuid.UUID("bbbbbbbb-0000-0000-0000-000000000016")
+TEACHER_QUYNH = uuid.UUID("bbbbbbbb-0000-0000-0000-000000000017")
+TEACHER_THU = uuid.UUID("bbbbbbbb-0000-0000-0000-000000000018")
+TEACHER_TRUC = uuid.UUID("bbbbbbbb-0000-0000-0000-000000000019")
+TEACHER_YEN = uuid.UUID("bbbbbbbb-0000-0000-0000-000000000020")
 
 USER_MAI = uuid.UUID("11111111-0000-0000-0000-000000000001")
 USER_LAN = uuid.UUID("11111111-0000-0000-0000-000000000002")
@@ -136,6 +147,16 @@ USER_TRANG = uuid.UUID("11111111-0000-0000-0000-000000000007")
 USER_LINH = uuid.UUID("11111111-0000-0000-0000-000000000008")
 USER_HA = uuid.UUID("11111111-0000-0000-0000-000000000009")
 USER_VY = uuid.UUID("11111111-0000-0000-0000-000000000010")
+USER_AN = uuid.UUID("11111111-0000-0000-0000-000000000011")
+USER_CHAU = uuid.UUID("11111111-0000-0000-0000-000000000012")
+USER_DIEP = uuid.UUID("11111111-0000-0000-0000-000000000013")
+USER_GIANG = uuid.UUID("11111111-0000-0000-0000-000000000014")
+USER_HAN = uuid.UUID("11111111-0000-0000-0000-000000000015")
+USER_NHI = uuid.UUID("11111111-0000-0000-0000-000000000016")
+USER_QUYNH = uuid.UUID("11111111-0000-0000-0000-000000000017")
+USER_THU = uuid.UUID("11111111-0000-0000-0000-000000000018")
+USER_TRUC = uuid.UUID("11111111-0000-0000-0000-000000000019")
+USER_YEN = uuid.UUID("11111111-0000-0000-0000-000000000020")
 
 # Subject UUIDs (tu seed.sql)
 SUBJ_REC = uuid.UUID("f0000000-0000-0000-0000-000000000001")
@@ -148,18 +169,25 @@ SUBJ_PLAY = uuid.UUID("f0000000-0000-0000-0000-000000000007")
 SUBJ_SLEEP = uuid.UUID("f0000000-0000-0000-0000-000000000008")
 SUBJ_SKI = uuid.UUID("f0000000-0000-0000-0000-000000000009")
 
-# Si so muc tieu cho 10 lop (moi lop 20..25 be, tong 240 be)
+# Dinh muc si so theo khoi: toi thieu + chenh lech 0..3 be
+GRADE_SIZE_BOUNDS: dict[str, tuple[int, int]] = {
+    "Mầm": (25, 28),
+    "Chồi": (30, 33),
+    "Lá": (35, 38),
+}
+
+# Si so muc tieu cho 10 lop (Mam 25..28, Choi 30..33, La 35..38 -> tong 312 be)
 CLASS_TARGET_SIZES: dict[uuid.UUID, int] = {
-    CLASS_MAM_A: 24,
-    CLASS_MAM_B: 24,
-    CLASS_CHOI_A: 24,
-    CLASS_CHOI_B: 24,
-    CLASS_LA_A: 25,
-    CLASS_MAM_C: 23,
-    CLASS_CHOI_C: 24,
-    CLASS_CHOI_D: 24,
-    CLASS_LA_B: 25,
-    CLASS_LA_C: 23,
+    CLASS_MAM_A: 26,
+    CLASS_MAM_B: 25,
+    CLASS_CHOI_A: 31,
+    CLASS_CHOI_B: 32,
+    CLASS_LA_A: 36,
+    CLASS_MAM_C: 27,
+    CLASS_CHOI_C: 30,
+    CLASS_CHOI_D: 33,
+    CLASS_LA_B: 35,
+    CLASS_LA_C: 37,
 }
 
 # 5 be giu nguyen chua kham suc khoe de demo Bulk Edit / Nhap Excel
@@ -462,13 +490,18 @@ _ALLERGY_PROFILES: list[tuple[str, str | None]] = [
 
 def _generate_extra_families(
     class_grades: dict[uuid.UUID, str],
+    ref_today: date,
 ) -> tuple[list[tuple[int, str, str, str, str, str]], list[tuple[int, int, uuid.UUID, str, str, date, str, str, str | None]]]:
-    """Sinh deterministic 180 phu huynh (56..235) + 180 be (61..240) de du 20-25 be/lop."""
+    """Sinh deterministic 252 phu huynh (56..307) + 252 be (61..312) de du si so chuan theo khoi va tuoi 2..6."""
     existing_per_class: dict[uuid.UUID, int] = {}
     for _, _, cid, *_ in CHILD_SPECS:
         existing_per_class[cid] = existing_per_class.get(cid, 0) + 1
 
-    grade_birth_year = {"Mầm": 2021, "Chồi": 2020, "Lá": 2019}
+    grade_birth_year = {
+        "Mầm": ref_today.year - 3,
+        "Chồi": ref_today.year - 4,
+        "Lá": ref_today.year - 5,
+    }
     extra_parents: list[tuple[int, str, str, str, str, str]] = []
     extra_children: list[tuple[int, int, uuid.UUID, str, str, date, str, str, str | None]] = []
 
@@ -578,12 +611,12 @@ SUBJECT_SPECS: list[tuple[uuid.UUID, str, str, str, str]] = [
 
 # (idx, class_id, name, room_type, capacity, is_shared)
 ROOM_SPECS: list[tuple[int, uuid.UUID | None, str, str, int, bool]] = [
-    (1, CLASS_MAM_A, "Phòng học Mầm A", "CLASSROOM", 25, False),
-    (2, CLASS_MAM_B, "Phòng học Mầm B", "CLASSROOM", 25, False),
-    (3, None, "Phòng Mỹ thuật & Tạo hình", "FUNCTIONAL", 30, False),
-    (4, None, "Phòng Âm nhạc & Vận động", "FUNCTIONAL", 30, False),
-    (5, None, "Phòng Thể chất & Đa năng", "FUNCTIONAL", 35, False),
-    (6, None, "Phòng Tin học / Đa phương tiện", "FUNCTIONAL", 25, False),
+    (1, CLASS_MAM_A, "Phòng học Mầm A", "CLASSROOM", 28, False),
+    (2, CLASS_MAM_B, "Phòng học Mầm B", "CLASSROOM", 28, False),
+    (3, None, "Phòng Mỹ thuật & Tạo hình", "FUNCTIONAL", 38, False),
+    (4, None, "Phòng Âm nhạc & Vận động", "FUNCTIONAL", 38, False),
+    (5, None, "Phòng Thể chất & Đa năng", "FUNCTIONAL", 38, False),
+    (6, None, "Phòng Tin học / Đa phương tiện", "FUNCTIONAL", 38, False),
     (7, None, "Sân cỏ", "OUTDOOR", 60, True),
     (8, None, "Sân trường", "OUTDOOR", 100, True),
     (9, None, "Khu vui chơi cát nước", "OUTDOOR", 40, True),
@@ -591,15 +624,15 @@ ROOM_SPECS: list[tuple[int, uuid.UUID | None, str, str, int, bool]] = [
     (11, None, "Nhà ăn & Bếp bán trú", "COMMON", 80, True),
     (12, None, "Phòng y tế", "COMMON", 10, True),
     # 3 phong rieng tu seed_demo v1
-    (13, CLASS_CHOI_A, "Phòng học Chồi A", "CLASSROOM", 25, False),
-    (14, CLASS_CHOI_B, "Phòng học Chồi B", "CLASSROOM", 25, False),
-    (15, CLASS_LA_A, "Phòng học Lá A", "CLASSROOM", 25, False),
+    (13, CLASS_CHOI_A, "Phòng học Chồi A", "CLASSROOM", 33, False),
+    (14, CLASS_CHOI_B, "Phòng học Chồi B", "CLASSROOM", 33, False),
+    (15, CLASS_LA_A, "Phòng học Lá A", "CLASSROOM", 38, False),
     # 5 phong rieng cho 5 lop moi
-    (16, CLASS_MAM_C, "Phòng học Mầm C", "CLASSROOM", 25, False),
-    (17, CLASS_CHOI_C, "Phòng học Chồi C", "CLASSROOM", 25, False),
-    (18, CLASS_CHOI_D, "Phòng học Chồi D", "CLASSROOM", 25, False),
-    (19, CLASS_LA_B, "Phòng học Lá B", "CLASSROOM", 25, False),
-    (20, CLASS_LA_C, "Phòng học Lá C", "CLASSROOM", 25, False),
+    (16, CLASS_MAM_C, "Phòng học Mầm C", "CLASSROOM", 28, False),
+    (17, CLASS_CHOI_C, "Phòng học Chồi C", "CLASSROOM", 33, False),
+    (18, CLASS_CHOI_D, "Phòng học Chồi D", "CLASSROOM", 33, False),
+    (19, CLASS_LA_B, "Phòng học Lá B", "CLASSROOM", 38, False),
+    (20, CLASS_LA_C, "Phòng học Lá C", "CLASSROOM", 38, False),
 ]
 
 # Slot 3 (8h10 - 8h40) cua 10 lop tu Thu 2..Thu 6 — dam bao khong trung phong chuc nang!
@@ -1381,6 +1414,36 @@ def _build_voice_and_broadcasts(
                 )
 
     return sessions, voice_records, broadcasts, exception_broadcast_map
+
+
+def _handcrafted_present_attendance_keys(today: date, child_by_idx: dict[int, Child]) -> set[tuple[uuid.UUID, date]]:
+    """Tap (child_id, date) cua cac ban ghi diem danh PRESENT/LATE co dinh trong _build_attendance."""
+    keys: set[tuple[uuid.UUID, date]] = set()
+    mam_a_indices = [1, 2, 3, 4, 5, 11, 12, 13, 14, 15, 16, 17]
+    for days_ago in (3, 2, 1):
+        d = today - timedelta(days=days_ago)
+        for c_idx in mam_a_indices:
+            if (days_ago == 3 and c_idx == 14) or (days_ago == 1 and c_idx == 17):
+                continue
+            keys.add((child_by_idx[c_idx].child_id, d))
+
+    mam_b_indices = [6, 7, 8, 9, 10, 18, 19, 20, 21, 22, 23, 24]
+    for c_idx in mam_b_indices:
+        if c_idx != 20:
+            keys.add((child_by_idx[c_idx].child_id, today - timedelta(days=1)))
+        if c_idx != 24:
+            keys.add((child_by_idx[c_idx].child_id, today))
+
+    for c_idx in range(25, 37):
+        if c_idx != 33:
+            keys.add((child_by_idx[c_idx].child_id, today))
+    for c_idx in range(37, 49):
+        if c_idx not in (47, 48):
+            keys.add((child_by_idx[c_idx].child_id, today))
+    for c_idx in range(49, 61):
+        if c_idx != 60:
+            keys.add((child_by_idx[c_idx].child_id, today))
+    return keys
 
 
 def _handcrafted_past_report_keys(today: date, child_by_idx: dict[int, Child]) -> set[tuple[uuid.UUID, date]]:
@@ -2460,20 +2523,21 @@ def build_dataset(
     ]
 
     classes = [
-        Class_(class_id=CLASS_MAM_A, school_id=SCHOOL_ID, name="Mầm A", grade_label="Mầm", room_number="Room 101", capacity=25, is_active=True, created_at=ref_now, updated_at=ref_now),
-        Class_(class_id=CLASS_MAM_B, school_id=SCHOOL_ID, name="Mầm B", grade_label="Mầm", room_number="Room 102", capacity=25, is_active=True, created_at=ref_now, updated_at=ref_now),
-        Class_(class_id=CLASS_CHOI_A, school_id=SCHOOL_ID, name="Chồi A", grade_label="Chồi", room_number="Room 201", capacity=25, is_active=True, created_at=ref_now, updated_at=ref_now),
-        Class_(class_id=CLASS_CHOI_B, school_id=SCHOOL_ID, name="Chồi B", grade_label="Chồi", room_number="Room 202", capacity=25, is_active=True, created_at=ref_now, updated_at=ref_now),
-        Class_(class_id=CLASS_LA_A, school_id=SCHOOL_ID, name="Lá A", grade_label="Lá", room_number="Room 301", capacity=25, is_active=True, created_at=ref_now, updated_at=ref_now),
-        Class_(class_id=CLASS_MAM_C, school_id=SCHOOL_ID, name="Mầm C", grade_label="Mầm", room_number="Room 103", capacity=25, is_active=True, created_at=ref_now, updated_at=ref_now),
-        Class_(class_id=CLASS_CHOI_C, school_id=SCHOOL_ID, name="Chồi C", grade_label="Chồi", room_number="Room 203", capacity=25, is_active=True, created_at=ref_now, updated_at=ref_now),
-        Class_(class_id=CLASS_CHOI_D, school_id=SCHOOL_ID, name="Chồi D", grade_label="Chồi", room_number="Room 204", capacity=25, is_active=True, created_at=ref_now, updated_at=ref_now),
-        Class_(class_id=CLASS_LA_B, school_id=SCHOOL_ID, name="Lá B", grade_label="Lá", room_number="Room 302", capacity=25, is_active=True, created_at=ref_now, updated_at=ref_now),
-        Class_(class_id=CLASS_LA_C, school_id=SCHOOL_ID, name="Lá C", grade_label="Lá", room_number="Room 303", capacity=25, is_active=True, created_at=ref_now, updated_at=ref_now),
+        Class_(class_id=CLASS_MAM_A, school_id=SCHOOL_ID, name="Mầm A", grade_label="Mầm", room_number="Room 101", capacity=28, is_active=True, created_at=ref_now, updated_at=ref_now),
+        Class_(class_id=CLASS_MAM_B, school_id=SCHOOL_ID, name="Mầm B", grade_label="Mầm", room_number="Room 102", capacity=28, is_active=True, created_at=ref_now, updated_at=ref_now),
+        Class_(class_id=CLASS_CHOI_A, school_id=SCHOOL_ID, name="Chồi A", grade_label="Chồi", room_number="Room 201", capacity=33, is_active=True, created_at=ref_now, updated_at=ref_now),
+        Class_(class_id=CLASS_CHOI_B, school_id=SCHOOL_ID, name="Chồi B", grade_label="Chồi", room_number="Room 202", capacity=33, is_active=True, created_at=ref_now, updated_at=ref_now),
+        Class_(class_id=CLASS_LA_A, school_id=SCHOOL_ID, name="Lá A", grade_label="Lá", room_number="Room 301", capacity=38, is_active=True, created_at=ref_now, updated_at=ref_now),
+        Class_(class_id=CLASS_MAM_C, school_id=SCHOOL_ID, name="Mầm C", grade_label="Mầm", room_number="Room 103", capacity=28, is_active=True, created_at=ref_now, updated_at=ref_now),
+        Class_(class_id=CLASS_CHOI_C, school_id=SCHOOL_ID, name="Chồi C", grade_label="Chồi", room_number="Room 203", capacity=33, is_active=True, created_at=ref_now, updated_at=ref_now),
+        Class_(class_id=CLASS_CHOI_D, school_id=SCHOOL_ID, name="Chồi D", grade_label="Chồi", room_number="Room 204", capacity=33, is_active=True, created_at=ref_now, updated_at=ref_now),
+        Class_(class_id=CLASS_LA_B, school_id=SCHOOL_ID, name="Lá B", grade_label="Lá", room_number="Room 302", capacity=38, is_active=True, created_at=ref_now, updated_at=ref_now),
+        Class_(class_id=CLASS_LA_C, school_id=SCHOOL_ID, name="Lá C", grade_label="Lá", room_number="Room 303", capacity=38, is_active=True, created_at=ref_now, updated_at=ref_now),
     ]
     class_grades: dict[uuid.UUID, str] = {c.class_id: (c.grade_label or "Mầm") for c in classes}
 
     teachers = [
+        # Giao vien chinh (co 1 / lop)
         Teacher(teacher_id=TEACHER_MAI, school_id=SCHOOL_ID, class_id=CLASS_MAM_A, full_name="Nguyễn Thị Mai", email="shimarin395@gmail.com", phone="0987654321", status=TeacherStatus.ACTIVE, is_verified=True, created_at=ref_now, updated_at=ref_now),
         Teacher(teacher_id=TEACHER_LAN, school_id=SCHOOL_ID, class_id=CLASS_MAM_B, full_name="Trần Thị Lan", email="teacher.lan@hoami.edu.vn", phone="0987654322", status=TeacherStatus.ACTIVE, is_verified=True, created_at=ref_now, updated_at=ref_now),
         Teacher(teacher_id=TEACHER_HUONG, school_id=SCHOOL_ID, class_id=CLASS_CHOI_A, full_name="Lê Thị Hương", email="teacher.huong@hoami.edu.vn", phone="0987654323", status=TeacherStatus.ACTIVE, is_verified=True, created_at=ref_now, updated_at=ref_now),
@@ -2484,10 +2548,21 @@ def build_dataset(
         Teacher(teacher_id=TEACHER_LINH, school_id=SCHOOL_ID, class_id=CLASS_CHOI_D, full_name="Hoàng Thị Mỹ Linh", email="teacher.linh@hoami.edu.vn", phone="0987654328", status=TeacherStatus.ACTIVE, is_verified=True, created_at=ref_now, updated_at=ref_now),
         Teacher(teacher_id=TEACHER_HA, school_id=SCHOOL_ID, class_id=CLASS_LA_B, full_name="Đỗ Thị Thanh Hà", email="teacher.ha@hoami.edu.vn", phone="0987654329", status=TeacherStatus.ACTIVE, is_verified=True, created_at=ref_now, updated_at=ref_now),
         Teacher(teacher_id=TEACHER_VY, school_id=SCHOOL_ID, class_id=CLASS_LA_C, full_name="Phan Thị Tường Vy", email="teacher.vy@hoami.edu.vn", phone="0987654330", status=TeacherStatus.ACTIVE, is_verified=True, created_at=ref_now, updated_at=ref_now),
+        # Giao vien thu 2 (co 2 / lop -> du 2 co / lop)
+        Teacher(teacher_id=TEACHER_AN, school_id=SCHOOL_ID, class_id=CLASS_MAM_A, full_name="Nguyễn Ngọc An", email="teacher.an@hoami.edu.vn", phone="0987654331", status=TeacherStatus.ACTIVE, is_verified=True, created_at=ref_now, updated_at=ref_now),
+        Teacher(teacher_id=TEACHER_CHAU, school_id=SCHOOL_ID, class_id=CLASS_MAM_B, full_name="Trần Minh Châu", email="teacher.chau@hoami.edu.vn", phone="0987654332", status=TeacherStatus.ACTIVE, is_verified=True, created_at=ref_now, updated_at=ref_now),
+        Teacher(teacher_id=TEACHER_DIEP, school_id=SCHOOL_ID, class_id=CLASS_CHOI_A, full_name="Lê Hồng Diệp", email="teacher.diep@hoami.edu.vn", phone="0987654333", status=TeacherStatus.ACTIVE, is_verified=True, created_at=ref_now, updated_at=ref_now),
+        Teacher(teacher_id=TEACHER_GIANG, school_id=SCHOOL_ID, class_id=CLASS_CHOI_B, full_name="Phạm Thu Giang", email="teacher.giang@hoami.edu.vn", phone="0987654334", status=TeacherStatus.ACTIVE, is_verified=True, created_at=ref_now, updated_at=ref_now),
+        Teacher(teacher_id=TEACHER_HAN, school_id=SCHOOL_ID, class_id=CLASS_LA_A, full_name="Võ Gia Hân", email="teacher.han@hoami.edu.vn", phone="0987654335", status=TeacherStatus.ACTIVE, is_verified=True, created_at=ref_now, updated_at=ref_now),
+        Teacher(teacher_id=TEACHER_NHI, school_id=SCHOOL_ID, class_id=CLASS_MAM_C, full_name="Đặng Yến Nhi", email="teacher.nhi@hoami.edu.vn", phone="0987654336", status=TeacherStatus.ACTIVE, is_verified=True, created_at=ref_now, updated_at=ref_now),
+        Teacher(teacher_id=TEACHER_QUYNH, school_id=SCHOOL_ID, class_id=CLASS_CHOI_C, full_name="Bùi Như Quỳnh", email="teacher.quynh@hoami.edu.vn", phone="0987654337", status=TeacherStatus.ACTIVE, is_verified=True, created_at=ref_now, updated_at=ref_now),
+        Teacher(teacher_id=TEACHER_THU, school_id=SCHOOL_ID, class_id=CLASS_CHOI_D, full_name="Hoàng Minh Thư", email="teacher.thu@hoami.edu.vn", phone="0987654338", status=TeacherStatus.ACTIVE, is_verified=True, created_at=ref_now, updated_at=ref_now),
+        Teacher(teacher_id=TEACHER_TRUC, school_id=SCHOOL_ID, class_id=CLASS_LA_B, full_name="Đỗ Thanh Trúc", email="teacher.truc@hoami.edu.vn", phone="0987654339", status=TeacherStatus.ACTIVE, is_verified=True, created_at=ref_now, updated_at=ref_now),
+        Teacher(teacher_id=TEACHER_YEN, school_id=SCHOOL_ID, class_id=CLASS_LA_C, full_name="Phan Hải Yến", email="teacher.yen@hoami.edu.vn", phone="0987654340", status=TeacherStatus.ACTIVE, is_verified=True, created_at=ref_now, updated_at=ref_now),
     ]
 
     class_teacher: dict[uuid.UUID, uuid.UUID] = {
-        t.class_id: t.teacher_id for t in teachers if t.class_id is not None
+        t.class_id: t.teacher_id for t in teachers[:10] if t.class_id is not None
     }
     class_teacher_user: dict[uuid.UUID, uuid.UUID] = {
         CLASS_MAM_A: USER_MAI,
@@ -2526,9 +2601,19 @@ def build_dataset(
         User(user_id=USER_LINH, username="colinh", password_hash=DEFAULT_PASSWORD_HASH, role=UserRole.TEACHER, teacher_id=TEACHER_LINH, parent_id=None, status=UserStatus.ACTIVE, is_verified=True, created_at=ref_now, updated_at=ref_now),
         User(user_id=USER_HA, username="coha", password_hash=DEFAULT_PASSWORD_HASH, role=UserRole.TEACHER, teacher_id=TEACHER_HA, parent_id=None, status=UserStatus.ACTIVE, is_verified=True, created_at=ref_now, updated_at=ref_now),
         User(user_id=USER_VY, username="covy", password_hash=DEFAULT_PASSWORD_HASH, role=UserRole.TEACHER, teacher_id=TEACHER_VY, parent_id=None, status=UserStatus.ACTIVE, is_verified=True, created_at=ref_now, updated_at=ref_now),
+        User(user_id=USER_AN, username="coan", password_hash=DEFAULT_PASSWORD_HASH, role=UserRole.TEACHER, teacher_id=TEACHER_AN, parent_id=None, status=UserStatus.ACTIVE, is_verified=True, created_at=ref_now, updated_at=ref_now),
+        User(user_id=USER_CHAU, username="cochau", password_hash=DEFAULT_PASSWORD_HASH, role=UserRole.TEACHER, teacher_id=TEACHER_CHAU, parent_id=None, status=UserStatus.ACTIVE, is_verified=True, created_at=ref_now, updated_at=ref_now),
+        User(user_id=USER_DIEP, username="codiep", password_hash=DEFAULT_PASSWORD_HASH, role=UserRole.TEACHER, teacher_id=TEACHER_DIEP, parent_id=None, status=UserStatus.ACTIVE, is_verified=True, created_at=ref_now, updated_at=ref_now),
+        User(user_id=USER_GIANG, username="cogiang", password_hash=DEFAULT_PASSWORD_HASH, role=UserRole.TEACHER, teacher_id=TEACHER_GIANG, parent_id=None, status=UserStatus.ACTIVE, is_verified=True, created_at=ref_now, updated_at=ref_now),
+        User(user_id=USER_HAN, username="cohan", password_hash=DEFAULT_PASSWORD_HASH, role=UserRole.TEACHER, teacher_id=TEACHER_HAN, parent_id=None, status=UserStatus.ACTIVE, is_verified=True, created_at=ref_now, updated_at=ref_now),
+        User(user_id=USER_NHI, username="conhi", password_hash=DEFAULT_PASSWORD_HASH, role=UserRole.TEACHER, teacher_id=TEACHER_NHI, parent_id=None, status=UserStatus.ACTIVE, is_verified=True, created_at=ref_now, updated_at=ref_now),
+        User(user_id=USER_QUYNH, username="coquynh", password_hash=DEFAULT_PASSWORD_HASH, role=UserRole.TEACHER, teacher_id=TEACHER_QUYNH, parent_id=None, status=UserStatus.ACTIVE, is_verified=True, created_at=ref_now, updated_at=ref_now),
+        User(user_id=USER_THU, username="cothu", password_hash=DEFAULT_PASSWORD_HASH, role=UserRole.TEACHER, teacher_id=TEACHER_THU, parent_id=None, status=UserStatus.ACTIVE, is_verified=True, created_at=ref_now, updated_at=ref_now),
+        User(user_id=USER_TRUC, username="cotruc", password_hash=DEFAULT_PASSWORD_HASH, role=UserRole.TEACHER, teacher_id=TEACHER_TRUC, parent_id=None, status=UserStatus.ACTIVE, is_verified=True, created_at=ref_now, updated_at=ref_now),
+        User(user_id=USER_YEN, username="coyen", password_hash=DEFAULT_PASSWORD_HASH, role=UserRole.TEACHER, teacher_id=TEACHER_YEN, parent_id=None, status=UserStatus.ACTIVE, is_verified=True, created_at=ref_now, updated_at=ref_now),
     ]
 
-    extra_parents, extra_children = _generate_extra_families(class_grades)
+    extra_parents, extra_children = _generate_extra_families(class_grades, ref_today)
     all_parent_specs = PARENT_SPECS + extra_parents
     all_child_specs = CHILD_SPECS + extra_children
 
@@ -2572,9 +2657,19 @@ def build_dataset(
     child_by_idx: dict[int, Child] = {}
     children_by_class: dict[uuid.UUID, list[Child]] = {c.class_id: [] for c in classes}
 
+    grade_birth_years = {
+        "Mầm": ref_today.year - 3,
+        "Chồi": ref_today.year - 4,
+        "Lá": ref_today.year - 5,
+    }
     for c_idx, p_idx, class_id, full_name, nickname, dob, gender, allergies, care_notes in all_child_specs:
         cid = _child_id(c_idx)
         pid = _parent_id(p_idx)
+        target_year = grade_birth_years.get(class_grades[class_id], ref_today.year - 3)
+        try:
+            normalized_dob = dob.replace(year=target_year)
+        except ValueError:
+            normalized_dob = date(target_year, 2, 28)
         allergy_status = "none" if allergies == "Không có" else "present"
         child = Child(
             child_id=cid,
@@ -2582,7 +2677,7 @@ def build_dataset(
             class_id=class_id,
             full_name=full_name,
             nickname=nickname,
-            date_of_birth=dob,
+            date_of_birth=normalized_dob,
             gender=gender,
             medical_allergies=allergies,
             allergy_status=allergy_status,
@@ -2651,16 +2746,18 @@ def build_dataset(
 
     school_days = _school_days(ref_start, ref_today)
     handcrafted_past_rkeys = _handcrafted_past_report_keys(ref_today, child_by_idx)
+    handcrafted_present_att_keys = _handcrafted_present_attendance_keys(ref_today, child_by_idx)
+    protected_present_keys = handcrafted_past_rkeys | handcrafted_present_att_keys
     handcrafted_rkeys = _handcrafted_report_keys(ref_today, child_by_idx)
 
     class_schedules = _build_schedules(ref_now)
     leave_requests, approved_leave_map = _build_leave_requests(
         ref_start, ref_today, ref_now, children, child_by_idx, class_teacher_user, school_days,
-        protected_present_keys=handcrafted_past_rkeys,
+        protected_present_keys=protected_present_keys,
     )
     attendance_records, absent_keys = _build_attendance(
         ref_start, ref_today, ref_now, children, child_by_idx, class_teacher, approved_leave_map, school_days,
-        protected_present_keys=handcrafted_past_rkeys,
+        protected_present_keys=protected_present_keys,
     )
     voice_sessions, voice_records, broadcasts, exception_bcast_map = _build_voice_and_broadcasts(
         ref_start, ref_today, ref_now, classes, children_by_class, class_teacher, absent_keys, handcrafted_rkeys, school_days
@@ -2762,24 +2859,31 @@ def validate_dataset(ds: SeedDataset, today: date | None = None) -> None:
     _assert_unique(ds.bug_report_attachments, lambda x: x.attachment_id, "bug_report_attachment.attachment_id")
     _assert_unique(ds.bug_report_histories, lambda x: x.history_id, "bug_report_history.history_id")
 
-    # Kiem tra 10 lop, moi lop dung 1 giao vien, si so 20..25
+    # Kiem tra 10 lop, moi lop dung 2 giao vien, si so theo khoi (Mam 25..28, Choi 30..33, La 35..38)
     if len(ds.classes) != 10:
         raise ValueError(f"Phai co dung 10 lop, hien co {len(ds.classes)}")
     teachers_per_class: dict[uuid.UUID, int] = {}
     for t in ds.teachers:
         assert t.class_id is not None
         teachers_per_class[t.class_id] = teachers_per_class.get(t.class_id, 0) + 1
-    if len(teachers_per_class) != len(ds.classes) or any(v != 1 for v in teachers_per_class.values()):
-        raise ValueError(f"Moi lop phai co dung 1 giao vien: {teachers_per_class}")
+    if len(teachers_per_class) != len(ds.classes) or any(v != 2 for v in teachers_per_class.values()):
+        raise ValueError(f"Moi lop phai co dung 2 giao vien: {teachers_per_class}")
 
     children_per_class: dict[uuid.UUID, int] = {}
     for c in ds.children:
         assert c.class_id is not None
         children_per_class[c.class_id] = children_per_class.get(c.class_id, 0) + 1
+        validate_child_dob(c.date_of_birth, required=True, today=ref_today)
     for cls in ds.classes:
         cnt = children_per_class.get(cls.class_id, 0)
-        if not (20 <= cnt <= 25):
-            raise ValueError(f"Lop {cls.name} phai co 20..25 be, hien co {cnt}")
+        bounds = GRADE_SIZE_BOUNDS.get(cls.grade_label or "")
+        if bounds is None:
+            raise ValueError(f"Lop {cls.name} thieu grade_label hop le: {cls.grade_label!r}")
+        min_sz, max_sz = bounds
+        if not (min_sz <= cnt <= max_sz):
+            raise ValueError(f"Lop {cls.name} ({cls.grade_label}) phai co {min_sz}..{max_sz} be, hien co {cnt}")
+        if cls.capacity is None or cnt > cls.capacity:
+            raise ValueError(f"Lop {cls.name} co {cnt} be vuot capacity={cls.capacity}")
 
     # Kiem tra ty le be chung phu huynh (~3-4%)
     children_per_parent: dict[uuid.UUID, int] = {}
@@ -3028,16 +3132,19 @@ def _filter_missing_rows(
 
 
 def _bump_class_capacity_if_needed(db: Session, ds: SeedDataset) -> None:
-    """Trong che do upsert: giu nguyen lop cu, chi nang capacity len 25 neu nho hon si so muc tieu."""
-    target_by_id = {c.class_id: CLASS_TARGET_SIZES.get(c.class_id, 25) for c in ds.classes}
+    """Trong che do upsert: giu nguyen lop cu, chi nang capacity len theo khoi neu nho hon muc tieu."""
+    target_by_id = {
+        c.class_id: max(c.capacity or 0, CLASS_TARGET_SIZES.get(c.class_id, 28))
+        for c in ds.classes
+    }
     existing_classes = db.scalars(select(Class_)).all()
     for cls in existing_classes:
-        target = target_by_id.get(cls.class_id, 25)
+        target = target_by_id.get(cls.class_id, 28)
         if cls.capacity is not None and cls.capacity < target:
             db.execute(
                 update(Class_)
                 .where(Class_.class_id == cls.class_id)
-                .values(capacity=max(25, target))
+                .values(capacity=target)
             )
 
 
@@ -3401,7 +3508,7 @@ def _parse_iso_date(raw: str) -> date:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Nap / Reset bo du lieu demo chuan (10 lop, 10 co, 240 be, tu 01/09 den ngay hom kia) cho KinderLog",
+        description="Nap / Reset bo du lieu demo chuan (10 lop, 20 co, 312 be, tu 01/09 den ngay hom kia) cho KinderLog",
     )
     parser.add_argument(
         "--start-date",
