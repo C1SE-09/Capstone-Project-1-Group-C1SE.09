@@ -1,9 +1,12 @@
+import json
+import logging
 import re
 import uuid
 from datetime import UTC, date, datetime
+from typing import Annotated
 
 from app.core.database import get_db
-from app.core.security import hash_password, require_role
+from app.core.security import get_redis_client, hash_password, require_role
 from app.models.child import Child, ChildStatus, Parent, ParentChild, ParentStatus
 from app.models.schedule import ClassSchedule, Room, Subject, TimeSlot
 from app.models.user import Class_, School, Teacher, TeacherStatus, User, UserRole, UserStatus
@@ -17,10 +20,53 @@ from app.services.schedule_service import (
     resolve_schedule_time_selection,
     schedule_sort_key,
 )
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
 from sqlalchemy import func, text
-from sqlalchemy.orm import Session
+from sqlalchemy.engine import Engine
+from sqlalchemy.orm import Session, joinedload, selectinload
+
+logger = logging.getLogger(__name__)
+
+_ADMIN_CACHE_TTL = 30
+_CACHE_KEY_CLASSES = "admin:classes:list"
+_CACHE_KEY_TIME_SLOTS = "admin:time_slots:list"
+_CACHE_KEY_ROOMS = "admin:rooms:list"
+
+
+def _is_postgres_session(db: Session) -> bool:
+    bind = getattr(db, "bind", None)
+    return isinstance(bind, Engine) and bind.dialect.name == "postgresql"
+
+
+def _cache_get_json(db: Session, key: str) -> list | None:
+    if not _is_postgres_session(db):
+        return None
+    try:
+        raw = get_redis_client().get(key)
+        if raw:
+            return json.loads(raw)
+    except Exception as exc:
+        logger.debug("Redis cache get skipped for %s: %s", key, exc)
+    return None
+
+
+def _cache_set_json(db: Session, key: str, value: list, ttl: int = _ADMIN_CACHE_TTL) -> None:
+    if not _is_postgres_session(db):
+        return
+    try:
+        get_redis_client().setex(key, ttl, json.dumps(value, ensure_ascii=False))
+    except Exception as exc:
+        logger.debug("Redis cache set skipped for %s: %s", key, exc)
+
+
+def _cache_invalidate(db: Session, *keys: str) -> None:
+    if not keys or not _is_postgres_session(db):
+        return
+    try:
+        get_redis_client().delete(*keys)
+    except Exception as exc:
+        logger.debug("Redis cache invalidate skipped for %s: %s", keys, exc)
 
 router = APIRouter(
     prefix="/admin",
@@ -562,8 +608,34 @@ def delete_teacher(teacher_id: str, db: Session = Depends(get_db)):
 
 @router.get("/classes")
 def list_classes(db: Session = Depends(get_db)):
+    cached = _cache_get_json(db, _CACHE_KEY_CLASSES)
+    if cached is not None:
+        return cached
+
     classes = db.query(Class_).filter(Class_.is_active.is_(True)).order_by(Class_.name.asc()).all()
-    return [_serialize_class(db, c) for c in classes]
+    if not isinstance(getattr(db, "bind", None), Engine):
+        return [_serialize_class(db, c) for c in classes]
+
+    counts_rows = (
+        db.query(Child.class_id, func.count(Child.child_id))
+        .filter(Child.class_id.isnot(None))
+        .group_by(Child.class_id)
+        .all()
+    )
+    student_counts = {cid: cnt for cid, cnt in counts_rows}
+    results = [
+        {
+            "id": str(c.class_id),
+            "name": c.name,
+            "grade_label": c.grade_label or "",
+            "room_number": c.room_number or "",
+            "capacity": c.capacity,
+            "student_count": student_counts.get(c.class_id, 0),
+        }
+        for c in classes
+    ]
+    _cache_set_json(db, _CACHE_KEY_CLASSES, results)
+    return results
 
 
 def _assert_room_available(
@@ -632,6 +704,7 @@ def create_class(data: ClassCreate, db: Session = Depends(get_db)):
     db.add(new_class)
     db.commit()
     db.refresh(new_class)
+    _cache_invalidate(db, _CACHE_KEY_CLASSES)
     return {"message": "Tạo lớp thành công", "id": str(new_class.class_id)}
 
 
@@ -688,6 +761,7 @@ def update_class(class_id: str, data: ClassUpdate, db: Session = Depends(get_db)
         c.capacity = data.capacity
 
     db.commit()
+    _cache_invalidate(db, _CACHE_KEY_CLASSES)
     return {"message": "Cập nhật lớp thành công"}
 
 
@@ -727,6 +801,7 @@ def delete_class(class_id: str, db: Session = Depends(get_db)):
     )
     c.is_active = False
     db.commit()
+    _cache_invalidate(db, _CACHE_KEY_CLASSES, _CACHE_KEY_ROOMS)
     return {"message": f"Đã xóa lớp '{c.name}' thành công"}
 
 
@@ -760,6 +835,7 @@ def batch_delete_classes(payload: BatchDeleteRequest, db: Session = Depends(get_
         c.is_active = False
         deleted_count += 1
     db.commit()
+    _cache_invalidate(db, _CACHE_KEY_CLASSES, _CACHE_KEY_ROOMS)
     msg = f"Đã xóa thành công {deleted_count} lớp"
     if blocked:
         msg += f". Không xóa được {len(blocked)} lớp còn học sinh: {', '.join(blocked)}"
@@ -772,13 +848,21 @@ def batch_delete_classes(payload: BatchDeleteRequest, db: Session = Depends(get_
 
 
 @router.get("/parents")
-def list_parents(db: Session = Depends(get_db)):
-    parents = db.query(Parent).order_by(Parent.created_at.desc()).all()
+def list_parents(
+    db: Session = Depends(get_db),
+    limit: Annotated[int | None, Query(ge=1, le=500)] = None,
+    offset: Annotated[int, Query(ge=0)] = 0,
+):
+    query = db.query(Parent).order_by(Parent.created_at.desc())
+    if offset > 0:
+        query = query.offset(offset)
+    if limit is not None:
+        query = query.limit(limit)
+    parents = query.all()
     if not parents:
         return []
 
     parent_ids = [p.parent_id for p in parents]
-    parent_rel_by_id = {p.parent_id: p.relationship_ for p in parents}
 
     # Batch load 1: toàn bộ User gắn với các phụ huynh (thay vì N queries)
     users = db.query(User).filter(User.parent_id.in_(parent_ids)).all()
@@ -810,7 +894,6 @@ def list_parents(db: Session = Depends(get_db)):
         .filter(Child.parent_id.in_(parent_ids))
         .all()
     )
-    sync_params: list[dict] = []
     for child, class_name in legacy_rows:
         pid = child.parent_id
         if pid is None:
@@ -819,25 +902,6 @@ def list_parents(db: Session = Depends(get_db)):
         if child.child_id not in seen:
             seen.add(child.child_id)
             children_by_parent.setdefault(pid, []).append((child, class_name or ""))
-            sync_params.append(
-                {
-                    "id": uuid.uuid4(),
-                    "pid": pid,
-                    "cid": child.child_id,
-                    "rel": parent_rel_by_id.get(pid) or "Phụ huynh",
-                }
-            )
-
-    if sync_params:
-        db.execute(
-            text(
-                "INSERT INTO parent_child (id, parent_id, child_id, relationship, is_primary, can_pickup, created_at, updated_at) "
-                "VALUES (:id, :pid, :cid, :rel, true, true, now(), now()) "
-                "ON CONFLICT (parent_id, child_id) DO NOTHING"
-            ),
-            sync_params,
-        )
-        db.commit()
 
     results = []
     for p in parents:
@@ -1185,11 +1249,24 @@ def check_availability(
 def list_children(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_role("admin")),
+    limit: Annotated[int | None, Query(ge=1, le=500)] = None,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ):
     query = db.query(Child)
     try:
-        children = query.order_by(Child.created_at.desc()).all()
-        if not list(children) and hasattr(query, "all"):
+        ordered = query.order_by(Child.created_at.desc())
+        if isinstance(getattr(db, "bind", None), Engine):
+            ordered = ordered.options(
+                joinedload(Child.class_),
+                selectinload(Child.parent_links).joinedload(ParentChild.parent),
+                joinedload(Child.parent),
+            )
+        if offset > 0:
+            ordered = ordered.offset(offset)
+        if limit is not None:
+            ordered = ordered.limit(limit)
+        children = ordered.all()
+        if not list(children) and hasattr(query, "all") and offset == 0 and limit is None:
             fallback = query.all()
             if list(fallback):
                 children = fallback
@@ -1389,6 +1466,7 @@ def create_child(
 
     db.commit()
     db.refresh(child)
+    _cache_invalidate(db, _CACHE_KEY_CLASSES)
     return {"message": "Tạo học sinh thành công", "id": str(child.child_id)}
 
 
@@ -1576,6 +1654,7 @@ def update_child(
                 db.add(link)
 
     db.commit()
+    _cache_invalidate(db, _CACHE_KEY_CLASSES)
     return {"message": "Cập nhật học sinh thành công"}
 
 
@@ -1597,6 +1676,7 @@ def batch_delete_children(
         db.delete(c)
         deleted_count += 1
     db.commit()
+    _cache_invalidate(db, _CACHE_KEY_CLASSES)
     return {"message": f"Đã xóa thành công {deleted_count} học sinh", "deleted_count": deleted_count}
 
 
@@ -1616,6 +1696,7 @@ def delete_child(
 
     db.delete(c)
     db.commit()
+    _cache_invalidate(db, _CACHE_KEY_CLASSES)
     return {"message": "Đã xóa học sinh thành công"}
 
 
@@ -1626,8 +1707,12 @@ def delete_child(
 
 @router.get("/time-slots")
 def list_time_slots(db: Session = Depends(get_db)):
+    cached = _cache_get_json(db, _CACHE_KEY_TIME_SLOTS)
+    if cached is not None:
+        return cached
+
     slots = db.query(TimeSlot).order_by(TimeSlot.order_index.asc()).all()
-    return [
+    results = [
         {
             "id": str(s.slot_id),
             "name": s.name,
@@ -1637,6 +1722,8 @@ def list_time_slots(db: Session = Depends(get_db)):
         }
         for s in slots
     ]
+    _cache_set_json(db, _CACHE_KEY_TIME_SLOTS, results)
+    return results
 
 
 @router.get("/schedules")
@@ -1644,8 +1731,14 @@ def list_schedules(
     class_id: str | None = None,
     day_of_week: int | None = None,
     db: Session = Depends(get_db),
+    limit: Annotated[int | None, Query(ge=1, le=1000)] = None,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ):
-    query = db.query(ClassSchedule).join(TimeSlot, ClassSchedule.slot_id == TimeSlot.slot_id, isouter=True)
+    query = (
+        db.query(ClassSchedule)
+        .options(joinedload(ClassSchedule.time_slot), joinedload(ClassSchedule.class_))
+        .join(TimeSlot, ClassSchedule.slot_id == TimeSlot.slot_id, isouter=True)
+    )
     if class_id and class_id.strip():
         try:
             cid = uuid.UUID(class_id.strip())
@@ -1656,6 +1749,9 @@ def list_schedules(
         query = query.filter(ClassSchedule.day_of_week == day_of_week)
 
     schedules = sorted(query.all(), key=lambda s: schedule_sort_key(s, include_day=False))
+    if offset > 0 or limit is not None:
+        end = offset + limit if limit is not None else None
+        schedules = schedules[offset:end]
 
     results = []
     for s in schedules:
@@ -1837,30 +1933,33 @@ def list_rooms(
     class_id: str | None = None,
     db: Session = Depends(get_db),
 ):
-    rooms = db.query(Room).filter(Room.is_active).all()
+    raw_rooms = _cache_get_json(db, _CACHE_KEY_ROOMS)
+    if raw_rooms is None:
+        rooms = db.query(Room).filter(Room.is_active).all()
+        raw_rooms = [
+            {
+                "id": str(r.room_id),
+                "name": r.name,
+                "room_type": r.room_type,
+                "class_id": str(r.class_id) if r.class_id else None,
+                "capacity": r.capacity,
+                "is_shared": r.is_shared,
+            }
+            for r in rooms
+        ]
+        _cache_set_json(db, _CACHE_KEY_ROOMS, raw_rooms)
 
-    def sort_key(r: Room):
-        is_current_class = 0 if (class_id and str(r.class_id) == class_id) else 1
+    def sort_key(r: dict):
+        is_current_class = 0 if (class_id and r["class_id"] == class_id) else 1
         type_priority = {
             "CLASSROOM": 1,
             "FUNCTIONAL": 2,
             "OUTDOOR": 3,
             "COMMON": 4,
-        }.get(r.room_type, 5)
-        return (is_current_class, type_priority, r.name)
+        }.get(r["room_type"], 5)
+        return (is_current_class, type_priority, r["name"])
 
-    sorted_rooms = sorted(rooms, key=sort_key)
-    return [
-        {
-            "id": str(r.room_id),
-            "name": r.name,
-            "room_type": r.room_type,
-            "class_id": str(r.class_id) if r.class_id else None,
-            "capacity": r.capacity,
-            "is_shared": r.is_shared,
-        }
-        for r in sorted_rooms
-    ]
+    return sorted(raw_rooms, key=sort_key)
 
 
 @router.post("/rooms", status_code=status.HTTP_201_CREATED)
@@ -1882,5 +1981,6 @@ def create_room(data: RoomCreate, db: Session = Depends(get_db)):
     db.add(room)
     db.commit()
     db.refresh(room)
+    _cache_invalidate(db, _CACHE_KEY_ROOMS)
     return {"message": "Tạo phòng / địa điểm thành công", "id": str(room.room_id)}
 
