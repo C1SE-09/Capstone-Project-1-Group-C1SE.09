@@ -1,7 +1,9 @@
 import json
 import logging
 import re
+import threading
 import uuid
+from collections.abc import Callable
 from datetime import UTC, date, datetime
 from typing import Annotated
 
@@ -38,6 +40,35 @@ _CACHE_KEY_TEACHERS = "admin:teachers:list"
 _CACHE_KEY_PARENTS = "admin:parents:list"
 _CACHE_KEY_CHILDREN = "admin:children:list"
 _CACHE_KEY_SCHEDULES = "admin:schedules:list"
+_CACHE_LOCKS_GUARD = threading.Lock()
+_CACHE_LOCKS: dict[str, threading.Lock] = {}
+
+
+def _get_cache_lock(key: str) -> threading.Lock:
+    with _CACHE_LOCKS_GUARD:
+        lock = _CACHE_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _CACHE_LOCKS[key] = lock
+        return lock
+
+
+def _get_or_set_raw_cache(
+    db: Session, key: str, builder: Callable[[], list]
+) -> Response | list:
+    """Single-flight cache lookup để tránh Cache Stampede khi nhiều request miss cùng lúc."""
+    if not _is_postgres_session(db):
+        return builder()
+    cached_resp = _cache_get_raw_response(db, key)
+    if cached_resp is not None:
+        return cached_resp
+    with _get_cache_lock(key):
+        cached_resp = _cache_get_raw_response(db, key)
+        if cached_resp is not None:
+            return cached_resp
+        results = builder()
+        _cache_set_json(db, key, results)
+        return results
 
 
 def _is_postgres_session(db: Session) -> bool:
@@ -571,13 +602,12 @@ def _validate_child_identity(
 
 @router.get("/teachers")
 def list_teachers(db: Session = Depends(get_db)):
-    cached_resp = _cache_get_raw_response(db, _CACHE_KEY_TEACHERS)
-    if cached_resp is not None:
-        return cached_resp
+    return _get_or_set_raw_cache(db, _CACHE_KEY_TEACHERS, lambda: _build_teachers_list(db))
 
+
+def _build_teachers_list(db: Session) -> list:
     teachers = db.query(Teacher).order_by(Teacher.created_at.desc()).all()
     if not teachers:
-        _cache_set_json(db, _CACHE_KEY_TEACHERS, [])
         return []
 
     teacher_ids = [t.teacher_id for t in teachers]
@@ -626,7 +656,6 @@ def list_teachers(db: Session = Depends(get_db)):
                 "status": t.status.value if hasattr(t.status, "value") else str(t.status),
             }
         )
-    _cache_set_json(db, _CACHE_KEY_TEACHERS, results)
     return results
 
 
@@ -1112,10 +1141,17 @@ def list_parents(
 ):
     use_cache = limit is None and offset == 0
     if use_cache:
-        cached_resp = _cache_get_raw_response(db, _CACHE_KEY_PARENTS)
-        if cached_resp is not None:
-            return cached_resp
+        return _get_or_set_raw_cache(
+            db, _CACHE_KEY_PARENTS, lambda: _build_parents_list(db, limit, offset)
+        )
+    return _build_parents_list(db, limit, offset)
 
+
+def _build_parents_list(
+    db: Session,
+    limit: int | None = None,
+    offset: int = 0,
+) -> list:
     query = db.query(Parent).order_by(Parent.created_at.desc())
     if offset > 0:
         query = query.offset(offset)
@@ -1123,8 +1159,6 @@ def list_parents(
         query = query.limit(limit)
     parents = query.all()
     if not parents:
-        if use_cache:
-            _cache_set_json(db, _CACHE_KEY_PARENTS, [])
         return []
 
     parent_ids = [p.parent_id for p in parents]
@@ -1205,8 +1239,6 @@ def list_parents(
                 "children": children_list,
             }
         )
-    if use_cache:
-        _cache_set_json(db, _CACHE_KEY_PARENTS, results)
     return results
 
 
@@ -1525,10 +1557,17 @@ def list_children(
 ):
     use_cache = limit is None and offset == 0
     if use_cache:
-        cached_resp = _cache_get_raw_response(db, _CACHE_KEY_CHILDREN)
-        if cached_resp is not None:
-            return cached_resp
+        return _get_or_set_raw_cache(
+            db, _CACHE_KEY_CHILDREN, lambda: _build_children_list(db, limit, offset)
+        )
+    return _build_children_list(db, limit, offset)
 
+
+def _build_children_list(
+    db: Session,
+    limit: int | None = None,
+    offset: int = 0,
+) -> list:
     query = db.query(Child)
     try:
         ordered = query.order_by(Child.created_at.desc())
@@ -1621,8 +1660,6 @@ def list_children(
                 "status": c.status.value if hasattr(c.status, "value") else str(c.status),
             }
         )
-    if use_cache:
-        _cache_set_json(db, _CACHE_KEY_CHILDREN, results)
     return results
 
 
@@ -1741,7 +1778,10 @@ def create_child(
 
     db.commit()
     db.refresh(child)
-    _cache_invalidate(db, _CACHE_KEY_CHILDREN, _CACHE_KEY_PARENTS, _CACHE_KEY_CLASSES)
+    invalidate_keys = [_CACHE_KEY_CHILDREN, _CACHE_KEY_CLASSES]
+    if parent_uuid is not None or data.parent_items or p_ids:
+        invalidate_keys.append(_CACHE_KEY_PARENTS)
+    _cache_invalidate(db, *invalidate_keys)
     return {"message": "Tạo học sinh thành công", "id": str(child.child_id)}
 
 
@@ -1924,7 +1964,15 @@ def update_child(
                 db.add(link)
 
     db.commit()
-    _cache_invalidate(db, _CACHE_KEY_CHILDREN, _CACHE_KEY_PARENTS, _CACHE_KEY_CLASSES)
+    invalidate_keys = [_CACHE_KEY_CHILDREN, _CACHE_KEY_CLASSES]
+    if (
+        data.parent_items is not None
+        or data.parent_ids is not None
+        or data.parent_id is not None
+        or c.parent_id is not None
+    ):
+        invalidate_keys.append(_CACHE_KEY_PARENTS)
+    _cache_invalidate(db, *invalidate_keys)
     return {"message": "Cập nhật học sinh thành công"}
 
 
@@ -1935,6 +1983,7 @@ def batch_delete_children(
     db: Session = Depends(get_db),
 ):
     deleted_count = 0
+    touched_parents = False
     for child_id in payload.ids:
         try:
             c_uid = uuid.UUID(child_id.strip())
@@ -1943,10 +1992,15 @@ def batch_delete_children(
         c = db.query(Child).filter(Child.child_id == c_uid).first()
         if not c:
             continue
+        if c.parent_id is not None or c.parent_links:
+            touched_parents = True
         db.delete(c)
         deleted_count += 1
     db.commit()
-    _cache_invalidate(db, _CACHE_KEY_CHILDREN, _CACHE_KEY_PARENTS, _CACHE_KEY_CLASSES)
+    invalidate_keys = [_CACHE_KEY_CHILDREN, _CACHE_KEY_CLASSES]
+    if touched_parents:
+        invalidate_keys.append(_CACHE_KEY_PARENTS)
+    _cache_invalidate(db, *invalidate_keys)
     return {"message": f"Đã xóa thành công {deleted_count} học sinh", "deleted_count": deleted_count}
 
 
@@ -1964,9 +2018,13 @@ def delete_child(
     if not c:
         raise HTTPException(status_code=404, detail="Không tìm thấy học sinh")
 
+    touched_parents = c.parent_id is not None or bool(c.parent_links)
     db.delete(c)
     db.commit()
-    _cache_invalidate(db, _CACHE_KEY_CHILDREN, _CACHE_KEY_PARENTS, _CACHE_KEY_CLASSES)
+    invalidate_keys = [_CACHE_KEY_CHILDREN, _CACHE_KEY_CLASSES]
+    if touched_parents:
+        invalidate_keys.append(_CACHE_KEY_PARENTS)
+    _cache_invalidate(db, *invalidate_keys)
     return {"message": "Đã xóa học sinh thành công"}
 
 
@@ -2011,10 +2069,21 @@ def list_schedules(
         and offset == 0
     )
     if use_cache:
-        cached_resp = _cache_get_raw_response(db, _CACHE_KEY_SCHEDULES)
-        if cached_resp is not None:
-            return cached_resp
+        return _get_or_set_raw_cache(
+            db,
+            _CACHE_KEY_SCHEDULES,
+            lambda: _build_schedules_list(db, class_id, day_of_week, limit, offset),
+        )
+    return _build_schedules_list(db, class_id, day_of_week, limit, offset)
 
+
+def _build_schedules_list(
+    db: Session,
+    class_id: str | None = None,
+    day_of_week: int | None = None,
+    limit: int | None = None,
+    offset: int = 0,
+) -> list:
     query = db.query(ClassSchedule).join(TimeSlot, ClassSchedule.slot_id == TimeSlot.slot_id, isouter=True)
     if isinstance(getattr(db, "bind", None), Engine):
         query = query.options(joinedload(ClassSchedule.time_slot), joinedload(ClassSchedule.class_))
@@ -2058,8 +2127,6 @@ def list_schedules(
                 "is_active": s.is_active,
             }
         )
-    if use_cache:
-        _cache_set_json(db, _CACHE_KEY_SCHEDULES, results)
     return results
 
 
