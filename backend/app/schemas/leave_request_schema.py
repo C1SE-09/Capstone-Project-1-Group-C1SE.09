@@ -115,14 +115,21 @@ class LeaveRequestCreate(BaseModel):
         return value.strip()
 
 
-class LeaveRequestReject(BaseModel):
-    reason: str = Field(min_length=2, max_length=500,
-                        validation_alias=AliasChoices("reason", "reject_reason"))
+class LeaveRequestApprove(BaseModel):
+    """Ghi chú tùy chọn của giáo viên khi duyệt đơn."""
+    teacher_note: str | None = Field(
+        default=None,
+        max_length=500,
+        validation_alias=AliasChoices("teacher_note", "note"),
+    )
 
-    @field_validator("reason", mode="before")
+    @field_validator("teacher_note", mode="before")
     @classmethod
-    def trim_reason(cls, value):
-        return value.strip() if isinstance(value, str) else value
+    def trim_note(cls, value):
+        if isinstance(value, str):
+            stripped = value.strip()
+            return stripped or None
+        return value
 
 
 class LeaveRequestResponse(BaseModel):
@@ -147,7 +154,7 @@ class LeaveRequestResponse(BaseModel):
     cancel_before: datetime | None = None
     cancel_block_reason: str | None = None
     status: LeaveStatus
-    reject_reason: str | None = None
+    teacher_note: str | None = None
     reviewed_by: uuid.UUID | None = None
     reviewed_at: datetime | None = None
     action_at: datetime | None = None

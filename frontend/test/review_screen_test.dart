@@ -200,7 +200,8 @@ void main() {
     expect(find.text('Đã duyệt'), findsWidgets);
     expect(find.text('Bỏ duyệt'), findsOneWidget);
     expect(find.text('Bỏ duyệt tất cả'), findsNothing);
-    expect(find.text('Hoàn thành'), findsOneWidget);
+    expect(find.text('Gửi báo cáo'), findsOneWidget);
+    expect(find.byIcon(Icons.send_rounded), findsOneWidget);
     final approvedButton =
         tester.widget<FilledButton>(find.byType(FilledButton).last);
     expect(approvedButton.onPressed, isNotNull);
@@ -536,7 +537,8 @@ void main() {
     await tester.pumpAndSettle();
 
     // Now all items are processed (1 approved, 1 discarded) -> Send button MUST be enabled!
-    expect(find.text('Hoàn thành'), findsOneWidget);
+    expect(find.text('Gửi báo cáo'), findsOneWidget);
+    expect(find.byIcon(Icons.send_rounded), findsOneWidget);
     sendButton = tester.widget<FilledButton>(find.byType(FilledButton).last);
     expect(sendButton.onPressed, isNotNull);
 
@@ -556,15 +558,276 @@ void main() {
     await tester.tap(secondApprove.first);
     await tester.pumpAndSettle();
 
-    // Both items are approved -> Send button enabled with 2 reports
-    expect(find.text('Xác nhận gửi cho cả lớp'), findsOneWidget);
+    // Both items are approved -> stays on Xem lại báo cáo with Gửi báo cáo enabled
+    expect(find.text('Duyệt báo cáo cả lớp'), findsNothing);
+    expect(find.text('Gửi báo cáo'), findsOneWidget);
+    expect(find.byIcon(Icons.send_rounded), findsOneWidget);
     sendButton = tester.widget<FilledButton>(find.byType(FilledButton).last);
     expect(sendButton.onPressed, isNotNull);
+  });
+
+  testWidgets(
+      'ReviewScreen unified flow with 3+ targets (2 children + classwide) via Duyệt tất cả and confirmation dialog',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1080, 1920);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final mockTeacher = MockTeacherRepo(uniqueDraftIdsPerItem: true);
+    final extraction = const ExtractionData(
+      transcript: 'Bé Bi ăn ngon. Bé Bông chơi ngoan. Cả lớp ngủ ngon.',
+      classWideExtraction: {
+        'sleeping': 'Ngủ ngon',
+      },
+      childExtractions: {
+        'child-1': {'meals': 'Ăn ngon'},
+        'child-2': {'activities': 'Chơi ngoan'},
+      },
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ReviewScreen(
+          classId: 'class-1',
+          className: 'Lớp Mầm A',
+          extraction: extraction,
+          transcript: extraction.transcript,
+          voiceRecord: const VoiceRecord(id: 'voice-1', status: 'completed'),
+          repository: MockDashboardRepository(),
+          teacherRepository: mockTeacher,
+          onBack: () {},
+          onCompleted: () {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Duyệt tất cả'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Duyệt báo cáo cả lớp'), findsNothing);
+    expect(find.text('Xem lại báo cáo'), findsOneWidget);
+    expect(find.text('Gửi báo cáo'), findsOneWidget);
+    expect(find.byIcon(Icons.send_rounded), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await tester.ensureVisible(find.text('Gửi báo cáo'));
+    await tester.tap(find.text('Gửi báo cáo'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Xác nhận muốn gửi thông báo'), findsOneWidget);
+    expect(find.text('Hủy'), findsOneWidget);
+    expect(find.text('Xác nhận'), findsOneWidget);
+
+    await tester.tap(find.text('Hủy'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Xác nhận muốn gửi thông báo'), findsNothing);
+    expect(mockTeacher.sentReportIds, isEmpty);
+    expect(find.text('Xem lại báo cáo'), findsOneWidget);
+
+    await tester.ensureVisible(find.text('Gửi báo cáo'));
+    await tester.tap(find.text('Gửi báo cáo'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Xác nhận'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Đã gửi thành công.'), findsOneWidget);
+    expect(find.text('Về tổng quan lớp'), findsOneWidget);
+    expect(
+      mockTeacher.sentReportIds,
+      unorderedEquals(['draft-classwide', 'draft-child-1', 'draft-child-2']),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'ReviewScreen stays on Xem lại báo cáo when 2 children are approved before classwide',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1080, 1920);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final mockTeacher = MockTeacherRepo(uniqueDraftIdsPerItem: true);
+    final extraction = const ExtractionData(
+      transcript: 'Bé Bi ăn ngon. Bé Bông chơi ngoan. Cả lớp ngủ ngon.',
+      classWideExtraction: {'sleeping': 'Ngủ ngon'},
+      childExtractions: {
+        'child-1': {'meals': 'Ăn ngon'},
+        'child-2': {'activities': 'Chơi ngoan'},
+      },
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ReviewScreen(
+          classId: 'class-1',
+          className: 'Lớp Mầm A',
+          extraction: extraction,
+          transcript: extraction.transcript,
+          voiceRecord: const VoiceRecord(id: 'voice-1', status: 'completed'),
+          repository: MockDashboardRepository(),
+          teacherRepository: mockTeacher,
+          onBack: () {},
+          onCompleted: () {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Approve the 2 child cards first (index 1 and index 2), then classwide (index 0).
+    // After each tap, the tapped button disappears from the pending list.
+    final approveButtons = find.text('Duyệt');
+    expect(approveButtons, findsNWidgets(3));
+
+    await tester.ensureVisible(approveButtons.at(1));
+    await tester.tap(approveButtons.at(1));
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('Duyệt').at(1));
+    await tester.tap(find.text('Duyệt').at(1));
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('Duyệt').first);
+    await tester.tap(find.text('Duyệt').first);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Duyệt báo cáo cả lớp'), findsNothing);
+    expect(find.text('Xem lại báo cáo'), findsOneWidget);
+    expect(find.text('Gửi báo cáo'), findsOneWidget);
+    expect(find.byIcon(Icons.send_rounded), findsOneWidget);
+    final sendButton =
+        tester.widget<FilledButton>(find.byType(FilledButton).last);
+    expect(sendButton.onPressed, isNotNull);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'ReviewScreen uses unified confirmation dialog and DoneScreenView for single classwide-only item',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1080, 1920);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final mockTeacher = MockTeacherRepo(uniqueDraftIdsPerItem: true);
+    final extraction = const ExtractionData(
+      transcript: 'Hôm nay cả lớp ăn ngon, ngủ ngon.',
+      classWideExtraction: {
+        'meals': 'Ăn ngon',
+        'sleeping': 'Ngủ ngon',
+      },
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ReviewScreen(
+          classId: 'class-1',
+          className: 'Lớp Mầm A',
+          extraction: extraction,
+          transcript: extraction.transcript,
+          voiceRecord: const VoiceRecord(id: 'voice-1', status: 'completed'),
+          repository: MockDashboardRepository(),
+          teacherRepository: mockTeacher,
+          onBack: () {},
+          onCompleted: () {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('Duyệt'));
+    await tester.tap(find.text('Duyệt'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Duyệt báo cáo cả lớp'), findsNothing);
+    expect(find.text('Gửi báo cáo'), findsOneWidget);
+    expect(find.byIcon(Icons.send_rounded), findsOneWidget);
+
+    await tester.ensureVisible(find.text('Gửi báo cáo'));
+    await tester.tap(find.text('Gửi báo cáo'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Xác nhận muốn gửi thông báo'), findsOneWidget);
+    await tester.tap(find.text('Xác nhận'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Đã gửi thành công.'), findsOneWidget);
+    expect(mockTeacher.sentReportIds, ['draft-classwide']);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'ReviewScreen displays skipped review summary with 2 children after skipping unmatched segment',
+      (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1080, 1920);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    final mockTeacher = MockTeacherRepo(uniqueDraftIdsPerItem: true);
+    final extraction = const ExtractionData(
+      transcript: 'Bé Bi ăn ngon. Bé Bông ngủ ngon. Vẽ tranh mùa thu.',
+      childExtractions: {
+        'child-1': {'meals': 'Ăn ngon'},
+        'child-2': {'sleeping': 'Ngủ ngon'},
+      },
+      rawJson: {
+        'unmatched_segments': [
+          {
+            'text': 'vẽ tranh mùa thu',
+            'extraction': {'activities': 'Vẽ tranh mùa thu.'},
+          },
+        ],
+      },
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ReviewScreen(
+          classId: 'class-1',
+          className: 'Lớp Mầm A',
+          extraction: extraction,
+          transcript: extraction.transcript,
+          voiceRecord: const VoiceRecord(id: 'voice-1', status: 'completed'),
+          repository: MockDashboardRepository(),
+          teacherRepository: mockTeacher,
+          onBack: () {},
+          onCompleted: () {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('Bỏ qua đoạn này'));
+    await tester.tap(find.text('Bỏ qua đoạn này'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Đoạn chưa rõ “vẽ tranh mùa thu” đã được bỏ qua.'),
+        findsOneWidget);
+    expect(find.text('Bé Nguyễn Văn A (Bi)'), findsOneWidget);
+    expect(find.text('Bé Trần Thị B (Bông)'), findsOneWidget);
+    expect(find.text('Xử lý lại đoạn ghi'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }
 
 class MockTeacherRepo extends TeacherRepository {
+  MockTeacherRepo({this.uniqueDraftIdsPerItem = false});
+
+  final bool uniqueDraftIdsPerItem;
   final List<String> deletedReportIds = [];
+  final List<String> sentReportIds = [];
 
   @override
   Future<Map<String, dynamic>> approveItem({
@@ -575,8 +838,33 @@ class MockTeacherRepo extends TeacherRepository {
     String? classId,
     Map<String, String?>? extraction,
   }) async {
+    if (uniqueDraftIdsPerItem) {
+      final id = kind == 'classwide'
+          ? 'draft-classwide'
+          : 'draft-${childId ?? classId ?? kind}';
+      return {
+        'draft_report_ids': [id],
+      };
+    }
     return {
       'draft_report_ids': ['draft-123'],
+    };
+  }
+
+  @override
+  Future<Map<String, dynamic>> sendBatch({
+    required String teacherId,
+    List<String>? reportIds,
+    String? classId,
+    String? reportDate,
+  }) async {
+    if (reportIds != null) {
+      sentReportIds.addAll(reportIds);
+    }
+    return {
+      'sent': reportIds?.length ?? 0,
+      'skipped': 0,
+      'failed': 0,
     };
   }
 

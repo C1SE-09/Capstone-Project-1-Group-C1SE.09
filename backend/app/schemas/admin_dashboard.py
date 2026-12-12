@@ -81,3 +81,41 @@ class SystemHealthStats(BaseModel):
         default_factory=list,
         description="Danh sách chi tiết từng thành phần VPS, RunPod, AI và dịch vụ ngoài",
     )
+
+
+class DailyReportActivityItem(BaseModel):
+    """Một mục hoạt động trong báo cáo ngày của trẻ."""
+
+    category: str
+    title: str
+    description: str | None = None
+
+
+class AdminDailyReportItem(BaseModel):
+    """Thông tin báo cáo ngày của từng học sinh cho School Admin."""
+
+    child_id: str
+    child_name: str
+    nickname: str | None = None
+    class_id: str | None = None
+    class_name: str = ""
+    teacher_name: str | None = None
+    report_id: str | None = None
+    report_date: str
+    status: str = Field(..., description="sent | read | draft | missing")
+    summary_text: str | None = None
+    sent_at: str | None = None
+    read_at: str | None = None
+    activities: list[DailyReportActivityItem] = Field(default_factory=list)
+
+
+class AdminDailyReportListResponse(BaseModel):
+    """Danh sách báo cáo hằng ngày toàn trường theo ngày lọc."""
+
+    report_date: str
+    latest_report_date: str | None = None
+    total_children: int
+    sent_count: int
+    draft_count: int
+    missing_count: int
+    items: list[AdminDailyReportItem]

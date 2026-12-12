@@ -12,7 +12,6 @@ import 'package:adark_frontend/core/utils/phone_utils.dart';
 import 'package:adark_frontend/domain/entities/leave_request.dart';
 import 'package:adark_frontend/features/kindergarten_dashboard/theme.dart';
 import 'package:adark_frontend/features/kindergarten_dashboard/screens/teacher/attendance/attendance_approval_result_screen.dart';
-import 'package:adark_frontend/features/kindergarten_dashboard/widgets/reject_reason_dialog.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:intl/intl.dart';
@@ -71,7 +70,7 @@ class _LeaveRequestReviewScreenState extends State<LeaveRequestReviewScreen>
   List<LeaveRequestEntity> _items = [];
   List<LeaveRequestEntity> _recentReviewed = [];
   final Set<String> _processing = {};
-  final Map<String, String> _rejectionDrafts = {};
+  final Map<String, TextEditingController> _noteControllers = {};
   bool _loadingMore = false;
   bool _hasMore = false;
   String? _moreError;
@@ -95,10 +94,21 @@ class _LeaveRequestReviewScreenState extends State<LeaveRequestReviewScreen>
     _loadRequests(tab: _tabController.index == 0 ? 'pending' : 'reviewed');
   }
 
+  TextEditingController _noteControllerFor(String requestId) =>
+      _noteControllers.putIfAbsent(requestId, TextEditingController.new);
+
+  void _disposeNoteControllers() {
+    for (final controller in _noteControllers.values) {
+      controller.dispose();
+    }
+    _noteControllers.clear();
+  }
+
   @override
   void dispose() {
     _tabController.removeListener(_handleTabChange);
     _tabController.dispose();
+    _disposeNoteControllers();
     super.dispose();
   }
 
@@ -112,7 +122,7 @@ class _LeaveRequestReviewScreenState extends State<LeaveRequestReviewScreen>
       _reviewedCount = 0;
       _repository = widget.repository ?? HttpLeaveRequestRepository();
       _processing.clear();
-      _rejectionDrafts.clear();
+      _disposeNoteControllers();
       _focusResolved = false;
       _loadRequests(tab: _tabController.index == 0 ? 'pending' : 'reviewed');
     }
@@ -215,13 +225,18 @@ class _LeaveRequestReviewScreenState extends State<LeaveRequestReviewScreen>
     }
   }
 
-  Future<void> _handleApprove(LeaveRequestEntity item) async {
+  Future<void> _handleApprove(LeaveRequestEntity item,
+      {String? teacherNote}) async {
     if (_processing.contains(item.requestId)) return;
     setState(() => _processing.add(item.requestId));
     final scope = _scopeVersion;
     try {
-      final reviewed = await _repository.approveLeaveRequest(item.requestId);
+      final reviewed = await _repository.approveLeaveRequest(
+        item.requestId,
+        teacherNote: teacherNote,
+      );
       if (!mounted || scope != _scopeVersion) return;
+      _noteControllers.remove(item.requestId)?.dispose();
       if (widget.initialRequest != null) {
         setState(() {
           _items = [reviewed];
@@ -259,67 +274,6 @@ class _LeaveRequestReviewScreenState extends State<LeaveRequestReviewScreen>
       );
     } finally {
       if (mounted && scope == _scopeVersion) {
-        setState(() => _processing.remove(item.requestId));
-      }
-    }
-  }
-
-  Future<void> _handleReject(LeaveRequestEntity item) async {
-    if (_processing.contains(item.requestId)) return;
-    final scope = _scopeVersion;
-    var processing = false;
-    try {
-      final confirmedReason = await RejectReasonDialog.show(
-        context,
-        childName: item.childName ?? (context.l10n?.student ?? 'Học sinh'),
-        initialReason: _rejectionDrafts[item.requestId] ?? '',
-        request: item,
-      );
-      if (!mounted ||
-          scope != _scopeVersion ||
-          confirmedReason == null ||
-          confirmedReason.isEmpty) {
-        return;
-      }
-      setState(() => _processing.add(item.requestId));
-      processing = true;
-      _rejectionDrafts[item.requestId] = confirmedReason;
-      final reviewed = await _repository.rejectLeaveRequest(
-        requestId: item.requestId,
-        rejectReason: confirmedReason,
-      );
-      if (!mounted || scope != _scopeVersion) return;
-      _rejectionDrafts.remove(item.requestId);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(context.l10n?.requestRejectedSuccess ??
-              'Đã từ chối đơn. Phụ huynh có thể xem lý do trong ứng dụng.'),
-          backgroundColor: KColors.warnDeep,
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-      if (widget.initialRequest != null) {
-        setState(() {
-          _items = [reviewed];
-          if (_pendingCount > 0) _pendingCount--;
-          _reviewedCount++;
-        });
-      } else {
-        await _loadRequests(
-            tab: _tabController.index == 0 ? 'pending' : 'reviewed');
-      }
-    } catch (e) {
-      if (!mounted || scope != _scopeVersion) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(context.l10n?.rejectRequestFailed ??
-              'Từ chối đơn thất bại. Vui lòng kiểm tra lại.'),
-          backgroundColor: KColors.bad,
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-    } finally {
-      if (processing && mounted && scope == _scopeVersion) {
         setState(() => _processing.remove(item.requestId));
       }
     }
@@ -455,7 +409,6 @@ class _LeaveRequestReviewScreenState extends State<LeaveRequestReviewScreen>
     final (statusBackground, statusColor) = switch (item.status) {
       LeaveStatus.pending => (k.warnTint, k.warnDeep),
       LeaveStatus.approved => (k.okTint, k.ok),
-      LeaveStatus.rejected => (k.badTint, k.badText),
       LeaveStatus.cancelled => (k.surfaceSunken, k.inkSoft),
     };
     final dateText = item.totalDays == 1
@@ -612,9 +565,9 @@ class _LeaveRequestReviewScreenState extends State<LeaveRequestReviewScreen>
                                   onPressed: () => _callParent(item),
                                   child: Text(maskedPhone(item.contactPhone)))),
                         ],
-                        if (item.rejectReason?.isNotEmpty == true) ...[
+                        if (item.teacherNote?.isNotEmpty == true) ...[
                           Divider(height: 1, color: k.line),
-                          _detailRow(l10n?.rejectReasonLabel ?? 'Lý do từ chối', item.rejectReason!),
+                          _detailRow('Ghi chú của giáo viên', item.teacherNote!),
                         ],
                       ],
                     ),
@@ -640,42 +593,56 @@ class _LeaveRequestReviewScreenState extends State<LeaveRequestReviewScreen>
                 top: false,
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
-                  child: Row(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Expanded(
-                        child: OutlinedButton(
-                          onPressed: _processing.contains(item.requestId)
-                              ? null
-                              : () => _handleReject(item),
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: k.brand,
-                            side: BorderSide(color: k.line),
-                            minimumSize: const Size(0, 48),
-                            shape: const StadiumBorder(),
+                      TextField(
+                        controller: _noteControllerFor(item.requestId),
+                        enabled: !_processing.contains(item.requestId),
+                        maxLines: 2,
+                        maxLength: 500,
+                        decoration: InputDecoration(
+                          hintText: 'Ghi chú của giáo viên (tùy chọn)...',
+                          counterText: '',
+                          filled: true,
+                          fillColor: k.surfaceSunken,
+                          contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 14, vertical: 10),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(16),
+                            borderSide: BorderSide(color: k.line),
                           ),
-                          child: Text(l10n?.rejectAction ?? 'Từ chối'),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(16),
+                            borderSide: BorderSide(color: k.line),
+                          ),
                         ),
+                        style: TextStyle(fontSize: 13, color: k.ink),
                       ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: FilledButton(
-                          onPressed: _processing.contains(item.requestId)
-                              ? null
-                              : () => _handleApprove(item),
-                          style: FilledButton.styleFrom(
-                            backgroundColor: k.brand,
-                            foregroundColor: k.surface,
-                            minimumSize: const Size(0, 48),
-                            shape: const StadiumBorder(),
-                          ),
-                          child: _processing.contains(item.requestId)
-                              ? SizedBox.square(
-                                  dimension: 18,
-                                  child: CircularProgressIndicator(
-                                      strokeWidth: 2, color: k.surface),
-                                )
-                              : Text(l10n?.approveAction ?? 'Duyệt đơn'),
+                      const SizedBox(height: 10),
+                      FilledButton(
+                        onPressed: _processing.contains(item.requestId)
+                            ? null
+                            : () {
+                                final note =
+                                    _noteControllerFor(item.requestId).text.trim();
+                                _handleApprove(item,
+                                    teacherNote: note.isEmpty ? null : note);
+                              },
+                        style: FilledButton.styleFrom(
+                          backgroundColor: k.brand,
+                          foregroundColor: k.surface,
+                          minimumSize: const Size(double.infinity, 48),
+                          shape: const StadiumBorder(),
                         ),
+                        child: _processing.contains(item.requestId)
+                            ? SizedBox.square(
+                                dimension: 18,
+                                child: CircularProgressIndicator(
+                                    strokeWidth: 2, color: k.surface),
+                              )
+                            : Text(l10n?.approveAction ?? 'Duyệt đơn'),
                       ),
                     ],
                   ),
@@ -979,7 +946,6 @@ class _LeaveRequestReviewScreenState extends State<LeaveRequestReviewScreen>
         color: switch (item.status) {
           LeaveStatus.pending => k.warnTint,
           LeaveStatus.approved => k.okTint,
-          LeaveStatus.rejected => k.badTint,
           LeaveStatus.cancelled => k.surfaceSunken,
         },
         borderRadius: BorderRadius.circular(14),
@@ -991,7 +957,6 @@ class _LeaveRequestReviewScreenState extends State<LeaveRequestReviewScreen>
               color: switch (item.status) {
                 LeaveStatus.pending => k.warnDeep,
                 LeaveStatus.approved => k.ok,
-                LeaveStatus.rejected => k.bad,
                 LeaveStatus.cancelled => k.inkSoft,
               })),
     );

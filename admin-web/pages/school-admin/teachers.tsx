@@ -49,6 +49,8 @@ interface TeacherFormState {
   status: string;
 }
 
+const MAX_TEACHERS_PER_CLASS = 2;
+
 const EMPTY_FORM: TeacherFormState = {
   full_name: "",
   email: "",
@@ -370,17 +372,49 @@ export default function SchoolAdminTeachersPage() {
     });
   }
 
+  function getOtherTeacherCount(
+    classId: string,
+    excludingTeacherId?: string | null,
+    useInlineEdits = false,
+  ): number {
+    let count = 0;
+    for (const item of teachers ?? []) {
+      if (excludingTeacherId && item.id === excludingTeacherId) continue;
+      const row = useInlineEdits ? tableEdits[item.id] : undefined;
+      const statusVal = row ? row.status : item.status;
+      if (statusVal === "inactive") continue;
+      const assignedIds = row ? row.class_ids : getOriginalClassIds(item);
+      if (assignedIds.includes(classId)) count++;
+    }
+    return count;
+  }
+
   function toggleRowClassSelection(t: Teacher, classId: string) {
+    const current = tableEdits[t.id] ?? buildInitialRowEdit(t);
+    const exists = current.class_ids.includes(classId);
+    if (!exists && current.status !== "inactive") {
+      const otherCount = getOtherTeacherCount(classId, t.id, true);
+      if (otherCount >= MAX_TEACHERS_PER_CLASS) {
+        const clsName = classes.find((c) => c.id === classId)?.name || classId;
+        setToast({
+          msg: lang === "en"
+            ? `Class "${clsName}" already has ${MAX_TEACHERS_PER_CLASS} teachers (${otherCount}/${MAX_TEACHERS_PER_CLASS})`
+            : `Lớp "${clsName}" đã đủ ${MAX_TEACHERS_PER_CLASS} giáo viên (${otherCount}/${MAX_TEACHERS_PER_CLASS})`,
+          tone: "bad",
+        });
+        return;
+      }
+    }
     setTableEdits((prev) => {
-      const current = prev[t.id] ?? buildInitialRowEdit(t);
-      const exists = current.class_ids.includes(classId);
-      const nextIds = exists
-        ? current.class_ids.filter((id) => id !== classId)
-        : [...current.class_ids, classId];
+      const latest = prev[t.id] ?? buildInitialRowEdit(t);
+      const has = latest.class_ids.includes(classId);
+      const nextIds = has
+        ? latest.class_ids.filter((id) => id !== classId)
+        : [...latest.class_ids, classId];
       return {
         ...prev,
         [t.id]: {
-          ...current,
+          ...latest,
           class_ids: nextIds,
         },
       };
@@ -443,6 +477,20 @@ export default function SchoolAdminTeachersPage() {
           tone: "bad",
         });
         return;
+      }
+
+      if (edit.status !== "inactive") {
+        for (const cid of edit.class_ids) {
+          const otherCount = getOtherTeacherCount(cid, t.id, true);
+          if (otherCount >= MAX_TEACHERS_PER_CLASS) {
+            const clsName = classes.find((c) => c.id === cid)?.name || cid;
+            setToast({
+              msg: `Lớp "${clsName}" vượt quá giới hạn ${MAX_TEACHERS_PER_CLASS} giáo viên/lớp`,
+              tone: "bad",
+            });
+            return;
+          }
+        }
       }
 
       const payload: Partial<TeacherPayload> = {};
@@ -536,6 +584,21 @@ export default function SchoolAdminTeachersPage() {
     if (form.email && !/^[a-zA-Z0-9._%+-]+@gmail\.com$/i.test(form.email.trim())) {
       setToast({ msg: "Email phải đúng định dạng Gmail (@gmail.com)", tone: "bad" });
       return;
+    }
+    if (form.status !== "inactive") {
+      for (const cid of form.class_ids) {
+        const otherCount = getOtherTeacherCount(cid, editing?.id, false);
+        if (otherCount >= MAX_TEACHERS_PER_CLASS) {
+          const clsName = classes.find((c) => c.id === cid)?.name || cid;
+          setToast({
+            msg: lang === "en"
+              ? `Class "${clsName}" already has ${MAX_TEACHERS_PER_CLASS} teachers (${otherCount}/${MAX_TEACHERS_PER_CLASS})`
+              : `Lớp "${clsName}" đã đủ ${MAX_TEACHERS_PER_CLASS} giáo viên (${otherCount}/${MAX_TEACHERS_PER_CLASS})`,
+            tone: "bad",
+          });
+          return;
+        }
+      }
     }
     setSaving(true);
     try {
@@ -641,9 +704,23 @@ export default function SchoolAdminTeachersPage() {
   }
 
   function toggleClass(classId: string) {
+    const exists = form.class_ids.includes(classId);
+    if (!exists && form.status !== "inactive") {
+      const otherCount = getOtherTeacherCount(classId, editing?.id, false);
+      if (otherCount >= MAX_TEACHERS_PER_CLASS) {
+        const clsName = classes.find((c) => c.id === classId)?.name || classId;
+        setToast({
+          msg: lang === "en"
+            ? `Class "${clsName}" already has ${MAX_TEACHERS_PER_CLASS} teachers (${otherCount}/${MAX_TEACHERS_PER_CLASS})`
+            : `Lớp "${clsName}" đã đủ ${MAX_TEACHERS_PER_CLASS} giáo viên (${otherCount}/${MAX_TEACHERS_PER_CLASS})`,
+          tone: "bad",
+        });
+        return;
+      }
+    }
     setForm((f) => {
-      const exists = f.class_ids.includes(classId);
-      const next = exists
+      const has = f.class_ids.includes(classId);
+      const next = has
         ? f.class_ids.filter((x) => x !== classId)
         : [...f.class_ids, classId];
       return { ...f, class_ids: next, class_id: next[0] ?? null };
@@ -1259,28 +1336,39 @@ export default function SchoolAdminTeachersPage() {
                 ) : (
                   filteredClasses.map((c) => {
                     const isChecked = activeRowData.class_ids.includes(c.id);
+                    const otherCount = getOtherTeacherCount(c.id, activeDropdownTeacher.id, true);
+                    const totalInClass = otherCount + (isChecked && activeRowData.status !== "inactive" ? 1 : 0);
+                    const isFull = !isChecked && activeRowData.status !== "inactive" && otherCount >= MAX_TEACHERS_PER_CLASS;
                     return (
                       <label
                         key={c.id}
-                        className="flex items-center gap-2 px-2 py-1.5 hover:bg-slate-50 rounded cursor-pointer text-xs"
+                        className={`flex items-center gap-2 px-2 py-1.5 rounded text-xs ${
+                          isFull ? "opacity-50 cursor-not-allowed bg-slate-50" : "hover:bg-slate-50 cursor-pointer"
+                        }`}
                       >
                         <input
                           type="checkbox"
                           checked={isChecked}
+                          disabled={isFull}
                           onChange={() =>
                             toggleRowClassSelection(activeDropdownTeacher, c.id)
                           }
-                          className="rounded text-brand focus:ring-brand/30 cursor-pointer"
+                          className="rounded text-brand focus:ring-brand/30 cursor-pointer disabled:cursor-not-allowed"
                         />
-                        <div className="flex-1 min-w-0 truncate">
-                          <span className="font-medium text-slate-800">
-                            {formatClassName(c.name, lang)}
-                          </span>
-                          {c.grade_label && (
-                            <span className="text-[11px] text-slate-400 ml-1">
-                              ({c.grade_label})
+                        <div className="flex-1 min-w-0 truncate flex items-center justify-between gap-1">
+                          <span className="truncate">
+                            <span className="font-medium text-slate-800">
+                              {formatClassName(c.name, lang)}
                             </span>
-                          )}
+                            {c.grade_label && (
+                              <span className="text-[11px] text-slate-400 ml-1">
+                                ({c.grade_label})
+                              </span>
+                            )}
+                          </span>
+                          <span className={`text-[10px] font-bold shrink-0 ${totalInClass >= MAX_TEACHERS_PER_CLASS ? "text-amber-700" : "text-slate-400"}`}>
+                            {totalInClass}/{MAX_TEACHERS_PER_CLASS}
+                          </span>
                         </div>
                       </label>
                     );
@@ -1369,27 +1457,40 @@ export default function SchoolAdminTeachersPage() {
             placeholder="0901234567"
           />
         </FormField>
-        <FormField label={lang === "en" ? "Assigned Class" : "Lớp phụ trách"}>
+        <FormField
+          label={lang === "en" ? "Assigned Class" : "Lớp phụ trách"}
+          hint={lang === "en" ? `Maximum ${MAX_TEACHERS_PER_CLASS} teachers per class` : `Mỗi lớp tối đa ${MAX_TEACHERS_PER_CLASS} giáo viên`}
+        >
           <div className="flex flex-wrap gap-2">
-            {classes.map((c) => (
-              <button
-                key={c.id}
-                type="button"
-                onClick={() => toggleClass(c.id)}
-                className={`px-3 py-1.5 rounded-control text-xs font-semibold border ${
-                  form.class_ids.includes(c.id)
-                    ? "text-white border-transparent"
-                    : "bg-white text-ink border-line-strong"
-                }`}
-                style={
-                  form.class_ids.includes(c.id)
-                    ? { background: "#16665a", color: "white" }
-                    : {}
-                }
-              >
-                {formatClassName(c.name, lang)}
-              </button>
-            ))}
+            {classes.map((c) => {
+              const isSelected = form.class_ids.includes(c.id);
+              const otherCount = getOtherTeacherCount(c.id, editing?.id, false);
+              const totalCount = otherCount + (isSelected && form.status !== "inactive" ? 1 : 0);
+              const isFull = !isSelected && form.status !== "inactive" && otherCount >= MAX_TEACHERS_PER_CLASS;
+              return (
+                <button
+                  key={c.id}
+                  type="button"
+                  disabled={isFull}
+                  onClick={() => toggleClass(c.id)}
+                  className={`px-3 py-1.5 rounded-control text-xs font-semibold border transition ${
+                    isSelected
+                      ? "text-white border-transparent"
+                      : isFull
+                        ? "bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed"
+                        : "bg-white text-ink border-line-strong"
+                  }`}
+                  style={
+                    isSelected
+                      ? { background: "#16665a", color: "white" }
+                      : {}
+                  }
+                  title={isFull ? (lang === "en" ? "Class already has 2 teachers" : "Lớp đã đủ 2 giáo viên") : undefined}
+                >
+                  {formatClassName(c.name, lang)} ({totalCount}/{MAX_TEACHERS_PER_CLASS})
+                </button>
+              );
+            })}
             {classes.length === 0 && (
               <span className="text-xs text-ink-faint">{lang === "en" ? "No classes yet." : "Chưa có lớp nào."}</span>
             )}

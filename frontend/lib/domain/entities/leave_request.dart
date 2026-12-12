@@ -5,7 +5,6 @@
 enum LeaveStatus {
   pending,
   approved,
-  rejected,
   cancelled,
 }
 
@@ -23,7 +22,7 @@ class LeaveRequestEntity {
     required this.status,
     required this.createdAt,
     this.attachmentUrl,
-    this.rejectReason,
+    this.teacherNote,
     this.reviewedBy,
     this.reviewedAt,
     this.childName,
@@ -49,7 +48,7 @@ class LeaveRequestEntity {
   final LeaveStatus status;
   final DateTime createdAt;
   final String? attachmentUrl;
-  final String? rejectReason;
+  final String? teacherNote;
   final String? reviewedBy;
   final DateTime? reviewedAt;
   final String? childName;
@@ -75,7 +74,6 @@ class LeaveRequestEntity {
         case 'approved':
           return LeaveStatus.approved;
         case 'rejected':
-          return LeaveStatus.rejected;
         case 'cancelled':
           return LeaveStatus.cancelled;
         case 'pending':
@@ -99,7 +97,7 @@ class LeaveRequestEntity {
       createdAt: DateTime.tryParse(json['created_at'] as String? ?? '') ??
           DateTime.now(),
       attachmentUrl: json['attachment_url'] as String?,
-      rejectReason: json['reject_reason'] as String?,
+      teacherNote: json['teacher_note'] as String?,
       reviewedBy: json['reviewed_by'] as String?,
       reviewedAt: DateTime.tryParse(
           (json['reviewed_at'] ?? json['action_at']) as String? ?? ''),

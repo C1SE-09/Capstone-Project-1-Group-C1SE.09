@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:adark_frontend/core/localization/locale_controller.dart';
+import 'package:adark_frontend/core/notifications/push_notification_service.dart';
 import 'package:image_picker/image_picker.dart';
 
 import 'package:adark_frontend/data/repositories/auth_repository.dart';
@@ -68,10 +69,18 @@ class _ReportDiscussionSectionState extends State<ReportDiscussionSection> {
   String? _selectedImageName;
   bool _isVoiceRecording = false;
   final Set<String> _unsendingIds = {};
+  StreamSubscription<ChatIncomingEvent>? _incomingChatSub;
 
   @override
   void initState() {
     super.initState();
+    PushNotificationService.instance.activeChatReportId = widget.reportId;
+    _incomingChatSub =
+        PushNotificationService.instance.onIncomingChatMessage.listen((event) {
+      if (event.reportId == widget.reportId) {
+        _syncResponsesSilently();
+      }
+    });
     _inputFocusNode.addListener(() {
       if (_inputFocusNode.hasFocus) {
         _scrollToBottom();
@@ -134,6 +143,11 @@ class _ReportDiscussionSectionState extends State<ReportDiscussionSection> {
 
   @override
   void dispose() {
+    if (PushNotificationService.instance.activeChatReportId ==
+        widget.reportId) {
+      PushNotificationService.instance.activeChatReportId = null;
+    }
+    _incomingChatSub?.cancel();
     _pollTimer?.cancel();
     _inputFocusNode.dispose();
     _textController.dispose();
@@ -1644,6 +1658,7 @@ class ReportDiscussionBubble extends StatefulWidget {
     this.initialResponses,
     this.onDiscussionUpdated,
     this.unreadCount = 0,
+    this.initialOpen = false,
     required this.child,
   });
 
@@ -1656,6 +1671,7 @@ class ReportDiscussionBubble extends StatefulWidget {
   final List<ReportResponse>? initialResponses;
   final VoidCallback? onDiscussionUpdated;
   final int unreadCount;
+  final bool initialOpen;
   final Widget child;
 
   @override
@@ -1663,17 +1679,30 @@ class ReportDiscussionBubble extends StatefulWidget {
 }
 
 class _ReportDiscussionBubbleState extends State<ReportDiscussionBubble> {
-  bool _isOpen = false;
-  late int _unreadCount = widget.unreadCount;
+  late bool _isOpen = widget.initialOpen;
+  late int _unreadCount = widget.initialOpen ? 0 : widget.unreadCount;
   late final HttpReportResponseRepository _repo =
       widget.repository ?? HttpReportResponseRepository();
   Timer? _syncTimer;
+  StreamSubscription<ChatIncomingEvent>? _incomingChatSub;
 
   @override
   void initState() {
     super.initState();
-    _unreadCount = widget.unreadCount;
-    _syncUnreadCount();
+    _unreadCount = widget.initialOpen ? 0 : widget.unreadCount;
+    if (widget.initialOpen) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) widget.onDiscussionUpdated?.call();
+      });
+    } else {
+      _syncUnreadCount();
+    }
+    _incomingChatSub =
+        PushNotificationService.instance.onIncomingChatMessage.listen((event) {
+      if (event.reportId == widget.reportId && !_isOpen) {
+        _syncUnreadCount();
+      }
+    });
     _syncTimer = Timer.periodic(const Duration(seconds: 4), (_) {
       _syncUnreadCount();
     });
@@ -1682,13 +1711,17 @@ class _ReportDiscussionBubbleState extends State<ReportDiscussionBubble> {
   @override
   void didUpdateWidget(ReportDiscussionBubble oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.unreadCount != oldWidget.unreadCount) {
-      _unreadCount = widget.unreadCount;
+    if (widget.initialOpen && !oldWidget.initialOpen && !_isOpen) {
+      _isOpen = true;
+      _unreadCount = 0;
+    } else if (widget.unreadCount != oldWidget.unreadCount) {
+      _unreadCount = _isOpen ? 0 : widget.unreadCount;
     }
   }
 
   @override
   void dispose() {
+    _incomingChatSub?.cancel();
     _syncTimer?.cancel();
     super.dispose();
   }

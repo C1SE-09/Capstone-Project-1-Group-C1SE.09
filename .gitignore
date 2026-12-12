@@ -62,3 +62,6 @@ appendonlydir/
 
 # JMeter load test results & reports
 load-tests/results/
+
+# IDE local config
+.cursor/

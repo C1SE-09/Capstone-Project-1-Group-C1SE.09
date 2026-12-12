@@ -382,6 +382,14 @@ class ApproveItemResponse(BaseModel):
         None,
         description="Final content sau merge (chỉ có khi kind='child')",
     )
+    skipped_absent_count: int = Field(
+        0,
+        description="Số bé vắng mặt bị bỏ qua khi tạo báo cáo cả lớp",
+    )
+    skipped_absent_child_ids: list[str] | None = Field(
+        None,
+        description="Danh sách child_id vắng mặt không được tạo báo cáo chung",
+    )
     note: str | None = Field(
         None,
         description="Note bổ sung (vd: cho unmatched → 'no draft created')",

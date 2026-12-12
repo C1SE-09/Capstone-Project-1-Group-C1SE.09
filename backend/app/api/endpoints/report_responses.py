@@ -29,6 +29,7 @@ from __future__ import annotations
 import logging
 import threading
 import uuid
+from types import SimpleNamespace
 
 from fastapi import (
     APIRouter,
@@ -40,15 +41,16 @@ from fastapi import (
     UploadFile,
     status,
 )
+from sqlalchemy import or_, text
 from sqlalchemy.orm import Session
 
 from app.core.access import resolve_child_for_actor, role_of
 from app.core.database import get_db
 from app.core.security import get_current_user
-from app.models.child import Child, ParentChild
+from app.models.child import Child, Parent, ParentChild
 from app.models.report import DailyReport
 from app.models.report_response import ReportResponse, ResponseAuthorRole
-from app.models.user import User
+from app.models.user import Teacher, User
 from app.schemas.report_response import (
     ReportResponseCreateRequest,
     ReportResponseCreateResponse,
@@ -57,12 +59,15 @@ from app.schemas.report_response import (
     ReportResponseResolveRequest,
     ReportResponseResolveResponse,
     ReportResponseUnsendResponse,
+    UnreadChatItemOut,
+    UnreadChatSummaryResponse,
 )
 from app.services import report_response_attachments as attachments
 from app.services.report_response_service import (
     count_unread_from_parent,
     create_response,
     ensure_report_responsed,
+    format_chat_preview,
     list_responses,
     mark_all_read,
     set_resolved,
@@ -103,6 +108,26 @@ def _safe_dispatch(dispatch_fn, *args, **kwargs) -> None:
     threading.Thread(target=_run, daemon=True, name=f"celery-{task_name}").start()
 
 
+def _teacher_class_ids(db: Session, teacher: Teacher | None) -> set[uuid.UUID]:
+    """Tập hợp class_id mà giáo viên đang phụ trách (teacher.class_id + teacher_class)."""
+    if teacher is None:
+        return set()
+    class_ids: set[uuid.UUID] = set()
+    if teacher.class_id is not None:
+        class_ids.add(teacher.class_id)
+    try:
+        rows = db.execute(
+            text("SELECT class_id FROM teacher_class WHERE teacher_id = :tid"),
+            {"tid": teacher.teacher_id},
+        ).fetchall()
+        for row in rows:
+            if row and row[0] is not None:
+                class_ids.add(row[0])
+    except Exception:
+        pass
+    return class_ids
+
+
 def _teacher_owns_report(db: Session, report: DailyReport, user: User) -> bool:
     """Giáo viên có phụ trách báo cáo này không (dùng class_id của bé)."""
     if role_of(user) == "admin":
@@ -115,7 +140,158 @@ def _teacher_owns_report(db: Session, report: DailyReport, user: User) -> bool:
     if report.child_id is None:
         return False
     child = db.query(Child).filter(Child.child_id == report.child_id).first()
-    return bool(child and child.class_id and teacher.class_id == child.class_id)
+    if child is None or child.class_id is None:
+        return False
+    return child.class_id in _teacher_class_ids(db, teacher)
+
+
+@router.get(
+    "/unread-summary",
+    response_model=UnreadChatSummaryResponse,
+    summary="Tổng hợp tin nhắn chat chưa đọc (cho badge và banner thông báo)",
+)
+def get_unread_chat_summary(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Trả về số lượng và danh sách tin nhắn chưa đọc mới nhất từ đối phương."""
+    role = role_of(current_user)
+    base_query = (
+        db.query(
+            ReportResponse.response_id,
+            ReportResponse.daily_report_id,
+            ReportResponse.content,
+            ReportResponse.image_url,
+            ReportResponse.audio_url,
+            ReportResponse.audio_duration,
+            ReportResponse.author_user_id,
+            ReportResponse.created_at,
+            Child.child_id,
+            Child.class_id,
+            Child.full_name,
+            Child.nickname,
+        )
+        .join(DailyReport, ReportResponse.daily_report_id == DailyReport.daily_report_id)
+        .join(Child, DailyReport.child_id == Child.child_id)
+        .filter(
+            ReportResponse.is_read.is_(False),
+            ReportResponse.is_unsent.is_(False),
+        )
+    )
+
+    if role == "parent":
+        parent_id = current_user.parent_id
+        if parent_id is None:
+            return UnreadChatSummaryResponse(total_unread=0, latest=[])
+        child_ids = {
+            cid
+            for (cid,) in db.query(ParentChild.child_id)
+            .filter(ParentChild.parent_id == parent_id)
+            .all()
+        }
+        for (cid,) in db.query(Child.child_id).filter(Child.parent_id == parent_id).all():
+            child_ids.add(cid)
+        if not child_ids:
+            return UnreadChatSummaryResponse(total_unread=0, latest=[])
+        filtered = base_query.filter(
+            DailyReport.child_id.in_(child_ids),
+            ReportResponse.author_role != ResponseAuthorRole.PARENT.value,
+        )
+    elif role == "teacher":
+        teacher = getattr(current_user, "teacher", None)
+        if teacher is None:
+            return UnreadChatSummaryResponse(total_unread=0, latest=[])
+        class_ids = _teacher_class_ids(db, teacher)
+        if class_ids:
+            filtered = base_query.filter(
+                ReportResponse.author_role == ResponseAuthorRole.PARENT.value,
+                or_(
+                    Child.class_id.in_(class_ids),
+                    DailyReport.teacher_id == teacher.teacher_id,
+                ),
+            )
+        else:
+            filtered = base_query.filter(
+                ReportResponse.author_role == ResponseAuthorRole.PARENT.value,
+                DailyReport.teacher_id == teacher.teacher_id,
+            )
+    elif role == "admin":
+        filtered = base_query.filter(
+            ReportResponse.author_role == ResponseAuthorRole.PARENT.value,
+        )
+    else:
+        return UnreadChatSummaryResponse(total_unread=0, latest=[])
+
+    total_unread = filtered.count()
+    rows = filtered.order_by(ReportResponse.created_at.desc()).limit(10).all()
+
+    author_ids = {row.author_user_id for row in rows if row.author_user_id is not None}
+    sender_names: dict[uuid.UUID, str] = {}
+    if author_ids:
+        user_rows = (
+            db.query(User.user_id, User.username, User.teacher_id, User.parent_id)
+            .filter(User.user_id.in_(author_ids))
+            .all()
+        )
+        t_ids = [u.teacher_id for u in user_rows if u.teacher_id is not None]
+        p_ids = [u.parent_id for u in user_rows if u.parent_id is not None]
+        t_names = (
+            dict(
+                db.query(Teacher.teacher_id, Teacher.full_name)
+                .filter(Teacher.teacher_id.in_(t_ids))
+                .all()
+            )
+            if t_ids
+            else {}
+        )
+        p_names = (
+            dict(
+                db.query(Parent.parent_id, Parent.full_name)
+                .filter(Parent.parent_id.in_(p_ids))
+                .all()
+            )
+            if p_ids
+            else {}
+        )
+        for u in user_rows:
+            name = (
+                (t_names.get(u.teacher_id) if u.teacher_id else None)
+                or (p_names.get(u.parent_id) if u.parent_id else None)
+                or u.username
+                or "Người dùng"
+            )
+            sender_names[u.user_id] = name
+
+    latest: list[UnreadChatItemOut] = []
+    for row in rows:
+        msg_type, preview = format_chat_preview(
+            SimpleNamespace(
+                content=row.content,
+                image_url=row.image_url,
+                audio_url=row.audio_url,
+                audio_duration=row.audio_duration,
+            )
+        )
+        child_name = (row.full_name or "").strip() or (row.nickname or "Bé")
+        sender_name = (
+            sender_names.get(row.author_user_id, "Người dùng đã xoá")
+            if row.author_user_id is not None
+            else "Người dùng đã xoá"
+        )
+        latest.append(
+            UnreadChatItemOut(
+                response_id=row.response_id,
+                report_id=row.daily_report_id,
+                child_id=row.child_id,
+                class_id=row.class_id,
+                child_name=child_name,
+                sender_name=sender_name,
+                preview=preview,
+                message_type=msg_type,
+                created_at=row.created_at,
+            )
+        )
+    return UnreadChatSummaryResponse(total_unread=total_unread, latest=latest)
 
 
 def _ensure_can_read_report(db: Session, report: DailyReport, user: User) -> None:
@@ -638,7 +814,7 @@ def _ensure_parent_can_post_for_child(
         child = db.query(Child).filter(Child.child_id == child_id).first()
         if child is None:
             raise HTTPException(status_code=404, detail="Không tìm thấy hồ sơ bé")
-        if not (teacher and child.class_id and teacher.class_id == child.class_id):
+        if not (teacher and child.class_id and child.class_id in _teacher_class_ids(db, teacher)):
             raise HTTPException(
                 status_code=403, detail="Bạn không có quyền với hồ sơ bé này"
             )
@@ -670,7 +846,7 @@ def get_report_response_attachment(
         teacher_allowed = (
             teacher is not None
             and (
-                (child.class_id and teacher.class_id == child.class_id)
+                (child.class_id and child.class_id in _teacher_class_ids(db, teacher))
                 or db.query(DailyReport)
                 .filter(
                     DailyReport.child_id == child_id,
@@ -722,7 +898,7 @@ def get_report_response_audio(
         teacher_allowed = (
             teacher is not None
             and (
-                (child.class_id and teacher.class_id == child.class_id)
+                (child.class_id and child.class_id in _teacher_class_ids(db, teacher))
                 or db.query(DailyReport)
                 .filter(
                     DailyReport.child_id == child_id,

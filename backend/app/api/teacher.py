@@ -1536,7 +1536,7 @@ def _assert_teacher_owns_class(
     description=(
         "Tạo draft DailyReport NGAY khi user bấm 'Duyệt' trên 1 item.\n\n"
         "3 loại item:\n"
-        "- **classwide**: Tạo N drafts (1 cho mỗi child trong lớp)\n"
+        "- **classwide**: Tạo drafts cho các bé đi học trong lớp (bỏ qua bé bị đánh vắng hôm nay)\n"
         "- **child**: Tạo/update 1 draft cho child cụ thể\n"
         "- **unmatched**: Không tạo draft (placeholder response)\n\n"
         "Content merge logic: child_override > class_wide_default.\n"
@@ -1620,11 +1620,20 @@ def approve_item(
                 class_wide_extraction=final_class_wide,
                 child_overrides=child_extractions,
             )
+            skipped_count = result.get("skipped_absent_count", 0)
+            note = (
+                "Tất cả các bé trong lớp đều vắng mặt hôm nay nên không tạo báo cáo chung."
+                if result["count"] == 0 and skipped_count > 0
+                else None
+            )
             return ApproveItemResponse(
                 kind="classwide",
                 draft_report_ids=result["draft_report_ids"],
                 count=result["count"],
                 child_id_to_report_id=result["child_id_to_report_id"],
+                skipped_absent_count=skipped_count,
+                skipped_absent_child_ids=result.get("skipped_absent_child_ids"),
+                note=note,
             )
 
         elif payload.kind == "child":

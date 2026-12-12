@@ -64,6 +64,7 @@ def send_push_notification(
     body: str,
     data: dict[str, str] | None = None,
     channel_id: str = "kinderlog_reports",
+    tag: str | None = None,
 ) -> str:
     if not messaging:
         raise RuntimeError("firebase-admin package is not installed")
@@ -77,6 +78,7 @@ def send_push_notification(
             default_sound=True,
             default_vibrate_timings=True,
             visibility="public",
+            tag=tag,
         ),
     )
 

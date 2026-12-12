@@ -5,63 +5,10 @@ import 'package:flutter_svg/flutter_svg.dart';
 
 import 'package:adark_frontend/features/kindergarten_dashboard/models.dart';
 import 'package:adark_frontend/features/kindergarten_dashboard/theme.dart';
-import 'package:adark_frontend/features/kindergarten_dashboard/widgets.dart';
 import 'package:adark_frontend/features/kindergarten_dashboard/widgets/review/review_common_widgets.dart';
 
 import 'package:adark_frontend/features/kindergarten_dashboard/screens/record/record_models.dart';
 
-
-class ClasswideDoneScreen extends StatelessWidget {
-  const ClasswideDoneScreen({super.key, 
-    required this.classLabel,
-    required this.onBack,
-  });
-
-  final String classLabel;
-  final VoidCallback onBack;
-
-  @override
-  Widget build(BuildContext context) => GardenVoiceScope(
-        child: Builder(
-          builder: (context) {
-            final k = context.k;
-            final name = classLabel.startsWith('Lớp ')
-                ? classLabel.substring(4)
-                : classLabel;
-            return Scaffold(
-              backgroundColor: k.canvas,
-              appBar: KAppBar(
-                title: context.l10n?.sttReportSentSuccessTitle ?? 'Đã gửi báo cáo',
-                onBack: onBack,
-              ),
-              body: SafeArea(
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Text(
-                        'Báo cáo ngày đã được gửi đến phụ huynh của từng bé trong lớp $name.',
-                        style: TextStyle(
-                          color: k.inkSoft,
-                          fontSize: 15,
-                          height: 1.4,
-                        ),
-                      ),
-                      const SizedBox(height: 14),
-                      KButton(
-                        label: context.l10n?.sttBackToClassOverview ?? 'Về tổng quan lớp',
-                        onPressed: onBack,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            );
-          },
-        ),
-      );
-}
 
 class ObservationTile extends StatelessWidget {
   const ObservationTile({super.key, 

@@ -9,6 +9,7 @@ Test validate sĩ số lớp khi gán học sinh:
 """
 
 import uuid
+from datetime import timedelta
 from unittest.mock import MagicMock
 
 import pytest
@@ -16,6 +17,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.api.endpoints.admin import router as admin_router
+from app.config import get_today
+from app.core.child_validation import subtract_years
 from app.core.database import get_db
 from app.core.security import get_current_user
 from app.models.child import Child
@@ -27,6 +30,10 @@ app.include_router(admin_router, prefix="/api")
 CLASS_ID = uuid.uuid4()
 OTHER_CLASS_ID = uuid.uuid4()
 SCHOOL_ID = uuid.uuid4()
+
+
+def _valid_dob_iso() -> str:
+    return subtract_years(get_today(), 4).isoformat()
 
 
 def _make_class(capacity=5, name="Lớp Mầm 1", class_id=CLASS_ID):
@@ -90,7 +97,11 @@ def test_create_child_blocked_when_class_full(admin_client, mock_db):
 
     resp = admin_client.post(
         "/api/admin/children",
-        json={"full_name": "Bé Mới", "class_id": str(CLASS_ID)},
+        json={
+            "full_name": "Bé Mới",
+            "class_id": str(CLASS_ID),
+            "date_of_birth": _valid_dob_iso(),
+        },
     )
 
     assert resp.status_code == 400, resp.text
@@ -104,7 +115,11 @@ def test_create_child_blocked_when_class_not_found(admin_client, mock_db):
 
     resp = admin_client.post(
         "/api/admin/children",
-        json={"full_name": "Bé Mới", "class_id": str(CLASS_ID)},
+        json={
+            "full_name": "Bé Mới",
+            "class_id": str(CLASS_ID),
+            "date_of_birth": _valid_dob_iso(),
+        },
     )
 
     assert resp.status_code == 404, resp.text
@@ -117,7 +132,11 @@ def test_create_child_allowed_when_class_has_room(admin_client, mock_db):
 
     resp = admin_client.post(
         "/api/admin/children",
-        json={"full_name": "Bé Mới", "class_id": str(CLASS_ID)},
+        json={
+            "full_name": "Bé Mới",
+            "class_id": str(CLASS_ID),
+            "date_of_birth": _valid_dob_iso(),
+        },
     )
 
     assert resp.status_code == 201, resp.text
@@ -125,12 +144,16 @@ def test_create_child_allowed_when_class_has_room(admin_client, mock_db):
 
 
 def test_create_child_allowed_when_no_capacity_limit(admin_client, mock_db):
-    """capacity = None -> không giới hạn sĩ số, vẫn tạo được."""
-    _wire_class_query(mock_db, _make_class(capacity=None), student_count=99)
+    """capacity = None -> không giới hạn sĩ số (nhưng lớp Mầm vẫn chặn theo trần 28 nếu vượt)."""
+    _wire_class_query(mock_db, _make_class(capacity=None), student_count=10)
 
     resp = admin_client.post(
         "/api/admin/children",
-        json={"full_name": "Bé Mới", "class_id": str(CLASS_ID)},
+        json={
+            "full_name": "Bé Mới",
+            "class_id": str(CLASS_ID),
+            "date_of_birth": _valid_dob_iso(),
+        },
     )
 
     assert resp.status_code == 201, resp.text
@@ -139,7 +162,10 @@ def test_create_child_allowed_when_no_capacity_limit(admin_client, mock_db):
 
 def test_create_child_without_class_id_not_auto_assigned(admin_client, mock_db):
     """Không truyền class_id -> học sinh chưa xếp lớp, KHÔNG tự gán lớp đầu tiên."""
-    resp = admin_client.post("/api/admin/children", json={"full_name": "Bé Mới"})
+    resp = admin_client.post(
+        "/api/admin/children",
+        json={"full_name": "Bé Mới", "date_of_birth": _valid_dob_iso()},
+    )
 
     assert resp.status_code == 201, resp.text
     assert mock_db.add.called
@@ -403,3 +429,60 @@ def test_update_child_omitting_nickname_keeps_value(admin_client, mock_db):
     assert resp.status_code == 200, resp.text
     assert child.nickname == "Bé Bờm"
     assert child.full_name == "Bé A2"
+
+
+# ── Bắt buộc tuổi học sinh từ 2 đến 6 tuổi ───────────────────────────────
+
+def test_create_child_missing_dob_rejected(admin_client, mock_db):
+    resp = admin_client.post("/api/admin/children", json={"full_name": "Bé Mới"})
+    assert resp.status_code == 400, resp.text
+    assert "2 đến 6 tuổi" in resp.json()["detail"]
+
+
+def test_create_child_under_two_years_rejected(admin_client, mock_db):
+    too_young = (subtract_years(get_today(), 2) + timedelta(days=1)).isoformat()
+    resp = admin_client.post(
+        "/api/admin/children",
+        json={"full_name": "Bé Nhỏ", "date_of_birth": too_young},
+    )
+    assert resp.status_code == 400, resp.text
+    assert "2 đến 6 tuổi" in resp.json()["detail"]
+
+
+def test_create_child_over_six_years_rejected(admin_client, mock_db):
+    too_old = (subtract_years(get_today(), 6) - timedelta(days=1)).isoformat()
+    resp = admin_client.post(
+        "/api/admin/children",
+        json={"full_name": "Bé Lớn", "date_of_birth": too_old},
+    )
+    assert resp.status_code == 400, resp.text
+    assert "2 đến 6 tuổi" in resp.json()["detail"]
+
+
+def test_create_child_exact_age_boundaries_accepted(admin_client, mock_db):
+    today = get_today()
+    for years in (2, 6):
+        dob_iso = subtract_years(today, years).isoformat()
+        resp = admin_client.post(
+            "/api/admin/children",
+            json={"full_name": f"Bé {years} Tuổi", "date_of_birth": dob_iso},
+        )
+        assert resp.status_code == 201, resp.text
+
+
+def test_update_child_clearing_dob_rejected(admin_client, mock_db):
+    child = Child(child_id=uuid.uuid4(), full_name="Bé A", gender="male")
+
+    def _query(model, *args, **kwargs):
+        q = MagicMock()
+        if model is Child:
+            q.filter.return_value.first.return_value = child
+        return q
+
+    mock_db.query.side_effect = _query
+    resp = admin_client.put(
+        f"/api/admin/children/{child.child_id}",
+        json={"date_of_birth": ""},
+    )
+    assert resp.status_code == 400, resp.text
+    assert "2 đến 6 tuổi" in resp.json()["detail"]
