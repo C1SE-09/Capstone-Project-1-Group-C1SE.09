@@ -3115,8 +3115,8 @@ def apply_seed(db: Session, ds: SeedDataset, *, reset: bool = False) -> list[str
         existing_child_ids = set(db.scalars(select(Child.child_id)).all())
 
         valid_links = [
-            l for l in ds.parent_children
-            if l.parent_id in existing_parent_ids and l.child_id in existing_child_ids
+            link for link in ds.parent_children
+            if link.parent_id in existing_parent_ids and link.child_id in existing_child_ids
         ]
         _insert_batches(
             db, ParentChild,

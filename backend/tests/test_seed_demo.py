@@ -23,26 +23,14 @@ from sqlalchemy.dialects.postgresql import UUID as PG_UUID
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import sessionmaker
 
-
-@compiles(PG_UUID, "sqlite")
-def _compile_pg_uuid_for_sqlite(_type, _compiler, **_kw):
-    return "CHAR(32)"
-
 from app.models.attendance import AttendanceRecord, AttendanceStatus
 from app.models.base import Base
 from app.models.child import Child, Parent, ParentChild
-from app.models.health_examination import HealthCategory, HealthExamination
-from app.models.leave_request import LeaveRequest, LeaveStatus, LeaveType
-from app.models.report import (
-    ActivityEntry,
-    ClassBroadcastReport,
-    DailyReport,
-    DailyReportStatus,
-    VoiceRecord,
-    VoiceRecordingSession,
-)
-from app.models.schedule import ClassSchedule, Room, Subject, TimeSlot
-from app.models.user import Class_, School, Teacher, User
+from app.models.health_examination import HealthCategory
+from app.models.leave_request import LeaveStatus, LeaveType
+from app.models.report import DailyReport, DailyReportStatus
+from app.models.schedule import ClassSchedule
+from app.models.user import Class_, School, Teacher
 from app.services.who_growth import classify_bmi_who
 from scripts.seed_demo import (
     ADMIN_USER_ID,
@@ -73,6 +61,11 @@ from scripts.seed_demo import (
     main,
     validate_dataset,
 )
+
+
+@compiles(PG_UUID, "sqlite")
+def _compile_pg_uuid_for_sqlite(_type, _compiler, **_kw):
+    return "CHAR(32)"
 
 FIXED_START = date(2026, 9, 1)
 FIXED_TODAY = date(2026, 12, 11)
