@@ -388,7 +388,7 @@ export default function SchoolAdminDailyReportsPage() {
                     return (
                       <tr key={item.child_id} className="hover:bg-[#F8FAFB]/70 transition">
                         <td className="py-3 px-4">
-                          <div className="font-bold text-[#102737]">{item.child_name}</div>
+                          <div className="font-semibold text-slate-800 text-sm">{item.child_name}</div>
                           {item.nickname && (
                             <div className="text-xs text-[#8C9BA5]">({item.nickname})</div>
                           )}
