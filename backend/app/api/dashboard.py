@@ -14,11 +14,13 @@ MVP Note:
 
 from __future__ import annotations
 
+import json
+import logging
 import uuid
 from datetime import UTC, date, datetime
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import text
 from sqlalchemy.engine import Engine, Row
 from sqlalchemy.orm import Session, selectinload
@@ -32,13 +34,56 @@ from app.core.access import (
     teacher_owns_class,
 )
 from app.core.database import get_db
-from app.core.security import require_any_role
+from app.core.security import get_redis_client, require_any_role
 from app.models.child import Child, ChildStatus, Parent
 from app.models.report import DailyReport, DailyReportStatus, VoiceRecord
 from app.models.report_response import ReportResponse
 from app.models.user import Class_, Teacher, User
 
+logger = logging.getLogger(__name__)
 router = APIRouter(tags=["dashboard"])
+
+_DASHBOARD_CACHE_TTL = 10
+
+
+def _is_postgres_session(db: Session) -> bool:
+    bind = getattr(db, "bind", None)
+    return isinstance(bind, Engine) and bind.dialect.name == "postgresql"
+
+
+def _cache_get_raw_response(db: Session, key: str) -> Response | None:
+    if not _is_postgres_session(db):
+        return None
+    try:
+        raw = get_redis_client().get(key)
+        if raw:
+            return Response(content=raw, media_type="application/json")
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Dashboard Redis cache get skipped for %s: %s", key, exc)
+    return None
+
+
+def _cache_set_json(
+    db: Session, key: str, payload: dict[str, Any], ttl: int = _DASHBOARD_CACHE_TTL
+) -> None:
+    if not _is_postgres_session(db):
+        return
+    try:
+        get_redis_client().setex(key, ttl, json.dumps(payload, ensure_ascii=False))
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Dashboard Redis cache set skipped for %s: %s", key, exc)
+
+
+def _cache_invalidate_prefix(db: Session, prefix: str) -> None:
+    if not _is_postgres_session(db):
+        return
+    try:
+        client = get_redis_client()
+        keys = list(client.scan_iter(match=f"{prefix}*", count=50))
+        if keys:
+            client.delete(*keys)
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Dashboard Redis cache invalidate skipped for %s: %s", prefix, exc)
 
 
 def _report_eager_options() -> tuple[Any, ...]:
@@ -496,6 +541,100 @@ def get_class_activities(
         current_user, class_id, db
     ):
         raise HTTPException(status_code=403, detail="Bạn không có quyền truy cập")
+
+    cache_key = f"dash:class_activities:{class_id}:{limit}"
+    cached_resp = _cache_get_raw_response(db, cache_key)
+    if cached_resp is not None:
+        return cached_resp
+
+    if _is_postgres_session(db):
+        class_exists = (
+            db.query(Class_.class_id).filter(Class_.class_id == class_id).first()
+        )
+        if class_exists is None:
+            raise HTTPException(status_code=404, detail="Class not found")
+
+        child_rows = (
+            db.query(Child.child_id, Child.full_name)
+            .filter(Child.class_id == class_id, Child.status == ChildStatus.ENROLLED)
+            .all()
+        )
+        child_name_map = {cid: name for cid, name in child_rows}
+        child_ids = list(child_name_map.keys())
+        if not child_ids:
+            payload: dict[str, Any] = {"activities": []}
+            _cache_set_json(db, cache_key, payload)
+            return payload
+
+        activities: list[dict[str, Any]] = []
+        sent_statuses = {
+            DailyReportStatus.PUBLISHED,
+            DailyReportStatus.SENT,
+            DailyReportStatus.READ,
+        }
+        report_rows = (
+            db.query(
+                DailyReport.child_id,
+                DailyReport.status,
+                DailyReport.created_at,
+                DailyReport.report_date,
+            )
+            .filter(
+                DailyReport.child_id.in_(child_ids),
+                DailyReport.status.in_(
+                    [
+                        DailyReportStatus.PUBLISHED,
+                        DailyReportStatus.SENT,
+                        DailyReportStatus.READ,
+                        DailyReportStatus.DRAFT,
+                    ]
+                ),
+            )
+            .order_by(DailyReport.created_at.desc())
+            .limit(limit * 2)
+            .all()
+        )
+        for cid, r_status, created_at, report_date in report_rows:
+            child_name = child_name_map.get(cid) or "trẻ"
+            is_sent = r_status in sent_statuses
+            activities.append(
+                {
+                    "type": "reportSent" if is_sent else "reportReviewing",
+                    "message": (
+                        f"Báo cáo của {child_name} đã được gửi"
+                        if is_sent
+                        else f"Báo cáo của {child_name} đang chờ xem lại"
+                    ),
+                    "occurred_at": (
+                        created_at.isoformat()
+                        if created_at
+                        else report_date.isoformat()
+                    ),
+                }
+            )
+
+        record_rows = (
+            db.query(VoiceRecord.child_id, VoiceRecord.created_at)
+            .filter(VoiceRecord.child_id.in_(child_ids))
+            .order_by(VoiceRecord.created_at.desc())
+            .limit(limit)
+            .all()
+        )
+        for cid, created_at in record_rows:
+            child_name = child_name_map.get(cid) or "trẻ"
+            activities.append(
+                {
+                    "type": "audioRecorded",
+                    "message": f"Đã ghi âm cho {child_name}",
+                    "occurred_at": created_at.isoformat() if created_at else None,
+                }
+            )
+
+        activities.sort(key=lambda a: a.get("occurred_at") or "", reverse=True)
+        payload = {"activities": activities[:limit]}
+        _cache_set_json(db, cache_key, payload)
+        return payload
+
     class_ = db.query(Class_).filter(Class_.class_id == class_id).first()
     if class_ is None:
         raise HTTPException(status_code=404, detail="Class not found")
@@ -818,24 +957,12 @@ def get_child_reports(
         include_draft = False
 
     target_date = date_param or get_today()
-
-    today_query = db.query(DailyReport).filter(
-        DailyReport.child_id == child_id,
-        DailyReport.report_date == target_date,
+    cache_key = (
+        f"dash:child_reports:{child_id}:{target_date.isoformat()}:{limit}:{int(include_draft)}"
     )
-    if isinstance(getattr(db, "bind", None), Engine):
-        today_query = today_query.options(*_report_eager_options())
-    if not include_draft:
-        today_query = today_query.filter(
-            DailyReport.status.in_(
-                [
-                    DailyReportStatus.PUBLISHED,
-                    DailyReportStatus.SENT,
-                    DailyReportStatus.READ,
-                ]
-            )
-        )
-    today_report = today_query.order_by(DailyReport.created_at.desc()).first()
+    cached_resp = _cache_get_raw_response(db, cache_key)
+    if cached_resp is not None:
+        return cached_resp
 
     statuses = [
         DailyReportStatus.PUBLISHED,
@@ -858,10 +985,36 @@ def get_child_reports(
         .all()
     )
 
-    return {
+    today_report = (
+        next((r for r in recent if r.report_date == target_date), None)
+        if date_param is None
+        else None
+    )
+    if today_report is None and (date_param is not None or len(recent) == limit):
+        today_query = db.query(DailyReport).filter(
+            DailyReport.child_id == child_id,
+            DailyReport.report_date == target_date,
+        )
+        if isinstance(getattr(db, "bind", None), Engine):
+            today_query = today_query.options(*_report_eager_options())
+        if not include_draft:
+            today_query = today_query.filter(
+                DailyReport.status.in_(
+                    [
+                        DailyReportStatus.PUBLISHED,
+                        DailyReportStatus.SENT,
+                        DailyReportStatus.READ,
+                    ]
+                )
+            )
+        today_report = today_query.order_by(DailyReport.created_at.desc()).first()
+
+    payload = {
         "today_report": _report_dict(today_report, for_role="parent") if today_report else None,
         "recent_reports": [_report_dict(r, for_role="parent") for r in recent],
     }
+    _cache_set_json(db, cache_key, payload)
+    return payload
 
 
 @router.get(
@@ -919,6 +1072,8 @@ def mark_report_as_read(
             report.read_at = get_today()
         db.commit()
         db.refresh(report)
+        if report.child_id:
+            _cache_invalidate_prefix(db, f"dash:child_reports:{report.child_id}:")
 
     return _report_dict(report, for_role="parent")
 
