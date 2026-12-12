@@ -1734,11 +1734,9 @@ def list_schedules(
     limit: Annotated[int | None, Query(ge=1, le=1000)] = None,
     offset: Annotated[int, Query(ge=0)] = 0,
 ):
-    query = (
-        db.query(ClassSchedule)
-        .options(joinedload(ClassSchedule.time_slot), joinedload(ClassSchedule.class_))
-        .join(TimeSlot, ClassSchedule.slot_id == TimeSlot.slot_id, isouter=True)
-    )
+    query = db.query(ClassSchedule).join(TimeSlot, ClassSchedule.slot_id == TimeSlot.slot_id, isouter=True)
+    if isinstance(getattr(db, "bind", None), Engine):
+        query = query.options(joinedload(ClassSchedule.time_slot), joinedload(ClassSchedule.class_))
     if class_id and class_id.strip():
         try:
             cid = uuid.UUID(class_id.strip())

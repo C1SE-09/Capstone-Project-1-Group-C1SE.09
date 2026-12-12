@@ -1,7 +1,7 @@
 """add performance indexes for daily queries and admin sorting
 
 Revision ID: b4c5d6e7f901
-Revises: a3b4c5d6e7f8
+Revises: c9d0e1f2a3b4
 Create Date: 2026-12-12 22:00:00.000000
 
 """
@@ -12,7 +12,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "b4c5d6e7f901"
-down_revision: str | Sequence[str] | None = "a3b4c5d6e7f8"
+down_revision: str | Sequence[str] | None = "c9d0e1f2a3b4"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
