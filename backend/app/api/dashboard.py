@@ -19,7 +19,8 @@ from datetime import UTC, date, datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy.orm import Session
+from sqlalchemy.engine import Engine
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.config import get_today
 from app.core.access import resolve_child_for_actor, role_of, teacher_owns_class
@@ -27,9 +28,23 @@ from app.core.database import get_db
 from app.core.security import require_any_role
 from app.models.child import Child, ChildStatus, Parent
 from app.models.report import DailyReport, DailyReportStatus, VoiceRecord
+from app.models.report_response import ReportResponse
 from app.models.user import Class_, Teacher, User
 
 router = APIRouter(tags=["dashboard"])
+
+
+def _report_eager_options() -> tuple[Any, ...]:
+    """Eager-load activities và responses/author để tránh N+1 query khi serialize báo cáo."""
+    return (
+        selectinload(DailyReport.activities),
+        selectinload(DailyReport.responses)
+        .joinedload(ReportResponse.author)
+        .joinedload(User.teacher),
+        selectinload(DailyReport.responses)
+        .joinedload(ReportResponse.author)
+        .joinedload(User.parent),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -281,6 +296,8 @@ def get_teacher_classes(
                 DailyReport.report_date == today,
             )
             .all()
+            if child_ids
+            else []
         )
         by_child: dict[Any, DailyReport] = {
             r.child_id: r for r in reports if r.child_id is not None
@@ -364,6 +381,8 @@ def get_class_dashboard(
             DailyReport.report_date == target_date,
         )
         .all()
+        if child_ids
+        else []
     )
     by_child: dict[Any, DailyReport] = {
         r.child_id: r for r in reports if r.child_id is not None
@@ -444,12 +463,15 @@ def get_class_activities(
     if class_ is None:
         raise HTTPException(status_code=404, detail="Class not found")
 
-    child_ids = [
-        c.child_id
-        for c in db.query(Child)
+    enrolled_children = (
+        db.query(Child)
         .filter(Child.class_id == class_id, Child.status == ChildStatus.ENROLLED)
         .all()
-    ]
+    )
+    child_name_map = {c.child_id: c.full_name for c in enrolled_children}
+    child_ids = list(child_name_map.keys())
+    if not child_ids:
+        return {"activities": []}
 
     activities: list[dict[str, Any]] = []
 
@@ -471,7 +493,9 @@ def get_class_activities(
         .all()
     )
     for r in published:
-        child_name = r.child.full_name if r.child else "trẻ"
+        child_name = child_name_map.get(r.child_id) or (
+            r.child.full_name if r.child else "trẻ"
+        )
         activities.append(
             {
                 "type": "reportSent",
@@ -496,7 +520,9 @@ def get_class_activities(
         .all()
     )
     for r in drafts:
-        child_name = r.child.full_name if r.child else "trẻ"
+        child_name = child_name_map.get(r.child_id) or (
+            r.child.full_name if r.child else "trẻ"
+        )
         activities.append(
             {
                 "type": "reportReviewing",
@@ -518,7 +544,9 @@ def get_class_activities(
         .all()
     )
     for v in records:
-        child_name = v.child.full_name if v.child else "trẻ"
+        child_name = child_name_map.get(v.child_id) or (
+            v.child.full_name if v.child else "trẻ"
+        )
         activities.append(
             {
                 "type": "audioRecorded",
@@ -749,6 +777,8 @@ def get_child_reports(
         DailyReport.child_id == child_id,
         DailyReport.report_date == target_date,
     )
+    if isinstance(getattr(db, "bind", None), Engine):
+        today_query = today_query.options(*_report_eager_options())
     if not include_draft:
         today_query = today_query.filter(
             DailyReport.status.in_(
@@ -769,12 +799,14 @@ def get_child_reports(
     if include_draft:
         statuses.append(DailyReportStatus.DRAFT)
 
+    recent_query = db.query(DailyReport).filter(
+        DailyReport.child_id == child_id,
+        DailyReport.status.in_(statuses),
+    )
+    if isinstance(getattr(db, "bind", None), Engine):
+        recent_query = recent_query.options(*_report_eager_options())
     recent = (
-        db.query(DailyReport)
-        .filter(
-            DailyReport.child_id == child_id,
-            DailyReport.status.in_(statuses),
-        )
+        recent_query
         .order_by(DailyReport.report_date.desc(), DailyReport.created_at.desc())
         .limit(limit)
         .all()
@@ -796,7 +828,10 @@ def get_parent_report(
     current_user: User = Depends(require_any_role("parent", "admin")),
 ):
     """Đọc báo cáo đã gửi của gia đình hiện tại, không tự đánh dấu đã đọc."""
-    report = db.query(DailyReport).filter(DailyReport.daily_report_id == report_id).first()
+    report_query = db.query(DailyReport).filter(DailyReport.daily_report_id == report_id)
+    if isinstance(getattr(db, "bind", None), Engine):
+        report_query = report_query.options(*_report_eager_options())
+    report = report_query.first()
     if report is None:
         raise HTTPException(status_code=404, detail="Report not found")
     resolve_child_for_actor(db, report.child_id, current_user)

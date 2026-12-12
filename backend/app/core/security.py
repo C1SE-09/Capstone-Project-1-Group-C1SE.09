@@ -34,6 +34,8 @@ oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login")
 oauth2_scheme_optional = OAuth2PasswordBearer(tokenUrl="/api/auth/login", auto_error=False)
 
 _redis_client: redis.Redis | None = None
+_SESSION_TOUCH_INTERVAL_SECONDS = 60.0
+_session_touch_timestamps: dict[str, float] = {}
 
 
 def get_redis_client() -> redis.Redis:
@@ -245,7 +247,21 @@ def touch_session(session_id: str, user_id: str | None = None) -> None:
     4 thiết bị, hệ thống đá phiên có score nhỏ nhất (lâu không dùng nhất).
     Nếu không cập nhật score, phiên đang mở trên web sẽ bị đá chỉ vì có
     máy khác đăng nhập sau -> người dùng bị đăng xuất oan.
+    Throttle theo khoảng 60s để tránh ghi Redis AOF trên mọi request.
     """
+    now = time.monotonic()
+    last_touched = _session_touch_timestamps.get(session_id)
+    if last_touched is not None and (now - last_touched) < _SESSION_TOUCH_INTERVAL_SECONDS:
+        return
+
+    if len(_session_touch_timestamps) > 5000:
+        cutoff = now - _SESSION_TOUCH_INTERVAL_SECONDS
+        stale_keys = [k for k, ts in _session_touch_timestamps.items() if ts < cutoff]
+        for k in stale_keys:
+            _session_touch_timestamps.pop(k, None)
+
+    _session_touch_timestamps[session_id] = now
+
     try:
         client = get_redis_client()
         session_key = f"{KEY_SESSION_PREFIX}{session_id}"
@@ -258,6 +274,7 @@ def touch_session(session_id: str, user_id: str | None = None) -> None:
 
 
 def revoke_session(session_id: str) -> None:
+    _session_touch_timestamps.pop(session_id, None)
     try:
         client = get_redis_client()
         session_key = f"{KEY_SESSION_PREFIX}{session_id}"
