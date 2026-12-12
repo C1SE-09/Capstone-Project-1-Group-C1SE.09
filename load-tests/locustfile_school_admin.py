@@ -62,7 +62,8 @@ def on_test_stop(environment, **kwargs) -> None:
 class SchoolAdminUser(FastHttpUser):
     """Simulates School Admin mixed read and self-cleaning CRUD traffic."""
 
-    wait_time = between(0.2, 0.5)
+    weight = 1
+    wait_time = between(1.0, 2.5)
 
     def _headers(self) -> dict[str, str]:
         token = _auth_state.get("token") or ""

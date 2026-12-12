@@ -22,7 +22,7 @@ from app.services.schedule_service import (
     resolve_schedule_time_selection,
     schedule_sort_key,
 )
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy import func, text
 from sqlalchemy.engine import Engine
@@ -34,6 +34,10 @@ _ADMIN_CACHE_TTL = 30
 _CACHE_KEY_CLASSES = "admin:classes:list"
 _CACHE_KEY_TIME_SLOTS = "admin:time_slots:list"
 _CACHE_KEY_ROOMS = "admin:rooms:list"
+_CACHE_KEY_TEACHERS = "admin:teachers:list"
+_CACHE_KEY_PARENTS = "admin:parents:list"
+_CACHE_KEY_CHILDREN = "admin:children:list"
+_CACHE_KEY_SCHEDULES = "admin:schedules:list"
 
 
 def _is_postgres_session(db: Session) -> bool:
@@ -50,6 +54,19 @@ def _cache_get_json(db: Session, key: str) -> list | None:
             return json.loads(raw)
     except Exception as exc:
         logger.debug("Redis cache get skipped for %s: %s", key, exc)
+    return None
+
+
+def _cache_get_raw_response(db: Session, key: str) -> Response | None:
+    """Trả thẳng JSON string từ Redis để tránh json.loads + re-serialize trên payload lớn."""
+    if not _is_postgres_session(db):
+        return None
+    try:
+        raw = get_redis_client().get(key)
+        if raw:
+            return Response(content=raw, media_type="application/json")
+    except Exception as exc:
+        logger.debug("Redis raw cache get skipped for %s: %s", key, exc)
     return None
 
 
@@ -554,8 +571,13 @@ def _validate_child_identity(
 
 @router.get("/teachers")
 def list_teachers(db: Session = Depends(get_db)):
+    cached_resp = _cache_get_raw_response(db, _CACHE_KEY_TEACHERS)
+    if cached_resp is not None:
+        return cached_resp
+
     teachers = db.query(Teacher).order_by(Teacher.created_at.desc()).all()
     if not teachers:
+        _cache_set_json(db, _CACHE_KEY_TEACHERS, [])
         return []
 
     teacher_ids = [t.teacher_id for t in teachers]
@@ -604,6 +626,7 @@ def list_teachers(db: Session = Depends(get_db)):
                 "status": t.status.value if hasattr(t.status, "value") else str(t.status),
             }
         )
+    _cache_set_json(db, _CACHE_KEY_TEACHERS, results)
     return results
 
 
@@ -683,6 +706,7 @@ def create_teacher(data: TeacherCreate, db: Session = Depends(get_db)):
 
     db.commit()
     db.refresh(teacher)
+    _cache_invalidate(db, _CACHE_KEY_TEACHERS, _CACHE_KEY_CLASSES)
     return {"message": "Tạo giáo viên thành công", "id": str(teacher.teacher_id)}
 
 
@@ -789,6 +813,7 @@ def update_teacher(teacher_id: str, data: TeacherUpdate, db: Session = Depends(g
             db.add(new_user)
 
     db.commit()
+    _cache_invalidate(db, _CACHE_KEY_TEACHERS, _CACHE_KEY_CLASSES)
     return {"message": "Cập nhật giáo viên thành công"}
 
 
@@ -807,6 +832,7 @@ def batch_delete_teachers(payload: BatchDeleteRequest, db: Session = Depends(get
         db.delete(t)
         deleted_count += 1
     db.commit()
+    _cache_invalidate(db, _CACHE_KEY_TEACHERS, _CACHE_KEY_CLASSES)
     return {"message": f"Đã xóa thành công {deleted_count} giáo viên", "deleted_count": deleted_count}
 
 
@@ -818,6 +844,7 @@ def delete_teacher(teacher_id: str, db: Session = Depends(get_db)):
 
     db.delete(t)
     db.commit()
+    _cache_invalidate(db, _CACHE_KEY_TEACHERS, _CACHE_KEY_CLASSES)
     return {"message": "Đã xóa giáo viên thành công"}
 
 
@@ -928,7 +955,7 @@ def create_class(data: ClassCreate, db: Session = Depends(get_db)):
     db.add(new_class)
     db.commit()
     db.refresh(new_class)
-    _cache_invalidate(db, _CACHE_KEY_CLASSES)
+    _cache_invalidate(db, _CACHE_KEY_CLASSES, _CACHE_KEY_TEACHERS, _CACHE_KEY_CHILDREN, _CACHE_KEY_SCHEDULES)
     return {"message": "Tạo lớp thành công", "id": str(new_class.class_id)}
 
 
@@ -991,7 +1018,7 @@ def update_class(class_id: str, data: ClassUpdate, db: Session = Depends(get_db)
         c.capacity = resolved_capacity
 
     db.commit()
-    _cache_invalidate(db, _CACHE_KEY_CLASSES)
+    _cache_invalidate(db, _CACHE_KEY_CLASSES, _CACHE_KEY_TEACHERS, _CACHE_KEY_CHILDREN, _CACHE_KEY_SCHEDULES)
     return {"message": "Cập nhật lớp thành công"}
 
 
@@ -1031,7 +1058,7 @@ def delete_class(class_id: str, db: Session = Depends(get_db)):
     )
     c.is_active = False
     db.commit()
-    _cache_invalidate(db, _CACHE_KEY_CLASSES, _CACHE_KEY_ROOMS)
+    _cache_invalidate(db, _CACHE_KEY_CLASSES, _CACHE_KEY_ROOMS, _CACHE_KEY_TEACHERS, _CACHE_KEY_CHILDREN, _CACHE_KEY_SCHEDULES)
     return {"message": f"Đã xóa lớp '{c.name}' thành công"}
 
 
@@ -1065,7 +1092,7 @@ def batch_delete_classes(payload: BatchDeleteRequest, db: Session = Depends(get_
         c.is_active = False
         deleted_count += 1
     db.commit()
-    _cache_invalidate(db, _CACHE_KEY_CLASSES, _CACHE_KEY_ROOMS)
+    _cache_invalidate(db, _CACHE_KEY_CLASSES, _CACHE_KEY_ROOMS, _CACHE_KEY_TEACHERS, _CACHE_KEY_CHILDREN, _CACHE_KEY_SCHEDULES)
     msg = f"Đã xóa thành công {deleted_count} lớp"
     if blocked:
         msg += f". Không xóa được {len(blocked)} lớp còn học sinh: {', '.join(blocked)}"
@@ -1083,6 +1110,12 @@ def list_parents(
     limit: Annotated[int | None, Query(ge=1, le=500)] = None,
     offset: Annotated[int, Query(ge=0)] = 0,
 ):
+    use_cache = limit is None and offset == 0
+    if use_cache:
+        cached_resp = _cache_get_raw_response(db, _CACHE_KEY_PARENTS)
+        if cached_resp is not None:
+            return cached_resp
+
     query = db.query(Parent).order_by(Parent.created_at.desc())
     if offset > 0:
         query = query.offset(offset)
@@ -1090,6 +1123,8 @@ def list_parents(
         query = query.limit(limit)
     parents = query.all()
     if not parents:
+        if use_cache:
+            _cache_set_json(db, _CACHE_KEY_PARENTS, [])
         return []
 
     parent_ids = [p.parent_id for p in parents]
@@ -1170,6 +1205,8 @@ def list_parents(
                 "children": children_list,
             }
         )
+    if use_cache:
+        _cache_set_json(db, _CACHE_KEY_PARENTS, results)
     return results
 
 
@@ -1247,6 +1284,7 @@ def create_parent(data: ParentCreate, db: Session = Depends(get_db)):
 
     db.commit()
     db.refresh(parent)
+    _cache_invalidate(db, _CACHE_KEY_PARENTS, _CACHE_KEY_CHILDREN)
     return {"message": "Tạo phụ huynh thành công", "id": str(parent.parent_id)}
 
 
@@ -1281,6 +1319,7 @@ def batch_delete_parents(payload: BatchDeleteParentsRequest, db: Session = Depen
         deleted_count += 1
 
     db.commit()
+    _cache_invalidate(db, _CACHE_KEY_PARENTS, _CACHE_KEY_CHILDREN)
     return {"message": f"Đã xóa thành công {deleted_count} phụ huynh", "deleted_count": deleted_count}
 
 
@@ -1377,6 +1416,7 @@ def update_parent(parent_id: str, data: ParentUpdate, db: Session = Depends(get_
             db.add(new_user)
 
     db.commit()
+    _cache_invalidate(db, _CACHE_KEY_PARENTS, _CACHE_KEY_CHILDREN)
     return {"message": "Cập nhật phụ huynh thành công"}
 
 
@@ -1404,6 +1444,7 @@ def delete_parent(parent_id: str, db: Session = Depends(get_db)):
 
     db.delete(p)
     db.commit()
+    _cache_invalidate(db, _CACHE_KEY_PARENTS, _CACHE_KEY_CHILDREN)
     return {"message": "Đã xóa phụ huynh thành công"}
 
 
@@ -1482,6 +1523,12 @@ def list_children(
     limit: Annotated[int | None, Query(ge=1, le=500)] = None,
     offset: Annotated[int, Query(ge=0)] = 0,
 ):
+    use_cache = limit is None and offset == 0
+    if use_cache:
+        cached_resp = _cache_get_raw_response(db, _CACHE_KEY_CHILDREN)
+        if cached_resp is not None:
+            return cached_resp
+
     query = db.query(Child)
     try:
         ordered = query.order_by(Child.created_at.desc())
@@ -1574,6 +1621,8 @@ def list_children(
                 "status": c.status.value if hasattr(c.status, "value") else str(c.status),
             }
         )
+    if use_cache:
+        _cache_set_json(db, _CACHE_KEY_CHILDREN, results)
     return results
 
 
@@ -1692,7 +1741,7 @@ def create_child(
 
     db.commit()
     db.refresh(child)
-    _cache_invalidate(db, _CACHE_KEY_CLASSES)
+    _cache_invalidate(db, _CACHE_KEY_CHILDREN, _CACHE_KEY_PARENTS, _CACHE_KEY_CLASSES)
     return {"message": "Tạo học sinh thành công", "id": str(child.child_id)}
 
 
@@ -1875,7 +1924,7 @@ def update_child(
                 db.add(link)
 
     db.commit()
-    _cache_invalidate(db, _CACHE_KEY_CLASSES)
+    _cache_invalidate(db, _CACHE_KEY_CHILDREN, _CACHE_KEY_PARENTS, _CACHE_KEY_CLASSES)
     return {"message": "Cập nhật học sinh thành công"}
 
 
@@ -1897,7 +1946,7 @@ def batch_delete_children(
         db.delete(c)
         deleted_count += 1
     db.commit()
-    _cache_invalidate(db, _CACHE_KEY_CLASSES)
+    _cache_invalidate(db, _CACHE_KEY_CHILDREN, _CACHE_KEY_PARENTS, _CACHE_KEY_CLASSES)
     return {"message": f"Đã xóa thành công {deleted_count} học sinh", "deleted_count": deleted_count}
 
 
@@ -1917,7 +1966,7 @@ def delete_child(
 
     db.delete(c)
     db.commit()
-    _cache_invalidate(db, _CACHE_KEY_CLASSES)
+    _cache_invalidate(db, _CACHE_KEY_CHILDREN, _CACHE_KEY_PARENTS, _CACHE_KEY_CLASSES)
     return {"message": "Đã xóa học sinh thành công"}
 
 
@@ -1955,6 +2004,17 @@ def list_schedules(
     limit: Annotated[int | None, Query(ge=1, le=1000)] = None,
     offset: Annotated[int, Query(ge=0)] = 0,
 ):
+    use_cache = (
+        not (class_id and class_id.strip())
+        and day_of_week is None
+        and limit is None
+        and offset == 0
+    )
+    if use_cache:
+        cached_resp = _cache_get_raw_response(db, _CACHE_KEY_SCHEDULES)
+        if cached_resp is not None:
+            return cached_resp
+
     query = db.query(ClassSchedule).join(TimeSlot, ClassSchedule.slot_id == TimeSlot.slot_id, isouter=True)
     if isinstance(getattr(db, "bind", None), Engine):
         query = query.options(joinedload(ClassSchedule.time_slot), joinedload(ClassSchedule.class_))
@@ -1998,6 +2058,8 @@ def list_schedules(
                 "is_active": s.is_active,
             }
         )
+    if use_cache:
+        _cache_set_json(db, _CACHE_KEY_SCHEDULES, results)
     return results
 
 
@@ -2070,6 +2132,7 @@ def create_schedule(data: ScheduleCreate, db: Session = Depends(get_db)):
     db.add(schedule)
     db.commit()
     db.refresh(schedule)
+    _cache_invalidate(db, _CACHE_KEY_SCHEDULES)
     return {"message": "Tạo lịch sinh hoạt thành công", "id": str(schedule.schedule_id)}
 
 
@@ -2110,6 +2173,7 @@ def update_schedule(schedule_id: str, data: ScheduleUpdate, db: Session = Depend
         s.custom_end_time = custom_end
 
     db.commit()
+    _cache_invalidate(db, _CACHE_KEY_SCHEDULES)
     return {"message": "Cập nhật lịch sinh hoạt thành công"}
 
 
@@ -2128,6 +2192,7 @@ def batch_delete_schedules(payload: BatchDeleteRequest, db: Session = Depends(ge
         db.delete(s)
         deleted_count += 1
     db.commit()
+    _cache_invalidate(db, _CACHE_KEY_SCHEDULES)
     return {"message": f"Đã xóa thành công {deleted_count} lịch sinh hoạt", "deleted_count": deleted_count}
 
 
@@ -2139,6 +2204,7 @@ def delete_schedule(schedule_id: str, db: Session = Depends(get_db)):
 
     db.delete(s)
     db.commit()
+    _cache_invalidate(db, _CACHE_KEY_SCHEDULES)
     return {"message": "Đã xóa lịch sinh hoạt thành công"}
 
 
