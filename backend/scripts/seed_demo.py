@@ -2,23 +2,27 @@
 scripts/seed_demo.py
 ====================
 Script nap du lieu chuan (deterministic, khong random) cho moi truong Demo / Bao ve.
-Giu nguyen toan bo ban ghi & UUID goc tu ``backend/seed.sql`` va mo rong thanh:
+
+Giu nguyen toan bo ban ghi & UUID goc tu ``backend/seed.sql`` va ``seed_demo.py``
+ban dau, dong thoi mo rong len quy mo toan truong xuyen suot tu ``2026-09-01``
+toi ngay hien tai:
   - 1 truong (Hoa Mi)
-  - 5 lop (Mam A, Mam B, Choi A, Choi B, La A)
-  - 5 giao vien (1 co / lop)
-  - 55 phu huynh (co 5 phu huynh co 2 con hoc khac lop)
-  - 60 hoc sinh (12 be / lop)
-  - Day du du lieu nghiep vu (>50 ban ghi o cac bang chinh):
-    Room (15), TimeSlot (12), Subject (9), ClassSchedule (300),
-    DailyReport (~103), ActivityEntry (>300), ReportResponse (12),
-    AttendanceRecord (96), LeaveRequest (16), HealthExamination (63),
-    HealthIncident (8), BugReport (15), BugReportAttachment (5), BugReportHistory (36).
+  - 10 lop (Mam A..C, Choi A..D, La A..C), moi lop capacity=25
+  - 10 giao vien chu nhiem (1 co / lop) + 10 tai khoan teacher
+  - 240 hoc sinh (23..25 be / lop — nam trong khoang 20..25 be/lop)
+  - 235 phu huynh (giu nguyen 5 phu huynh co 2 con hoc khac lop = 10 be ~4.17%)
+  - Day du du lieu nghiep vu xuyen suot tu 2026-09-01 den hom nay:
+    Room (20), TimeSlot (12), Subject (9), ClassSchedule (600),
+    VoiceRecordingSession, VoiceRecord, ClassBroadcastReport,
+    DailyReport, ActivityEntry, ReportResponse,
+    AttendanceRecord, LeaveRequest, HealthExamination (3 dot WHO BMI),
+    HealthIncident, BugReport (25), BugReportAttachment (5), BugReportHistory (54).
 
 Usage:
     cd backend
     python -m scripts.seed_demo --dry-run
-    python -m scripts.seed_demo
-    python -m scripts.seed_demo --reset --yes
+    python -m scripts.seed_demo --start-date 2026-09-01
+    python -m scripts.seed_demo --start-date 2026-09-01 --reset --yes
 """
 
 from __future__ import annotations
@@ -30,7 +34,8 @@ from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import text
+import sqlalchemy as sa
+from sqlalchemy import inspect, select, text, update
 from sqlalchemy.orm import Session
 
 from app.config import get_today
@@ -51,9 +56,16 @@ from app.models.leave_request import LeaveRequest, LeaveStatus, LeaveType
 from app.models.report import (
     ActivityCategory,
     ActivityEntry,
+    BroadcastReportStatus,
+    ClassBroadcastReport,
     DailyReport,
     DailyReportStatus,
     DailyReportType,
+    VoiceRecord,
+    VoiceRecordingSession,
+    VoiceRecordingSessionStatus,
+    VoiceRecordScope,
+    VoiceRecordStatus,
 )
 from app.models.report_response import ReportResponse, ResponseAuthorRole
 from app.models.schedule import ClassSchedule, Room, Subject, TimeSlot
@@ -71,27 +83,47 @@ from app.services.who_growth import classify_bmi_who
 
 # Password mac dinh cho tat ca user demo: "123456"
 DEFAULT_PASSWORD_HASH = "$2b$12$TkaOWed2gmZwMOYzn3zHt.cTK7wQjAkvhy0gSDTPovjxZ9A/8k.PW"
+DEFAULT_START_DATE = date(2026, 9, 1)
 
 SCHOOL_ID = uuid.UUID("aaaaaaaa-0000-0000-0000-000000000001")
 ADMIN_USER_ID = uuid.UUID("99999999-0000-0000-0000-000000000001")
 
+# 5 lop goc tu seed_demo v1
 CLASS_MAM_A = uuid.UUID("aaaaaaaa-0000-0000-0000-000000000001")
 CLASS_MAM_B = uuid.UUID("aaaaaaaa-0000-0000-0000-000000000002")
 CLASS_CHOI_A = uuid.UUID("aaaaaaaa-0000-0000-0000-000000000003")
 CLASS_CHOI_B = uuid.UUID("aaaaaaaa-0000-0000-0000-000000000004")
 CLASS_LA_A = uuid.UUID("aaaaaaaa-0000-0000-0000-000000000005")
+# 5 lop mo rong -> tong 10 lop
+CLASS_MAM_C = uuid.UUID("aaaaaaaa-0000-0000-0000-000000000006")
+CLASS_CHOI_C = uuid.UUID("aaaaaaaa-0000-0000-0000-000000000007")
+CLASS_CHOI_D = uuid.UUID("aaaaaaaa-0000-0000-0000-000000000008")
+CLASS_LA_B = uuid.UUID("aaaaaaaa-0000-0000-0000-000000000009")
+CLASS_LA_C = uuid.UUID("aaaaaaaa-0000-0000-0000-000000000010")
 
+# 5 giao vien goc
 TEACHER_MAI = uuid.UUID("bbbbbbbb-0000-0000-0000-000000000001")
 TEACHER_LAN = uuid.UUID("bbbbbbbb-0000-0000-0000-000000000002")
 TEACHER_HUONG = uuid.UUID("bbbbbbbb-0000-0000-0000-000000000003")
 TEACHER_THAO = uuid.UUID("bbbbbbbb-0000-0000-0000-000000000004")
 TEACHER_NGOC = uuid.UUID("bbbbbbbb-0000-0000-0000-000000000005")
+# 5 giao vien mo rong -> tong 10 giao vien
+TEACHER_PHUONG = uuid.UUID("bbbbbbbb-0000-0000-0000-000000000006")
+TEACHER_TRANG = uuid.UUID("bbbbbbbb-0000-0000-0000-000000000007")
+TEACHER_LINH = uuid.UUID("bbbbbbbb-0000-0000-0000-000000000008")
+TEACHER_HA = uuid.UUID("bbbbbbbb-0000-0000-0000-000000000009")
+TEACHER_VY = uuid.UUID("bbbbbbbb-0000-0000-0000-000000000010")
 
 USER_MAI = uuid.UUID("11111111-0000-0000-0000-000000000001")
 USER_LAN = uuid.UUID("11111111-0000-0000-0000-000000000002")
 USER_HUONG = uuid.UUID("11111111-0000-0000-0000-000000000003")
 USER_THAO = uuid.UUID("11111111-0000-0000-0000-000000000004")
 USER_NGOC = uuid.UUID("11111111-0000-0000-0000-000000000005")
+USER_PHUONG = uuid.UUID("11111111-0000-0000-0000-000000000006")
+USER_TRANG = uuid.UUID("11111111-0000-0000-0000-000000000007")
+USER_LINH = uuid.UUID("11111111-0000-0000-0000-000000000008")
+USER_HA = uuid.UUID("11111111-0000-0000-0000-000000000009")
+USER_VY = uuid.UUID("11111111-0000-0000-0000-000000000010")
 
 # Subject UUIDs (tu seed.sql)
 SUBJ_REC = uuid.UUID("f0000000-0000-0000-0000-000000000001")
@@ -103,6 +135,23 @@ SUBJ_MUS = uuid.UUID("f0000000-0000-0000-0000-000000000006")
 SUBJ_PLAY = uuid.UUID("f0000000-0000-0000-0000-000000000007")
 SUBJ_SLEEP = uuid.UUID("f0000000-0000-0000-0000-000000000008")
 SUBJ_SKI = uuid.UUID("f0000000-0000-0000-0000-000000000009")
+
+# Si so muc tieu cho 10 lop (moi lop 20..25 be, tong 240 be)
+CLASS_TARGET_SIZES: dict[uuid.UUID, int] = {
+    CLASS_MAM_A: 24,
+    CLASS_MAM_B: 24,
+    CLASS_CHOI_A: 24,
+    CLASS_CHOI_B: 24,
+    CLASS_LA_A: 25,
+    CLASS_MAM_C: 23,
+    CLASS_CHOI_C: 24,
+    CLASS_CHOI_D: 24,
+    CLASS_LA_B: 25,
+    CLASS_LA_C: 23,
+}
+
+# 5 be giu nguyen chua kham suc khoe de demo Bulk Edit / Nhap Excel
+UNEXAMINED_CHILD_INDICES: set[int] = {4, 5, 47, 48, 60}
 
 # Thu tu xoa bang khi --reset (giu nguyen admin_user va alembic_version)
 RESET_DELETE_ORDER: tuple[str, ...] = (
@@ -206,12 +255,24 @@ def _leave_id(idx: int) -> uuid.UUID:
     return _uuid("42000000", idx)
 
 
+def _session_id(idx: int) -> uuid.UUID:
+    return _uuid("61000000", idx)
+
+
+def _voice_id(idx: int) -> uuid.UUID:
+    return _uuid("62000000", idx)
+
+
+def _broadcast_id(idx: int) -> uuid.UUID:
+    return _uuid("63000000", idx)
+
+
 # ---------------------------------------------------------------------------
-# Du lieu tuong minh: Phu huynh (55) + Hoc sinh (60)
+# Du lieu goc tuong minh: 55 phu huynh + 60 hoc sinh (giu nguyen 100%)
 # ---------------------------------------------------------------------------
 
 # (idx, full_name, phone, email, relationship, username)
-# 1..10 giu nguyen hoan toan tu backend/seed.sql
+# 1..10 giu nguyen hoan toan tu backend/seed.sql; 11..55 giu nguyen tu seed_demo v1
 PARENT_SPECS: list[tuple[int, str, str, str, str, str]] = [
     (1, "Trần Văn Tuấn", "0912000001", "parent.tuan@gmail.com", "Bố", "tuan"),
     (2, "Lê Hoàng Nam", "0912000002", "parent.nam@gmail.com", "Bố", "nam"),
@@ -271,10 +332,10 @@ PARENT_SPECS: list[tuple[int, str, str, str, str, str]] = [
 ]
 
 # (idx, parent_idx, class_id, full_name, nickname, dob, gender, medical_allergies, care_notes)
-# 1..10 giu nguyen hoan toan tu backend/seed.sql
+# 1..10 giu nguyen hoan toan tu backend/seed.sql; 11..60 giu nguyen tu seed_demo v1
 # 5 phu huynh co 2 con khac lop: tuan(1->1,25), nam(2->2,37), hung(3->3,49), thao(4->4,26), dung(6->6,50)
 CHILD_SPECS: list[tuple[int, int, uuid.UUID, str, str, date, str, str, str | None]] = [
-    # --- Lop Mam A (12 be) ---
+    # --- Lop Mam A (12 be goc) ---
     (1, 1, CLASS_MAM_A, "Trần Gia Bảo", "Bảo Bảo", date(2021, 3, 15), "male", "Không có", "Bé thích đọc truyện tranh trước giờ ngủ trưa"),
     (2, 2, CLASS_MAM_A, "Lê Ngọc Ánh", "Bống", date(2021, 5, 20), "female", "Dị ứng đậu phộng", "Tránh tuyệt đối các món có lạc, bơ đậu phộng"),
     (3, 3, CLASS_MAM_A, "Phạm Minh Khang", "Khang Khang", date(2021, 7, 10), "male", "Dị ứng tôm cua, hải sản", "Thay khẩu phần tôm cua bằng thịt nạc/cá đồng"),
@@ -287,7 +348,7 @@ CHILD_SPECS: list[tuple[int, int, uuid.UUID, str, str, date, str, str, str | Non
     (15, 15, CLASS_MAM_A, "Lý Minh Quân", "Bin", date(2021, 10, 9), "male", "Dị ứng trứng gà", "Không ăn trứng trong bữa sáng và bữa xế"),
     (16, 16, CLASS_MAM_A, "Đinh Hà Vy", "Cherry", date(2021, 12, 1), "female", "Không có", None),
     (17, 17, CLASS_MAM_A, "Mai Đăng Khôi", "Coca", date(2021, 1, 27), "male", "Không có", None),
-    # --- Lop Mam B (12 be) ---
+    # --- Lop Mam B (12 be goc) ---
     (6, 6, CLASS_MAM_B, "Nguyễn Gia Huy", "Bơ", date(2021, 2, 18), "male", "Không có", None),
     (7, 7, CLASS_MAM_B, "Hoàng Bảo Ngọc", "Bông", date(2021, 4, 22), "female", "Dị ứng phấn hoa", "Hạn chế tiếp xúc khu vực bồn hoa nhiều phấn"),
     (8, 8, CLASS_MAM_B, "Bùi Khánh Linh", "Sushi", date(2021, 6, 30), "female", "Không dung nạp lactose", "Uống sữa không lactose vào bữa xế"),
@@ -300,7 +361,7 @@ CHILD_SPECS: list[tuple[int, int, uuid.UUID, str, str, date, str, str, str | Non
     (22, 22, CLASS_MAM_B, "Vương Quốc Anh", "Leo", date(2021, 11, 19), "male", "Không có", None),
     (23, 23, CLASS_MAM_B, "Lương Thảo My", "Mina", date(2021, 1, 14), "female", "Dị ứng kiwi", None),
     (24, 24, CLASS_MAM_B, "Kiều Hoàng Bách", "Bắp Cải", date(2021, 12, 12), "male", "Không có", None),
-    # --- Lop Choi A (12 be) ---
+    # --- Lop Choi A (12 be goc) ---
     (25, 1, CLASS_CHOI_A, "Trần Gia Hân", "Hân Hân", date(2020, 2, 10), "female", "Không có", "Chị gái của bé Trần Gia Bảo (Mầm A)"),
     (26, 4, CLASS_CHOI_A, "Đặng Minh Quân", "Gấu", date(2020, 4, 15), "male", "Không có", "Anh trai của bé Vũ Thùy Chi (Mầm A)"),
     (27, 25, CLASS_CHOI_A, "Nguyễn Bảo Châu", "Bông Gòn", date(2020, 6, 5), "female", "Dị ứng hải sản có vỏ", None),
@@ -313,7 +374,7 @@ CHILD_SPECS: list[tuple[int, int, uuid.UUID, str, str, date, str, str, str | Non
     (34, 32, CLASS_CHOI_A, "Hoàng Anh Khoa", "Kaka", date(2020, 9, 28), "male", "Không có", None),
     (35, 33, CLASS_CHOI_A, "Đặng Khả Hân", "Mèo", date(2020, 11, 7), "female", "Dị ứng lông thú", None),
     (36, 34, CLASS_CHOI_A, "Ngô Đức Phúc", "Pooh", date(2020, 1, 30), "male", "Không có", None),
-    # --- Lop Choi B (12 be) ---
+    # --- Lop Choi B (12 be goc) ---
     (37, 2, CLASS_CHOI_B, "Lê Hoàng Phúc", "Cà Rốt", date(2020, 3, 14), "male", "Dị ứng đậu phộng", "Anh trai của bé Lê Ngọc Ánh (Mầm A)"),
     (38, 35, CLASS_CHOI_B, "Dương Bảo An", "Táo", date(2020, 5, 8), "female", "Không có", None),
     (39, 36, CLASS_CHOI_B, "Tô Minh Khôi", "Sumo", date(2020, 7, 22), "male", "Không có", None),
@@ -326,7 +387,7 @@ CHILD_SPECS: list[tuple[int, int, uuid.UUID, str, str, date, str, str, str | Non
     (46, 43, CLASS_CHOI_B, "Nghiêm Thảo Chi", "Mochi", date(2020, 10, 26), "female", "Không có", None),
     (47, 44, CLASS_CHOI_B, "Tăng Hoàng Nam", "Na", date(2020, 12, 15), "male", "Không có", None),
     (48, 45, CLASS_CHOI_B, "Quách Minh Ngọc", "Bống Bống", date(2020, 1, 20), "female", "Dị ứng thời tiết lạnh", None),
-    # --- Lop La A (12 be) ---
+    # --- Lop La A (12 be goc) ---
     (49, 3, CLASS_LA_A, "Phạm Thảo Nhi", "Cốm", date(2019, 3, 6), "female", "Dị ứng hải sản", "Chị gái của bé Phạm Minh Khang (Mầm A)"),
     (50, 6, CLASS_LA_A, "Nguyễn Khánh An", "An An", date(2019, 5, 11), "female", "Không có", "Chị gái của bé Nguyễn Gia Huy (Mầm B)"),
     (51, 46, CLASS_LA_A, "Chu Minh Hiếu", "Hiếu Béo", date(2019, 7, 19), "male", "Không có", None),
@@ -341,9 +402,139 @@ CHILD_SPECS: list[tuple[int, int, uuid.UUID, str, str, date, str, str, str | Non
     (60, 55, CLASS_LA_A, "Sầm Thảo Vy", "Mít Mật", date(2019, 1, 9), "female", "Không có", None),
 ]
 
+# Nguon sinh tu dong 180 be + 180 phu huynh mo rong (idx 61..240 & p_idx 56..235)
+_SURNAMES = [
+    "Nguyễn", "Trần", "Lê", "Phạm", "Hoàng", "Huỳnh", "Phan", "Vũ", "Võ", "Đặng",
+    "Bùi", "Đỗ", "Hồ", "Ngô", "Dương", "Lý", "Trương", "Đinh", "Đoàn", "Mai",
+    "Lâm", "Trịnh", "Tạ", "Châu", "Vương", "Lương", "Cao", "Hà", "Phùng", "Đào",
+]
+_MALE_GIVEN = [
+    "Minh Khôi", "Gia Huy", "Hoàng Nam", "Anh Tuấn", "Đức Minh", "Quốc Bảo",
+    "Bảo Long", "Thiên Phúc", "Đăng Khoa", "Tuấn Kiệt", "Hải Đăng", "Nhật Minh",
+    "Quang Vinh", "Trung Kiên", "Khánh Duy", "Gia Hưng", "Minh Trí", "Bảo An",
+    "Hữu Nghĩa", "Hoàng Quân", "Ngọc Sơn", "Thái Bình", "Phúc Lâm", "Việt Hoàng",
+]
+_FEMALE_GIVEN = [
+    "Ngọc Hân", "Bảo Ngọc", "Khánh Linh", "Thùy Dương", "Minh Anh", "Tuệ Nhi",
+    "Phương Thảo", "Gia Hân", "Hà Vy", "Bảo Trâm", "An Nhiên", "Thanh Trúc",
+    "Nhã Uyên", "Khả Hân", "Diệu Anh", "Tường Vy", "Thảo My", "Ngọc Diệp",
+    "Quỳnh Anh", "Yến Nhi", "Cát Tường", "Mộc Miên", "Hạ Vy", "Ái Linh",
+]
+_MALE_NICKNAMES = [
+    "Bắp", "Bin", "Bo", "Bơ", "Cà Phê", "Cáo", "Chíp", "Cò", "Cu Tí", "Đậu",
+    "Gạo", "Gấu", "Hổ", "Kem", "Ken", "Khoai", "Kẹo", "Leo", "Mít", "Milo",
+    "Mun", "Nấm", "Ốc", "Pin", "Pooh", "Sóc", "Sữa", "Tép", "Tít", "Tôm",
+]
+_FEMALE_NICKNAMES = [
+    "Bánh Bao", "Bí Ngô", "Bông", "Bống", "Bơ", "Cam", "Cherry", "Chip", "Cốm", "Cún",
+    "Dâu", "Đậu Đỏ", "Gạo", "Hạt Dẻ", "Kẹo", "Kiwi", "Lạc", "Mây", "Mèo", "Mina",
+    "Mít", "Mochi", "Na", "Nấm", "Nhím", "Sò", "Su", "Suri", "Thỏ", "Xoài",
+]
+_PARENT_MALE_GIVEN = [
+    "Văn Hùng", "Quốc Tuấn", "Minh Đức", "Hoàng Long", "Thanh Hải", "Anh Dũng",
+    "Đức Thắng", "Quang Huy", "Xuân Trường", "Ngọc Sơn", "Trung Hiếu", "Công Minh",
+]
+_PARENT_FEMALE_GIVEN = [
+    "Thị Lan", "Thu Hà", "Ngọc Mai", "Thanh Tâm", "Kim Anh", "Phương Linh",
+    "Bích Ngọc", "Minh Châu", "Thùy Trang", "Diệu Hương", "Tuyết Nhi", "Hồng Nhung",
+]
+_ALLERGY_PROFILES: list[tuple[str, str | None]] = [
+    ("Dị ứng tôm, hải sản có vỏ", "Thay thế món hải sản bằng thịt nạc hoặc cá đồng"),
+    ("Dị ứng đậu phộng", "Tránh tuyệt đối các món có lạc và dầu đậu phộng"),
+    ("Không dung nạp lactose", "Dùng sữa hạt hoặc sữa không lactose vào bữa xế"),
+    ("Dị ứng trứng gà", "Không dùng trứng trong khẩu phần bữa sáng và bữa xế"),
+    ("Dị ứng thời tiết giao mùa", "Nhắc bé giữ ấm cổ và uống nhiều nước ấm"),
+    ("Dị ứng sữa bò tươi", "Gia đình gửi sữa hạt riêng hàng ngày"),
+]
+
+
+def _generate_extra_families(
+    class_grades: dict[uuid.UUID, str],
+) -> tuple[list[tuple[int, str, str, str, str, str]], list[tuple[int, int, uuid.UUID, str, str, date, str, str, str | None]]]:
+    """Sinh deterministic 180 phu huynh (56..235) + 180 be (61..240) de du 20-25 be/lop."""
+    existing_per_class: dict[uuid.UUID, int] = {}
+    for _, _, cid, *_ in CHILD_SPECS:
+        existing_per_class[cid] = existing_per_class.get(cid, 0) + 1
+
+    grade_birth_year = {"Mầm": 2021, "Chồi": 2020, "Lá": 2019}
+    extra_parents: list[tuple[int, str, str, str, str, str]] = []
+    extra_children: list[tuple[int, int, uuid.UUID, str, str, date, str, str, str | None]] = []
+
+    p_idx = 55
+    c_idx = 60
+    class_order = [
+        CLASS_MAM_A,
+        CLASS_MAM_B,
+        CLASS_CHOI_A,
+        CLASS_CHOI_B,
+        CLASS_LA_A,
+        CLASS_MAM_C,
+        CLASS_CHOI_C,
+        CLASS_CHOI_D,
+        CLASS_LA_B,
+        CLASS_LA_C,
+    ]
+    for cid in class_order:
+        needed = CLASS_TARGET_SIZES[cid] - existing_per_class.get(cid, 0)
+        birth_year = grade_birth_year.get(class_grades[cid], 2021)
+        for slot in range(needed):
+            p_idx += 1
+            c_idx += 1
+            surname = _SURNAMES[(c_idx * 7 + slot * 3) % len(_SURNAMES)]
+            gender = "male" if (c_idx + slot) % 2 == 0 else "female"
+            if gender == "male":
+                c_given = _MALE_GIVEN[(c_idx * 5) % len(_MALE_GIVEN)]
+                nick_base = _MALE_NICKNAMES[(c_idx * 3) % len(_MALE_NICKNAMES)]
+            else:
+                c_given = _FEMALE_GIVEN[(c_idx * 5) % len(_FEMALE_GIVEN)]
+                nick_base = _FEMALE_NICKNAMES[(c_idx * 3) % len(_FEMALE_NICKNAMES)]
+
+            # Phan biet biet danh trung nhe de goi trong lop khong nham
+            nickname = nick_base if c_idx % 3 != 0 else f"{nick_base} Nhỏ"
+            month = ((c_idx * 5 + slot) % 12) + 1
+            day = ((c_idx * 7 + slot * 3) % 27) + 1
+            dob = date(birth_year, month, day)
+
+            if c_idx % 7 == 0:
+                allergies, care_notes = _ALLERGY_PROFILES[c_idx % len(_ALLERGY_PROFILES)]
+            else:
+                allergies, care_notes = "Không có", None
+
+            rel = "Bố" if p_idx % 2 == 1 else "Mẹ"
+            if rel == "Bố":
+                p_given = _PARENT_MALE_GIVEN[p_idx % len(_PARENT_MALE_GIVEN)]
+            else:
+                p_given = _PARENT_FEMALE_GIVEN[p_idx % len(_PARENT_FEMALE_GIVEN)]
+
+            extra_parents.append(
+                (
+                    p_idx,
+                    f"{surname} {p_given}",
+                    f"0912{p_idx:06d}",
+                    f"parent.demo{p_idx:03d}@gmail.com",
+                    rel,
+                    f"ph{p_idx:03d}",
+                )
+            )
+            extra_children.append(
+                (
+                    c_idx,
+                    p_idx,
+                    cid,
+                    f"{surname} {c_given}",
+                    nickname,
+                    dob,
+                    gender,
+                    allergies,
+                    care_notes,
+                )
+            )
+
+    return extra_parents, extra_children
+
 
 # ---------------------------------------------------------------------------
-# Thoi khoa bieu & Phong hoc (300 tiet = 5 lop x 5 ngay x 12 tiet)
+# Thoi khoa bieu & Phong hoc (600 tiet = 10 lop x 5 ngay x 12 tiet)
 # ---------------------------------------------------------------------------
 
 TIME_SLOT_SPECS: list[tuple[int, str, str, str]] = [
@@ -387,13 +578,19 @@ ROOM_SPECS: list[tuple[int, uuid.UUID | None, str, str, int, bool]] = [
     (10, None, "Vườn cổ tích & Khám phá", "OUTDOOR", 40, True),
     (11, None, "Nhà ăn & Bếp bán trú", "COMMON", 80, True),
     (12, None, "Phòng y tế", "COMMON", 10, True),
-    # 3 phong rieng cho 3 lop moi
+    # 3 phong rieng tu seed_demo v1
     (13, CLASS_CHOI_A, "Phòng học Chồi A", "CLASSROOM", 25, False),
     (14, CLASS_CHOI_B, "Phòng học Chồi B", "CLASSROOM", 25, False),
     (15, CLASS_LA_A, "Phòng học Lá A", "CLASSROOM", 25, False),
+    # 5 phong rieng cho 5 lop moi
+    (16, CLASS_MAM_C, "Phòng học Mầm C", "CLASSROOM", 25, False),
+    (17, CLASS_CHOI_C, "Phòng học Chồi C", "CLASSROOM", 25, False),
+    (18, CLASS_CHOI_D, "Phòng học Chồi D", "CLASSROOM", 25, False),
+    (19, CLASS_LA_B, "Phòng học Lá B", "CLASSROOM", 25, False),
+    (20, CLASS_LA_C, "Phòng học Lá C", "CLASSROOM", 25, False),
 ]
 
-# Slot 3 (8h10 - 8h40) cua 5 lop tu Thu 2..Thu 6 — dam bao khong trung phong chuc nang!
+# Slot 3 (8h10 - 8h40) cua 10 lop tu Thu 2..Thu 6 — dam bao khong trung phong chuc nang!
 SLOT3_CURRICULUM: dict[tuple[uuid.UUID, int], tuple[uuid.UUID, str, str, str]] = {
     # Mam A (giu nguyen y het backend/seed.sql)
     (CLASS_MAM_A, 2): (SUBJ_VIE, "Hoạt động có chủ đích", "Giáo viên tổ chức giờ học rèn luyện kỹ năng Tiếng Việt cho trẻ theo kế hoạch chương trình giáo dục độ tuổi", "Phòng học Mầm A"),
@@ -425,11 +622,50 @@ SLOT3_CURRICULUM: dict[tuple[uuid.UUID, int], tuple[uuid.UUID, str, str, str]] =
     (CLASS_LA_A, 4): (SUBJ_SKI, "Hoạt động có chủ đích (Kỹ năng)", "Kỹ năng phòng tránh nguy hiểm và gọi người lớn khi cần trợ giúp", "Phòng học Lá A"),
     (CLASS_LA_A, 5): (SUBJ_VIE, "Hoạt động có chủ đích (Tiếng Việt)", "Tập tô nét cơ bản và kể lại câu chuyện đã nghe", "Phòng học Lá A"),
     (CLASS_LA_A, 6): (SUBJ_ART, "Hoạt động có chủ đích (Mỹ thuật)", "Xé dán phong cảnh quê hương và pha màu nước", "Phòng Mỹ thuật & Tạo hình"),
+    # Mam C (phong hoc Mam C + Tin hoc Thu 2)
+    (CLASS_MAM_C, 2): (SUBJ_PLAY, "Hoạt động có chủ đích (Khám phá số)", "Trò chơi tương tác nhận biết màu sắc và hình khối trên màn hình lớn", "Phòng Tin học / Đa phương tiện"),
+    (CLASS_MAM_C, 3): (SUBJ_VIE, "Hoạt động có chủ đích (Tiếng Việt)", "Nghe kể chuyện Chú Gà Trống và tập phát âm tròn vành rõ chữ", "Phòng học Mầm C"),
+    (CLASS_MAM_C, 4): (SUBJ_SKI, "Hoạt động có chủ đích (Kỹ năng)", "Tập tự xúc ăn gọn gàng và cất khăn lau mặt đúng chỗ", "Phòng học Mầm C"),
+    (CLASS_MAM_C, 5): (SUBJ_ART, "Hoạt động có chủ đích (Tạo hình)", "Xếp dán hoa nhiều màu và nặn quả tròn đơn giản", "Phòng học Mầm C"),
+    (CLASS_MAM_C, 6): (SUBJ_MUS, "Hoạt động có chủ đích (Âm nhạc)", "Hát múa theo nhịp bài Cháu Yêu Bà và gõ phách gỗ", "Phòng Âm nhạc & Vận động"),
+    # Choi C (phong hoc Choi C + The chat Thu 3 + Tin hoc Thu 4)
+    (CLASS_CHOI_C, 2): (SUBJ_VIE, "Hoạt động có chủ đích (Tiếng Việt)", "Đọc thơ về gia đình và mở rộng vốn từ miêu tả", "Phòng học Chồi C"),
+    (CLASS_CHOI_C, 3): (SUBJ_PHY, "Hoạt động có chủ đích (Thể chất)", "Trò chơi vượt chướng ngại vật và chuyền bóng theo hàng", "Phòng Thể chất & Đa năng"),
+    (CLASS_CHOI_C, 4): (SUBJ_PLAY, "Hoạt động có chủ đích (Khám phá)", "Xem phim khoa học thiếu nhi về thế giới động vật", "Phòng Tin học / Đa phương tiện"),
+    (CLASS_CHOI_C, 5): (SUBJ_SKI, "Hoạt động có chủ đích (Kỹ năng)", "Thực hành kỹ năng giao tiếp lễ phép và nói lời cảm ơn", "Phòng học Chồi C"),
+    (CLASS_CHOI_C, 6): (SUBJ_ART, "Hoạt động có chủ đích (Mỹ thuật)", "Vẽ tranh chủ đề ngôi trường mầm non yêu dấu", "Phòng học Chồi C"),
+    # Choi D (phong hoc Choi D + Tin hoc Thu 3 + The chat Thu 5)
+    (CLASS_CHOI_D, 2): (SUBJ_SKI, "Hoạt động có chủ đích (Kỹ năng)", "Tập xếp đồ dùng học tập gọn gàng và hợp tác nhóm", "Phòng học Chồi D"),
+    (CLASS_CHOI_D, 3): (SUBJ_PLAY, "Hoạt động có chủ đích (Khám phá)", "Ghép hình logic và phân loại sự vật trên bảng tương tác", "Phòng Tin học / Đa phương tiện"),
+    (CLASS_CHOI_D, 4): (SUBJ_VIE, "Hoạt động có chủ đích (Tiếng Việt)", "Nhận diện chữ cái E, Ê và kể lại câu chuyện theo tranh", "Phòng học Chồi D"),
+    (CLASS_CHOI_D, 5): (SUBJ_PHY, "Hoạt động có chủ đích (Thể chất)", "Bật nhảy liên tục qua 5 vòng và giữ thăng bằng", "Phòng Thể chất & Đa năng"),
+    (CLASS_CHOI_D, 6): (SUBJ_VIE, "Hoạt động có chủ đích (Tiếng Việt)", "Đọc đồng dao vui và phân biệt âm đầu gần giống nhau", "Phòng học Chồi D"),
+    # La B (phong hoc La B + Tin hoc Thu 5)
+    (CLASS_LA_B, 2): (SUBJ_VIE, "Hoạt động có chủ đích (Tiếng Việt)", "Tập ghép vần đơn giản và nhận diện bảng chữ cái Tiếng Việt", "Phòng học Lá B"),
+    (CLASS_LA_B, 3): (SUBJ_SKI, "Hoạt động có chủ đích (Kỹ năng)", "Kỹ năng tự phục vụ và chuẩn bị tâm thế vào lớp 1", "Phòng học Lá B"),
+    (CLASS_LA_B, 4): (SUBJ_ART, "Hoạt động có chủ đích (Tạo hình)", "Cắt dán mô hình đồng hồ và tô màu sáng tạo", "Phòng học Lá B"),
+    (CLASS_LA_B, 5): (SUBJ_PLAY, "Hoạt động có chủ đích (Toán - Tin)", "Làm quen phép đếm trong phạm vi 20 qua trò chơi tương tác", "Phòng Tin học / Đa phương tiện"),
+    (CLASS_LA_B, 6): (SUBJ_VIE, "Hoạt động có chủ đích (Tiếng Việt)", "Tập tô nét thanh nét đậm và kể chuyện sáng tạo", "Phòng học Lá B"),
+    # La C (phong hoc La C + Tin hoc Thu 6)
+    (CLASS_LA_C, 2): (SUBJ_ART, "Hoạt động có chủ đích (Tạo hình)", "Vẽ tranh phong cảnh thiên nhiên bốn mùa", "Phòng học Lá C"),
+    (CLASS_LA_C, 3): (SUBJ_VIE, "Hoạt động có chủ đích (Tiếng Việt)", "Đọc diễn cảm bài thơ ngắn và nhận biết dấu thanh", "Phòng học Lá C"),
+    (CLASS_LA_C, 4): (SUBJ_SKI, "Hoạt động có chủ đích (Kỹ năng)", "Kỹ năng xử lý tình huống khi đi lạc và nhớ số điện thoại bố mẹ", "Phòng học Lá C"),
+    (CLASS_LA_C, 5): (SUBJ_VIE, "Hoạt động có chủ đích (Tiếng Việt)", "Hoàn thành bài tập nối chữ cái với hình ảnh tương ứng", "Phòng học Lá C"),
+    (CLASS_LA_C, 6): (SUBJ_PLAY, "Hoạt động có chủ đích (Khám phá)", "Trò chơi tư duy logic và quan sát thế giới tự nhiên", "Phòng Tin học / Đa phương tiện"),
+}
+
+# Phan bo phong chuc nang o Slot 5 (09:00-09:45) cho 5 lop moi (cac lop cu dung phong rieng)
+_SLOT5_FUNCTIONAL_OVERRIDES: dict[tuple[uuid.UUID, int], tuple[uuid.UUID, str, str, str]] = {
+    (CLASS_MAM_C, 3): (SUBJ_ART, "Hoạt động tạo hình", "Nặn đất màu và vẽ nét cơ bản tại phòng Mỹ thuật", "Phòng Mỹ thuật & Tạo hình"),
+    (CLASS_CHOI_C, 2): (SUBJ_MUS, "Cảm thụ âm nhạc", "Vận động theo nhịp điệu bài hát thiếu nhi", "Phòng Âm nhạc & Vận động"),
+    (CLASS_CHOI_D, 4): (SUBJ_PHY, "Vận động cơ bản", "Trò chơi vận động phối hợp tay mắt", "Phòng Thể chất & Đa năng"),
+    (CLASS_LA_B, 5): (SUBJ_ART, "Hoạt động tạo hình", "Sáng tạo tranh xé dán từ giấy màu", "Phòng Mỹ thuật & Tạo hình"),
+    (CLASS_LA_C, 4): (SUBJ_MUS, "Cảm thụ âm nhạc", "Hát tập thể và làm quen nhạc cụ gõ", "Phòng Âm nhạc & Vận động"),
 }
 
 
 # ---------------------------------------------------------------------------
-# Data container & Builder
+# Data container & Calendar Helpers
 # ---------------------------------------------------------------------------
 
 
@@ -446,6 +682,9 @@ class SeedDataset:
     subjects: list[Subject]
     rooms: list[Room]
     class_schedules: list[ClassSchedule]
+    voice_recording_sessions: list[VoiceRecordingSession]
+    voice_records: list[VoiceRecord]
+    class_broadcast_reports: list[ClassBroadcastReport]
     daily_reports: list[DailyReport]
     activity_entries: list[ActivityEntry]
     report_responses: list[ReportResponse]
@@ -458,25 +697,55 @@ class SeedDataset:
     bug_report_histories: list[BugReportHistory]
 
 
+def _school_days(start_date: date, end_date: date) -> list[date]:
+    """Tra ve danh sach cac ngay di hoc (Thu 2..Thu 6, tru Quoc khanh 02/09)."""
+    days: list[date] = []
+    cur = start_date
+    while cur <= end_date:
+        if cur.weekday() < 5 and not (cur.month == 9 and cur.day == 2):
+            days.append(cur)
+        cur += timedelta(days=1)
+    return days
+
+
+# ---------------------------------------------------------------------------
+# Builders
+# ---------------------------------------------------------------------------
+
+
 def _build_schedules(now: datetime) -> list[ClassSchedule]:
-    """Xay dung 300 tiet TKB tuong minh cho 5 lop (Thu 2..Thu 6, 12 tiet/ngay)."""
+    """Xay dung 600 tiet TKB tuong minh cho 10 lop (Thu 2..Thu 6, 12 tiet/ngay)."""
     class_meta = [
         (CLASS_MAM_A, "fa000000", TEACHER_MAI, "Phòng học Mầm A"),
         (CLASS_MAM_B, "fb000000", TEACHER_LAN, "Phòng học Mầm B"),
         (CLASS_CHOI_A, "fc000000", TEACHER_HUONG, "Phòng học Chồi A"),
         (CLASS_CHOI_B, "fd000000", TEACHER_THAO, "Phòng học Chồi B"),
         (CLASS_LA_A, "fe000000", TEACHER_NGOC, "Phòng học Lá A"),
+        (CLASS_MAM_C, "f1000000", TEACHER_PHUONG, "Phòng học Mầm C"),
+        (CLASS_CHOI_C, "f2000000", TEACHER_TRANG, "Phòng học Chồi C"),
+        (CLASS_CHOI_D, "f3000000", TEACHER_LINH, "Phòng học Chồi D"),
+        (CLASS_LA_B, "f4000000", TEACHER_HA, "Phòng học Lá B"),
+        (CLASS_LA_C, "f5000000", TEACHER_VY, "Phòng học Lá C"),
     ]
     schedules: list[ClassSchedule] = []
     for class_id, uuid_prefix, teacher_id, home_room in class_meta:
         for day in range(2, 7):
             s3_subj, s3_act, s3_content, s3_room = SLOT3_CURRICULUM[(class_id, day)]
+            s5_override = _SLOT5_FUNCTIONAL_OVERRIDES.get((class_id, day))
+            if s5_override:
+                s5_subj, s5_act, s5_content, s5_room = s5_override
+            else:
+                s5_subj = SUBJ_PLAY
+                s5_act = "Hoạt động vui chơi"
+                s5_content = "Giáo viên tổ chức cho trẻ hoạt động vui chơi theo kế hoạch"
+                s5_room = home_room
+
             day_rows: list[tuple[int, uuid.UUID, str, str, str]] = [
                 (1, SUBJ_REC, "Đón trẻ", "Cô quản trẻ chơi tự do. Cô trao đổi với phụ huynh những thông tin cần thiết", home_room),
                 (2, SUBJ_PHY, "Tập thể dục - Ăn sáng", "7h30 Thể dục buổi sáng. 7h40 Ăn sáng", "Sân trường"),
                 (3, s3_subj, s3_act, s3_content, s3_room),
                 (4, SUBJ_MEAL, "Ăn giữa giờ - Vệ sinh", "Trẻ uống nước trái cây hoặc ăn nhẹ giữa giờ. Trẻ đi vệ sinh", home_room),
-                (5, SUBJ_PLAY, "Hoạt động vui chơi", "Giáo viên tổ chức cho trẻ hoạt động vui chơi theo kế hoạch", home_room),
+                (5, s5_subj, s5_act, s5_content, s5_room),
                 (6, SUBJ_PLAY, "Hoạt động ngoài trời", "Vận động phát triển thể chất, trò chơi dân gian. Quan sát các hiện tượng tự nhiên và thiên nhiên", "Sân cỏ"),
                 (7, SUBJ_MEAL, "Ăn trưa", "Trẻ vệ sinh, rửa tay và ăn cơm trưa", home_room),
                 (8, SUBJ_SLEEP, "Ngủ trưa", "Trẻ vệ sinh cá nhân, thay đồ và ngủ trưa", home_room),
@@ -505,15 +774,655 @@ def _build_schedules(now: datetime) -> list[ClassSchedule]:
     return schedules
 
 
-def _build_reports_and_responses(
+def _build_leave_requests(
+    start_date: date,
     today: date,
     now: datetime,
+    children: list[Child],
+    child_by_idx: dict[int, Child],
+    class_teacher_user: dict[uuid.UUID, uuid.UUID],
+    school_days: list[date],
+    protected_present_keys: set[tuple[uuid.UUID, date]] | None = None,
+) -> tuple[list[LeaveRequest], dict[tuple[uuid.UUID, date], LeaveRequest]]:
+    """Xay dung 16 don goc + lich su don xin nghi / di tre xuyen suot tu start_date den today."""
+    # (idx, child_idx, ltype, from_off, to_off, eta, status, reason, after_cutoff, reviewer_uid, reject_reason)
+    specs: list[tuple[int, int, LeaveType, int, int, time | None, LeaveStatus, str, bool, uuid.UUID | None, str | None]] = [
+        # --- 2 DON PENDING HOM NAY CHO LOP MAM A (MOI CHO KICH BAN LIVE) ---
+        (1, 2, LeaveType.SINGLE_DAY, 0, 0, None, LeaveStatus.PENDING, "Bé Bống sáng nay hơi mệt, gia đình xin cho bé nghỉ 1 ngày đi khám tổng quát.", False, None, None),
+        (2, 3, LeaveType.LATE, 0, 0, time(8, 30), LeaveStatus.PENDING, "Sáng nay ba đưa Khang đi lấy kết quả xét nghiệm dị ứng, 8h30 đến lớp ạ.", False, None, None),
+        # --- Cac don da duyet / tu choi / huy & don lop khac ---
+        (3, 14, LeaveType.SINGLE_DAY, -3, -3, None, LeaveStatus.APPROVED, "Xin cho bé Mây nghỉ đi khám răng định kỳ.", False, USER_MAI, None),
+        (4, 15, LeaveType.LATE, -2, -2, time(8, 30), LeaveStatus.APPROVED, "Đoạn đường Nguyễn Văn Cừ kẹt xe, xin đến muộn 8h30.", True, USER_MAI, None),
+        (5, 1, LeaveType.SINGLE_DAY, -5, -5, None, LeaveStatus.CANCELLED, "Gia đình đổi kế hoạch về quê nên hủy đơn, bé vẫn đi học bình thường.", False, None, None),
+        (6, 4, LeaveType.MULTI_DAY, -10, -9, None, LeaveStatus.APPROVED, "Bé Thỏ về quê nội thăm ông bà 2 ngày.", False, USER_MAI, None),
+        (7, 13, LeaveType.SINGLE_DAY, -7, -7, None, LeaveStatus.REJECTED, "Xin nghỉ buổi chiều đi chơi sớm nhưng gửi nhầm cả ngày.", True, USER_MAI, "Phụ huynh gửi nhầm ngày, đã trao đổi trực tiếp qua điện thoại."),
+        (8, 24, LeaveType.SINGLE_DAY, 0, 0, None, LeaveStatus.APPROVED, "Gia đình có việc bận xin cho Bắp Cải nghỉ hôm nay.", False, USER_LAN, None),
+        (9, 9, LeaveType.LATE, 0, 0, time(8, 15), LeaveStatus.APPROVED, "Bé Sóc đi đo mắt buổi sáng, 8h15 vào lớp.", False, USER_LAN, None),
+        (10, 20, LeaveType.MULTI_DAY, -2, -1, None, LeaveStatus.APPROVED, "Bé Tôm nghỉ cùng gia đình 2 ngày.", False, USER_LAN, None),
+        (11, 33, LeaveType.SINGLE_DAY, 0, 0, None, LeaveStatus.APPROVED, "Bé Linh Đan xin nghỉ dự tiệc gia đình.", False, USER_HUONG, None),
+        (12, 36, LeaveType.LATE, 0, 0, time(8, 20), LeaveStatus.APPROVED, "Ba kẹt họp sáng, đưa bé Pooh đến muộn 8h20.", True, USER_HUONG, None),
+        (13, 48, LeaveType.SINGLE_DAY, 0, 0, None, LeaveStatus.APPROVED, "Bé Bống Bống ho nhẹ, nghỉ ở nhà theo dõi.", False, USER_THAO, None),
+        (14, 58, LeaveType.LATE, 0, 0, time(8, 10), LeaveStatus.APPROVED, "Trời mưa lớn, mẹ đưa bé Sò đến muộn 10 phút.", False, USER_NGOC, None),
+        (15, 60, LeaveType.MULTI_DAY, 0, 1, None, LeaveStatus.APPROVED, "Bé Mít Mật nghỉ phép 2 ngày đi du lịch cùng gia đình.", False, USER_NGOC, None),
+        (16, 11, LeaveType.SINGLE_DAY, 1, 1, None, LeaveStatus.PENDING, "Xin phép cho bé Sóc Nâu nghỉ ngày mai để tiêm vắc-xin cúm.", False, None, None),
+    ]
+
+    requests: list[LeaveRequest] = []
+    occupied_dates: set[tuple[uuid.UUID, date]] = set()
+    approved_by_child_date: dict[tuple[uuid.UUID, date], LeaveRequest] = {}
+
+    def _register_leave(lr: LeaveRequest) -> None:
+        requests.append(lr)
+        cur = lr.from_date
+        while cur <= lr.to_date:
+            occupied_dates.add((lr.child_id, cur))
+            if lr.status == LeaveStatus.APPROVED:
+                approved_by_child_date[(lr.child_id, cur)] = lr
+            cur += timedelta(days=1)
+
+    for idx, c_idx, ltype, from_off, to_off, eta, status, reason, after_cutoff, reviewer_uid, rej_reason in specs:
+        child = child_by_idx[c_idx]
+        assert child.parent_id is not None and child.class_id is not None
+        f_date = today + timedelta(days=from_off)
+        t_date = today + timedelta(days=to_off)
+        base_dt = now + timedelta(days=min(0, from_off))
+        action_dt = base_dt + timedelta(minutes=25) if reviewer_uid is not None else None
+        lr = LeaveRequest(
+            leave_id=_leave_id(idx),
+            child_id=child.child_id,
+            parent_id=child.parent_id,
+            class_id=child.class_id,
+            type=ltype,
+            from_date=f_date,
+            to_date=t_date,
+            expected_arrival_time=eta,
+            meal_warning_acknowledged=True,
+            reason=reason,
+            contact_phone=f"0912{c_idx:06d}" if c_idx <= 55 else "0912000001",
+            submitted_after_cutoff=after_cutoff,
+            status=status,
+            approved_by=reviewer_uid,
+            reject_reason=rej_reason,
+            action_at=action_dt,
+            created_at=base_dt,
+            updated_at=action_dt or base_dt,
+        )
+        _register_leave(lr)
+
+    # Bo sung don lich su tu start_date den today - 1 cho toan bo 240 be
+    single_reasons = [
+        "Bé hơi sốt nhẹ từ tối qua, gia đình xin cho bé nghỉ theo dõi tại nhà.",
+        "Gia đình có việc hiếu hỉ ở quê, xin phép cho bé nghỉ 1 ngày.",
+        "Bé có lịch khám răng định kỳ buổi sáng cùng mẹ.",
+        "Bé ho nhẹ và sổ mũi, bố mẹ xin cho bé nghỉ ngơi thêm.",
+        "Gia đình đưa bé đi tiêm chủng nhắc lại theo lịch hẹn.",
+    ]
+    multi_reasons = [
+        "Gia đình có chuyến du lịch cùng ông bà, xin cho bé nghỉ 2 ngày.",
+        "Bé về quê nội thăm gia đình cuối tuần kéo dài.",
+        "Bé bị cảm cúm nhẹ, bác sĩ khuyên nghỉ ngơi 2 ngày tại nhà.",
+    ]
+    late_reasons = [
+        "Buổi sáng trời mưa lớn và kẹt xe, gia đình đưa bé đến muộn.",
+        "Bé đi xét nghiệm máu định kỳ buổi sáng, 8h30 vào lớp.",
+        "Bố bận họp đột xuất sáng nay nên đưa bé tới lớp muộn hơn thường lệ.",
+    ]
+
+    lr_idx = len(specs)
+    past_days = [d for d in school_days if start_date <= d < today]
+    total_children = len(children)
+
+    for day_idx, d in enumerate(past_days):
+        # Khoang 3 don moi ngay hoc (~210 don trong 3 thang)
+        for slot in range(3):
+            c_pos = (day_idx * 17 + slot * 79) % total_children
+            child = children[c_pos]
+            assert child.parent_id is not None and child.class_id is not None
+
+            # Tranh vung da co don handcrafted
+            if (child.child_id, d) in occupied_dates:
+                continue
+
+            mod = (day_idx + slot * 3) % 10
+            protected = protected_present_keys or set()
+            if mod < 5:
+                if (child.child_id, d) in protected:
+                    continue
+                ltype = LeaveType.SINGLE_DAY
+                t_date = d
+                eta = None
+                reason = single_reasons[(day_idx + slot) % len(single_reasons)]
+            elif mod < 7 and day_idx + 1 < len(past_days):
+                if (child.child_id, d) in protected:
+                    continue
+                next_d = past_days[day_idx + 1]
+                if (
+                    (next_d - d).days <= 3
+                    and (child.child_id, next_d) not in occupied_dates
+                    and (child.child_id, next_d) not in protected
+                ):
+                    ltype = LeaveType.MULTI_DAY
+                    t_date = next_d
+                    eta = None
+                    reason = multi_reasons[(day_idx + slot) % len(multi_reasons)]
+                else:
+                    ltype = LeaveType.SINGLE_DAY
+                    t_date = d
+                    eta = None
+                    reason = single_reasons[(day_idx + slot) % len(single_reasons)]
+            else:
+                ltype = LeaveType.LATE
+                t_date = d
+                eta = time(8, 15 + ((day_idx + slot) % 3) * 10)
+                reason = late_reasons[(day_idx + slot) % len(late_reasons)]
+
+            st_mod = (day_idx * 7 + slot * 5) % 20
+            if st_mod < 16:
+                status = LeaveStatus.APPROVED
+                reviewer_uid = class_teacher_user[child.class_id]
+                rej_reason = None
+            elif st_mod < 18:
+                status = LeaveStatus.CANCELLED
+                reviewer_uid = None
+                rej_reason = None
+            else:
+                status = LeaveStatus.REJECTED
+                reviewer_uid = class_teacher_user[child.class_id]
+                rej_reason = "Phụ huynh liên hệ lại báo bé vẫn đi học bình thường."
+
+            lr_idx += 1
+            days_diff = (today - d).days
+            created_dt = (now - timedelta(days=days_diff)).replace(hour=6, minute=50, second=0, microsecond=0)
+            action_dt = created_dt + timedelta(minutes=25) if reviewer_uid is not None else None
+            lr = LeaveRequest(
+                leave_id=_leave_id(lr_idx),
+                child_id=child.child_id,
+                parent_id=child.parent_id,
+                class_id=child.class_id,
+                type=ltype,
+                from_date=d,
+                to_date=t_date,
+                expected_arrival_time=eta,
+                meal_warning_acknowledged=True,
+                reason=reason,
+                contact_phone=None,
+                submitted_after_cutoff=(day_idx + slot) % 6 == 0,
+                status=status,
+                approved_by=reviewer_uid,
+                reject_reason=rej_reason,
+                action_at=action_dt,
+                created_at=created_dt,
+                updated_at=action_dt or created_dt,
+            )
+            _register_leave(lr)
+
+    return requests, approved_by_child_date
+
+
+def _build_attendance(
+    start_date: date,
+    today: date,
+    now: datetime,
+    children: list[Child],
     child_by_idx: dict[int, Child],
     class_teacher: dict[uuid.UUID, uuid.UUID],
+    approved_leave_by_child_date: dict[tuple[uuid.UUID, date], LeaveRequest],
+    school_days: list[date],
+    protected_present_keys: set[tuple[uuid.UUID, date]] | None = None,
+) -> tuple[list[AttendanceRecord], set[tuple[uuid.UUID, date]]]:
+    """Xay dung 96 ban ghi goc + diem danh xuyen suot tu start_date den today."""
+    records: list[AttendanceRecord] = []
+    seen_att: set[tuple[uuid.UUID, date]] = set()
+    absent_keys: set[tuple[uuid.UUID, date]] = set()
+    att_idx = 0
+
+    def _append_record(
+        child: Child,
+        rec_date: date,
+        status: AttendanceStatus,
+        check_in: time | None = None,
+        eta: time | None = None,
+        note: str | None = None,
+        source_leave_id: uuid.UUID | None = None,
+    ) -> None:
+        nonlocal att_idx
+        att_idx += 1
+        assert child.class_id is not None
+        days_diff = (today - rec_date).days
+        base_dt = (now - timedelta(days=days_diff)).replace(hour=7, minute=45, second=0, microsecond=0)
+        records.append(
+            AttendanceRecord(
+                record_id=_attendance_id(att_idx),
+                child_id=child.child_id,
+                class_id=child.class_id,
+                date=rec_date,
+                status=status,
+                check_in_time=check_in,
+                expected_arrival_time=eta,
+                note=note,
+                teacher_id=class_teacher[child.class_id],
+                source_leave_id=source_leave_id,
+                created_at=base_dt,
+                updated_at=base_dt,
+            )
+        )
+        seen_att.add((child.child_id, rec_date))
+        if status in (AttendanceStatus.ABSENT, AttendanceStatus.EXCUSED_ABSENT):
+            absent_keys.add((child.child_id, rec_date))
+
+    def _add_handcrafted(
+        child_idx: int,
+        days_ago: int,
+        status: AttendanceStatus,
+        check_in: time | None = None,
+        eta: time | None = None,
+        note: str | None = None,
+    ) -> None:
+        child = child_by_idx[child_idx]
+        rec_date = today - timedelta(days=days_ago)
+        matched_leave = approved_leave_by_child_date.get((child.child_id, rec_date))
+        _append_record(
+            child=child,
+            rec_date=rec_date,
+            status=status,
+            check_in=check_in,
+            eta=eta,
+            note=note,
+            source_leave_id=matched_leave.leave_id if matched_leave else None,
+        )
+
+    # --- 96 ban ghi goc tu seed_demo v1 ---
+    # Mam A: T-3, T-2, T-1 (12 be goc x 3 ngay = 36 dong); hom nay Mam A 0 dong!
+    mam_a_indices = [1, 2, 3, 4, 5, 11, 12, 13, 14, 15, 16, 17]
+    for days_ago in (3, 2, 1):
+        for c_idx in mam_a_indices:
+            if days_ago == 3 and c_idx == 14:
+                _add_handcrafted(c_idx, days_ago, AttendanceStatus.EXCUSED_ABSENT, note="Phụ huynh xin nghỉ đi khám răng")
+            elif days_ago == 2 and c_idx == 15:
+                _add_handcrafted(c_idx, days_ago, AttendanceStatus.LATE, check_in=time(8, 25), eta=time(8, 30), note="Kẹt xe buổi sáng")
+            elif days_ago == 1 and c_idx == 17:
+                _add_handcrafted(c_idx, days_ago, AttendanceStatus.ABSENT, note="Nghỉ chưa rõ lý do, cô đã gọi điện hỏi thăm")
+            else:
+                _add_handcrafted(c_idx, days_ago, AttendanceStatus.PRESENT, check_in=time(7, 35))
+
+    # Mam B: T-1 (12 dong) + T-0 (12 dong)
+    mam_b_indices = [6, 7, 8, 9, 10, 18, 19, 20, 21, 22, 23, 24]
+    for c_idx in mam_b_indices:
+        if c_idx == 20:
+            _add_handcrafted(c_idx, 1, AttendanceStatus.EXCUSED_ABSENT, note="Nghỉ về quê cùng gia đình")
+        else:
+            _add_handcrafted(c_idx, 1, AttendanceStatus.PRESENT, check_in=time(7, 40))
+
+    for c_idx in mam_b_indices:
+        if c_idx == 9:
+            _add_handcrafted(c_idx, 0, AttendanceStatus.LATE, check_in=time(8, 15), eta=time(8, 15), note="Ba đưa đi khám mắt buổi sáng")
+        elif c_idx == 24:
+            _add_handcrafted(c_idx, 0, AttendanceStatus.EXCUSED_ABSENT, note="Xin nghỉ phép 1 ngày")
+        else:
+            _add_handcrafted(c_idx, 0, AttendanceStatus.PRESENT, check_in=time(7, 30))
+
+    # Choi A: T-0 (12 be goc)
+    for c_idx in range(25, 37):
+        if c_idx == 33:
+            _add_handcrafted(c_idx, 0, AttendanceStatus.EXCUSED_ABSENT, note="Xin nghỉ đi đám cưới người thân")
+        elif c_idx == 36:
+            _add_handcrafted(c_idx, 0, AttendanceStatus.LATE, check_in=time(8, 20), eta=time(8, 20), note="Đến muộn có báo trước")
+        else:
+            _add_handcrafted(c_idx, 0, AttendanceStatus.PRESENT, check_in=time(7, 35))
+
+    # Choi B: T-0 (12 be goc)
+    for c_idx in range(37, 49):
+        if c_idx == 47:
+            _add_handcrafted(c_idx, 0, AttendanceStatus.ABSENT, note="Chưa thấy phụ huynh đưa trẻ đến lớp")
+        elif c_idx == 48:
+            _add_handcrafted(c_idx, 0, AttendanceStatus.EXCUSED_ABSENT, note="Xin nghỉ ho nhẹ")
+        else:
+            _add_handcrafted(c_idx, 0, AttendanceStatus.PRESENT, check_in=time(7, 40))
+
+    # La A: T-0 (12 be goc)
+    for c_idx in range(49, 61):
+        if c_idx == 58:
+            _add_handcrafted(c_idx, 0, AttendanceStatus.LATE, check_in=time(8, 10), eta=time(8, 10), note="Đến muộn 10 phút")
+        elif c_idx == 60:
+            _add_handcrafted(c_idx, 0, AttendanceStatus.EXCUSED_ABSENT, note="Nghỉ phép 2 ngày")
+        else:
+            _add_handcrafted(c_idx, 0, AttendanceStatus.PRESENT, check_in=time(7, 30))
+
+    # --- Bo sung diem danh xuyen suot tu start_date den today cho toan bo 240 be ---
+    class_idx_map = {cid: idx for idx, cid in enumerate(CLASS_TARGET_SIZES.keys())}
+    weekday_base_abs = {0: 5, 1: 2, 2: 2, 3: 3, 4: 6}  # Mon=5%, Tue/Wed=2%, Thu=3%, Fri=6%
+    flu_wave_days = {14, 15, 16, 33, 34, 35, 51, 52, 53, 66, 67}
+    protected = protected_present_keys or set()
+
+    for day_idx, d in enumerate(school_days):
+        if d < start_date or d > today:
+            continue
+
+        daily_base = weekday_base_abs.get(d.weekday(), 3)
+        if day_idx % 9 == 4:
+            daily_base += 4  # Ngay mua lon
+        if day_idx in flu_wave_days:
+            daily_base += 8  # Dot cam cum nhe theo mua
+        elif day_idx % 7 == 1:
+            daily_base = max(0, daily_base - 2)  # Ngay di hoc day du
+
+        for c_pos, child in enumerate(children):
+            if (child.child_id, d) in seen_att:
+                continue
+            # Giu nguyen kich ban live demo: Mam A hom nay chua diem danh
+            if d == today and child.class_id == CLASS_MAM_A:
+                continue
+
+            matched_leave = approved_leave_by_child_date.get((child.child_id, d))
+            if matched_leave is not None:
+                if matched_leave.type == LeaveType.LATE:
+                    eta = matched_leave.expected_arrival_time or time(8, 20)
+                    _append_record(
+                        child, d, AttendanceStatus.LATE,
+                        check_in=eta, eta=eta,
+                        note="Đến muộn có đơn xin phép",
+                        source_leave_id=matched_leave.leave_id,
+                    )
+                else:
+                    _append_record(
+                        child, d, AttendanceStatus.EXCUSED_ABSENT,
+                        note="Nghỉ có phép theo đơn phụ huynh",
+                        source_leave_id=matched_leave.leave_id,
+                    )
+                continue
+
+            if (child.child_id, d) in protected:
+                minute = 15 + (c_pos * 5 + day_idx * 3) % 30
+                _append_record(
+                    child, d, AttendanceStatus.PRESENT,
+                    check_in=time(7, minute),
+                )
+                continue
+
+            cls_idx = class_idx_map.get(child.class_id, 0) if child.class_id else 0
+            class_offset = ((cls_idx * 7 + day_idx * 5) % 8) - 2  # -2% .. +5%
+            abs_pct = max(0, min(22, daily_base + class_offset))
+
+            h = (c_pos * 37 + day_idx * 53 + cls_idx * 19) % 100
+            if h < abs_pct:
+                if (c_pos + day_idx) % 3 == 0:
+                    _append_record(
+                        child, d, AttendanceStatus.ABSENT,
+                        note="Nghỉ chưa rõ lý do, cô đã gọi điện hỏi thăm",
+                    )
+                else:
+                    _append_record(
+                        child, d, AttendanceStatus.EXCUSED_ABSENT,
+                        note="Phụ huynh gọi điện xin nghỉ phép",
+                    )
+            elif h < abs_pct + 4:
+                minute = 5 + (c_pos + day_idx) % 30
+                _append_record(
+                    child, d, AttendanceStatus.LATE,
+                    check_in=time(8, minute),
+                    eta=time(8, minute),
+                    note="Đến muộn buổi sáng",
+                )
+            else:
+                minute = 10 + (c_pos * 7 + day_idx * 3) % 40
+                _append_record(
+                    child, d, AttendanceStatus.PRESENT,
+                    check_in=time(7, minute),
+                )
+
+    return records, absent_keys
+
+
+def _build_voice_and_broadcasts(
+    start_date: date,
+    today: date,
+    now: datetime,
+    classes: list[Class_],
+    children_by_class: dict[uuid.UUID, list[Child]],
+    class_teacher: dict[uuid.UUID, uuid.UUID],
+    absent_keys: set[tuple[uuid.UUID, date]],
+    handcrafted_report_keys: set[tuple[uuid.UUID, date]],
+    school_days: list[date],
+) -> tuple[
+    list[VoiceRecordingSession],
+    list[VoiceRecord],
+    list[ClassBroadcastReport],
+    dict[tuple[uuid.UUID, date], uuid.UUID],
+]:
+    """Sinh phien ghi am, ban ghi am & bao cao chung lop cho moi ngay hoc (tru Mam A hom nay)."""
+    sessions: list[VoiceRecordingSession] = []
+    voice_records: list[VoiceRecord] = []
+    broadcasts: list[ClassBroadcastReport] = []
+    exception_broadcast_map: dict[tuple[uuid.UUID, date], uuid.UUID] = {}
+
+    sess_idx = 0
+    voice_idx = 0
+    bcast_idx = 0
+
+    meals_pool = [
+        "Cả lớp ăn hết suất cơm trưa thịt bằm bí đỏ, canh rau ngót và sữa chua bữa xế.",
+        "Các bé dùng hết khẩu phần cơm cá hồi sốt cà chua, canh chua và uống đủ sữa chiều.",
+        "Bữa sáng cháo thịt bằm, bữa trưa cơm sườn non rim mặn ngọt, xế ăn bánh flan.",
+        "Các con ăn ngon miệng món thịt kho trứng cút, canh cải xanh và tráng miệng dưa hấu.",
+    ]
+    nap_pool = [
+        "Cả lớp ngủ trưa ngoan và sâu giấc từ 11h45 đến 13h50.",
+        "Các bé vào giấc ngủ nhanh, ngủ đủ 2 tiếng trưa trong phòng thoáng mát.",
+        "Đa số các bé ngủ sâu giấc, cô theo dõi giữ ấm nhẹ nhàng.",
+    ]
+    act_pool = [
+        "Các con tham gia tích cực giờ học chủ đích buổi sáng và vận động ngoài sân cỏ.",
+        "Lớp hoàn thành hoạt động tạo hình, đọc thơ và chơi góc xây dựng rất đoàn kết.",
+        "Các bé hào hứng hát múa theo nhạc, luyện kỹ năng tự phục vụ và xếp hàng.",
+    ]
+
+    for day_idx, d in enumerate(school_days):
+        if d < start_date or d > today:
+            continue
+        days_diff = (today - d).days
+        rec_dt = (now - timedelta(days=days_diff)).replace(hour=15, minute=45, second=0, microsecond=0)
+        sent_dt = (now - timedelta(days=days_diff)).replace(hour=16, minute=15, second=0, microsecond=0)
+
+        for cls_idx, cls in enumerate(classes):
+            if d == today and cls.class_id == CLASS_MAM_A:
+                continue
+
+            teacher_id = class_teacher[cls.class_id]
+            cls_children = children_by_class[cls.class_id]
+            attending = [c for c in cls_children if (c.child_id, d) not in absent_keys]
+            if not attending:
+                continue
+
+            sess_idx += 1
+            voice_idx += 1
+            bcast_idx += 1
+            sid = _session_id(sess_idx)
+            vid = _voice_id(voice_idx)
+            bid = _broadcast_id(bcast_idx)
+
+            meals_txt = meals_pool[(day_idx + cls_idx) % len(meals_pool)]
+            nap_txt = nap_pool[(day_idx + cls_idx) % len(nap_pool)]
+            act_txt = act_pool[(day_idx + cls_idx) % len(act_pool)]
+            transcript = (
+                f"Báo cáo lớp {cls.name} ngày {d.strftime('%d/%m/%Y')}: "
+                f"{meals_txt} {nap_txt} {act_txt}"
+            )
+
+            sessions.append(
+                VoiceRecordingSession(
+                    session_id=sid,
+                    teacher_id=teacher_id,
+                    class_id=cls.class_id,
+                    child_id=None,
+                    scope=VoiceRecordScope.WHOLE_CLASS,
+                    recorded_at=d,
+                    status=VoiceRecordingSessionStatus.MERGED,
+                    merged_transcript=transcript,
+                    representative_voice_record_id=vid,
+                    created_at=rec_dt,
+                    updated_at=sent_dt,
+                )
+            )
+            voice_records.append(
+                VoiceRecord(
+                    voice_record_id=vid,
+                    teacher_id=teacher_id,
+                    child_id=None,
+                    class_id=cls.class_id,
+                    session_id=sid,
+                    clip_order=0,
+                    scope=VoiceRecordScope.WHOLE_CLASS,
+                    audio_url=f"seed://voice/{vid}.m4a",
+                    audio_duration=float(38 + ((day_idx + cls_idx) % 28)),
+                    file_size_bytes=420_000 + ((day_idx + cls_idx) % 15) * 18_000,
+                    raw_transcript=transcript,
+                    edited_transcript=None,
+                    transcription=transcript,
+                    status=VoiceRecordStatus.COMPLETED,
+                    error_message=None,
+                    stt_dispatch_attempts=1,
+                    last_stt_dispatch_at=rec_dt,
+                    extraction_result={
+                        "meals": meals_txt,
+                        "sleeping": nap_txt,
+                        "health": "Sức khỏe cả lớp ổn định, thân nhiệt bình thường.",
+                        "activities": act_txt,
+                        "mood": "Các bé vui vẻ, hòa đồng cùng bạn.",
+                    },
+                    recorded_at=d,
+                    created_at=rec_dt,
+                    updated_at=rec_dt,
+                )
+            )
+
+            # Tach ~2 be chua co bao cao handcrafted thanh exception report
+            included_ids: list[str] = []
+            excluded_ids: list[str] = []
+            for c_pos, c in enumerate(attending):
+                is_handcrafted = (c.child_id, d) in handcrafted_report_keys
+                is_exc = (
+                    d < today
+                    and not is_handcrafted
+                    and (c_pos + day_idx) % 10 == 0
+                )
+                if is_exc:
+                    excluded_ids.append(str(c.child_id))
+                    exception_broadcast_map[(c.child_id, d)] = bid
+                else:
+                    included_ids.append(str(c.child_id))
+
+            broadcasts.append(
+                ClassBroadcastReport(
+                    broadcast_report_id=bid,
+                    voice_record_id=vid,
+                    class_id=cls.class_id,
+                    teacher_id=teacher_id,
+                    report_date=d,
+                    common_meals=meals_txt,
+                    common_sleeping=nap_txt,
+                    common_health="Sức khỏe các bé trong lớp ổn định.",
+                    common_activities=act_txt,
+                    common_mood="Các bé vui vẻ, hợp tác tốt với cô và bạn.",
+                    common_notes="Phụ huynh kiểm tra cặp sách và dặn thêm nếu bé có lưu ý đặc biệt.",
+                    included_child_ids=included_ids,
+                    excluded_child_ids=excluded_ids,
+                    status=BroadcastReportStatus.SENT,
+                    sent_at=sent_dt,
+                    created_at=rec_dt,
+                    updated_at=sent_dt,
+                )
+            )
+
+            # Moi lop 1 ban ghi am don le (SINGLE_CHILD) moi tuan
+            if d.weekday() == (cls_idx % 5) and attending:
+                target_child = attending[(day_idx + cls_idx) % len(attending)]
+                voice_idx += 1
+                svid = _voice_id(voice_idx)
+                s_transcript = (
+                    f"Ghi chú riêng cho bé {target_child.nickname or target_child.full_name}: "
+                    "Hôm nay bé ăn hết suất, tham gia phát biểu tích cực và ngủ trưa ngoan."
+                )
+                voice_records.append(
+                    VoiceRecord(
+                        voice_record_id=svid,
+                        teacher_id=teacher_id,
+                        child_id=target_child.child_id,
+                        class_id=None,
+                        session_id=None,
+                        clip_order=None,
+                        scope=VoiceRecordScope.SINGLE_CHILD,
+                        audio_url=f"seed://voice/{svid}.m4a",
+                        audio_duration=float(22 + (day_idx % 16)),
+                        file_size_bytes=260_000 + (day_idx % 10) * 12_000,
+                        raw_transcript=s_transcript,
+                        edited_transcript=None,
+                        transcription=s_transcript,
+                        status=VoiceRecordStatus.COMPLETED,
+                        error_message=None,
+                        stt_dispatch_attempts=1,
+                        last_stt_dispatch_at=rec_dt,
+                        extraction_result={
+                            "meals": "Bé ăn hết suất ăn chính và bữa xế.",
+                            "sleeping": "Ngủ trưa ngoan 120 phút.",
+                            "health": "Bình thường.",
+                            "activities": "Tích cực phát biểu và chơi hòa đồng.",
+                            "mood": "Vui vẻ.",
+                        },
+                        recorded_at=d,
+                        created_at=rec_dt,
+                        updated_at=rec_dt,
+                    )
+                )
+
+    return sessions, voice_records, broadcasts, exception_broadcast_map
+
+
+def _handcrafted_past_report_keys(today: date, child_by_idx: dict[int, Child]) -> set[tuple[uuid.UUID, date]]:
+    """Tap (child_id, report_date) cua cac bao cao qua khu (T-6..T-1) trong seed_demo v1."""
+    pairs = [
+        # T-6
+        (1, 6), (2, 6), (3, 6), (6, 6), (7, 6), (25, 6), (26, 6), (37, 6), (49, 6), (50, 6),
+        # T-5
+        (1, 5), (4, 5), (5, 5), (8, 5), (9, 5), (27, 5), (28, 5), (38, 5), (51, 5), (52, 5),
+        # T-4
+        (1, 4), (2, 4), (11, 4), (12, 4), (10, 4), (29, 4), (39, 4), (40, 4), (53, 4), (54, 4),
+        # T-3
+        (1, 3), (3, 3), (4, 3), (13, 3), (18, 3), (30, 3), (41, 3), (42, 3), (55, 3), (56, 3),
+        # T-2
+        (2, 2), (5, 2), (14, 2), (15, 2), (19, 2), (25, 2), (31, 2), (43, 2), (57, 2), (58, 2),
+        # T-1
+        (1, 1), (2, 1), (3, 1), (4, 1), (5, 1), (6, 1), (25, 1), (37, 1), (49, 1), (59, 1),
+    ]
+    return {(child_by_idx[c_idx].child_id, today - timedelta(days=off)) for c_idx, off in pairs}
+
+
+def _handcrafted_report_keys(today: date, child_by_idx: dict[int, Child]) -> set[tuple[uuid.UUID, date]]:
+    """Tap (child_id, report_date) cua bo bao cao goc trong seed_demo v1."""
+    keys = _handcrafted_past_report_keys(today, child_by_idx)
+    pairs: list[tuple[int, int]] = []
+    # T-0
+    pairs.extend((c, 0) for c in (6, 7, 8, 9, 10, 18, 19, 20, 21, 22, 23, 24))
+    pairs.extend((c, 0) for c in range(25, 37))
+    pairs.extend((c, 0) for c in range(37, 47))
+    pairs.extend((c, 0) for c in range(49, 58))
+    keys.update((child_by_idx[c_idx].child_id, today - timedelta(days=off)) for c_idx, off in pairs)
+    return keys
+
+
+def _build_reports_and_responses(
+    start_date: date,
+    today: date,
+    now: datetime,
+    children: list[Child],
+    child_by_idx: dict[int, Child],
+    class_teacher: dict[uuid.UUID, uuid.UUID],
+    class_teacher_user: dict[uuid.UUID, uuid.UUID],
+    parent_user_by_parent_id: dict[uuid.UUID, uuid.UUID],
+    absent_keys: set[tuple[uuid.UUID, date]],
+    exception_broadcast_map: dict[tuple[uuid.UUID, date], uuid.UUID],
+    school_days: list[date],
 ) -> tuple[list[DailyReport], list[ActivityEntry], list[ReportResponse]]:
-    """Xay dung 103 DailyReport (phu du 7 ngay T-6..T), >320 ActivityEntry va 12 ReportResponse."""
-    # (child_idx, days_ago, status, summary, meal_desc, nap_desc, learn_desc, extra_entry)
-    # 60 bao cao qua khu (T-6..T-1: moi ngay 10 be tu 5 lop) + 43 bao cao hom nay (T-0: Mam B, Choi A, Choi B, La A; Mam A = 0%)
+    """Xay dung 103 DailyReport goc + toan bo bao cao 3 thang + phan hoi."""
     report_specs: list[tuple[int, int, DailyReportStatus, str, str, str, str, tuple[ActivityCategory, str, str, str] | None]] = [
         # --- T-6 (10 bao cao) ---
         (1, 6, DailyReportStatus.READ, "Bé Bảo Bảo hôm nay ngoan, ăn hết suất và vui vẻ cùng bạn.", "Ăn hết suất cơm trưa và 1 hộp sữa chua bữa xế.", "Ngủ sâu từ 11h45 đến 13h50.", "Tham gia ghép chữ cái và trả lời đúng câu hỏi của cô.", (ActivityCategory.BEHAVIOR, "Thái độ học", "Tập trung, biết chia sẻ đồ chơi với bạn.", "smile")),
@@ -583,9 +1492,9 @@ def _build_reports_and_responses(
         (59, 1, DailyReportStatus.SENT, "Bé Việt Cồ nhanh nhẹn, giúp bạn sắp xếp đồ chơi.", "Ăn hết 1 bát cơm đầy.", "Ngủ sâu.", "Chơi lắp ráp mô hình robot.", None),
     ]
 
-    # --- T-0 (Hom nay): Mam A = 0%; Mam B = 12/12 SENT; Choi A = 8 READ + 4 SENT; Choi B = 8 SENT + 2 DRAFT; La A = 6 SENT + 3 DRAFT ---
+    # --- T-0 (Hom nay): Mam A = 0%; Mam B = SENT; Choi A = 8 READ + SENT; Choi B = SENT + DRAFT; La A = SENT + DRAFT ---
     today_specs: list[tuple[int, DailyReportStatus, str]] = [
-        # Mam B (12/12 SENT -> 100%)
+        # Mam B (12 be goc)
         (6, DailyReportStatus.SENT, "Bé Bơ hôm nay ăn hết suất cơm trưa, ngủ ngoan và chơi vui cùng lớp Mầm B."),
         (7, DailyReportStatus.SENT, "Bé Bông sức khỏe ổn định, vui chơi nhẹ nhàng trong lớp."),
         (8, DailyReportStatus.SENT, "Bé Sushi dùng sữa không lactose buổi xế, ăn ngon và ngủ sâu."),
@@ -598,7 +1507,7 @@ def _build_reports_and_responses(
         (22, DailyReportStatus.SENT, "Bé Leo chạy nhảy khỏe khoắn trong giờ vận động."),
         (23, DailyReportStatus.SENT, "Bé Mina vui chơi hòa đồng, tránh món có kiwi."),
         (24, DailyReportStatus.SENT, "Bé Bắp Cải ngoan, giúp cô xếp gối sau giờ ngủ trưa."),
-        # Choi A (12/12: 8 READ + 4 SENT -> 100%)
+        # Choi A (12 be goc)
         (25, DailyReportStatus.READ, "Bé Gia Hân hôm nay dẫn nhóm đọc đồng dao rất tự tin."),
         (26, DailyReportStatus.READ, "Bé Gấu ăn hết suất trưa và hoàn thành bài vẽ nhanh nhất lớp."),
         (27, DailyReportStatus.READ, "Bé Bông Gòn ăn suất thay thế an toàn, chơi góc xây dựng rất vui."),
@@ -611,7 +1520,7 @@ def _build_reports_and_responses(
         (34, DailyReportStatus.SENT, "Bé Kaka hoàn thành tốt bài tập ghép hình."),
         (35, DailyReportStatus.SENT, "Bé Mèo sức khỏe tốt, ăn ngon và ngủ ngoan."),
         (36, DailyReportStatus.SENT, "Bé Pooh vui vẻ, hòa đồng với bạn bè."),
-        # Choi B (8 SENT + 2 DRAFT -> 66.7% hoan thanh, 2 be 47,48 chua tao)
+        # Choi B (10/12 be goc: 47, 48 de trong)
         (37, DailyReportStatus.SENT, "Bé Cà Rốt hôm nay học kỹ năng xếp hàng rất ngoan."),
         (38, DailyReportStatus.SENT, "Bé Táo tự tin kể chuyện trước lớp Chồi B."),
         (39, DailyReportStatus.SENT, "Bé Sumo ăn khỏe, uống đủ nước sau giờ thể dục."),
@@ -622,7 +1531,7 @@ def _build_reports_and_responses(
         (44, DailyReportStatus.SENT, "Bé Dâu ăn hết suất cơm và trái cây buổi xế."),
         (45, DailyReportStatus.DRAFT, "Bản nháp: Bé Tôm Hùm hôm nay ngoan, đang chờ cô Thảo rà soát trước khi gửi."),
         (46, DailyReportStatus.DRAFT, "Bản nháp: Bé Mochi hoàn thành bài thủ công, chờ cô Thảo cập nhật thêm."),
-        # La A (6 SENT + 3 DRAFT -> 50% hoan thanh, 3 be 58,59,60 chua tao)
+        # La A (9/12 be goc: 58, 59, 60 de trong)
         (49, DailyReportStatus.SENT, "Bé Cốm hôm nay tập tô chữ cái rất đẹp, cô Ngọc khen ngợi."),
         (50, DailyReportStatus.SENT, "Bé An An vui chơi đoàn kết, tự giác giữ vệ sinh cá nhân."),
         (51, DailyReportStatus.SENT, "Bé Hiếu Béo tham gia chạy tiếp sức rất nhiệt tình."),
@@ -636,52 +1545,61 @@ def _build_reports_and_responses(
 
     reports: list[DailyReport] = []
     activities: list[ActivityEntry] = []
+    seen_reports: set[tuple[uuid.UUID, date]] = set()
     report_idx = 0
     activity_idx = 0
 
-    # Map luu report_id cua cac bao cao Mam A de gan ReportResponse
     mam_a_report_by_key: dict[tuple[int, int], uuid.UUID] = {}
+    historical_report_refs: list[tuple[DailyReport, Child]] = []
 
-    def _add_report(
-        child_idx: int,
-        days_ago: int,
+    def _emit_report(
+        child: Child,
+        r_date: date,
         status: DailyReportStatus,
         summary: str,
         meal_desc: str,
         nap_desc: str,
         learn_desc: str,
         extra_entry: tuple[ActivityCategory, str, str, str] | None,
+        *,
+        report_type: DailyReportType = DailyReportType.INDIVIDUAL,
+        source_broadcast_id: uuid.UUID | None = None,
+        child_idx_for_map: int | None = None,
+        days_ago_for_map: int | None = None,
     ) -> None:
         nonlocal report_idx, activity_idx
         report_idx += 1
-        child = child_by_idx[child_idx]
         assert child.class_id is not None
         teacher_id = class_teacher[child.class_id]
-        r_date = today - timedelta(days=days_ago)
         rid = _report_id(report_idx)
-        base_dt = now - timedelta(days=days_ago)
+        days_diff = (today - r_date).days
+        base_dt = now - timedelta(days=days_diff)
         is_sent_or_read = status in (DailyReportStatus.SENT, DailyReportStatus.READ)
         sent_dt = base_dt.replace(hour=16, minute=30, second=0, microsecond=0) if is_sent_or_read else None
         read_dt = base_dt.replace(hour=18, minute=15, second=0, microsecond=0) if status == DailyReportStatus.READ else None
 
-        reports.append(
-            DailyReport(
-                daily_report_id=rid,
-                teacher_id=teacher_id,
-                child_id=child.child_id,
-                report_type=DailyReportType.INDIVIDUAL,
-                report_date=r_date,
-                summary_text=summary,
-                status=status,
-                published_at=r_date if is_sent_or_read else None,
-                sent_at=sent_dt,
-                read_at=read_dt,
-                created_at=base_dt,
-                updated_at=read_dt or sent_dt or base_dt,
-            )
+        rep = DailyReport(
+            daily_report_id=rid,
+            teacher_id=teacher_id,
+            child_id=child.child_id,
+            source_broadcast_id=source_broadcast_id,
+            report_type=report_type,
+            report_date=r_date,
+            summary_text=summary,
+            status=status,
+            published_at=r_date if is_sent_or_read else None,
+            sent_at=sent_dt,
+            read_at=read_dt,
+            created_at=base_dt,
+            updated_at=read_dt or sent_dt or base_dt,
         )
-        if child.class_id == CLASS_MAM_A:
-            mam_a_report_by_key[(child_idx, days_ago)] = rid
+        reports.append(rep)
+        seen_reports.add((child.child_id, r_date))
+
+        if child_idx_for_map is not None and days_ago_for_map is not None and child.class_id == CLASS_MAM_A:
+            mam_a_report_by_key[(child_idx_for_map, days_ago_for_map)] = rid
+        elif r_date < today and is_sent_or_read:
+            historical_report_refs.append((rep, child))
 
         entries: list[tuple[ActivityCategory, str, str, str]] = [
             (ActivityCategory.MEAL, "Bữa ăn", meal_desc, "meal_fork"),
@@ -707,13 +1625,30 @@ def _build_reports_and_responses(
                 )
             )
 
-    for item in report_specs:
-        _add_report(*item)
+    for c_idx, days_ago, status, summary, meal_d, nap_d, learn_d, extra in report_specs:
+        child = child_by_idx[c_idx]
+        r_date = today - timedelta(days=days_ago)
+        assert (child.child_id, r_date) not in absent_keys, f"Be {c_idx} bi vang vao ngay {r_date}"
+        _emit_report(
+            child=child,
+            r_date=r_date,
+            status=status,
+            summary=summary,
+            meal_desc=meal_d,
+            nap_desc=nap_d,
+            learn_desc=learn_d,
+            extra_entry=extra,
+            child_idx_for_map=c_idx,
+            days_ago_for_map=days_ago,
+        )
 
-    for child_idx, status, summary in today_specs:
-        _add_report(
-            child_idx=child_idx,
-            days_ago=0,
+    for c_idx, status, summary in today_specs:
+        child = child_by_idx[c_idx]
+        if (child.child_id, today) in absent_keys:
+            continue
+        _emit_report(
+            child=child,
+            r_date=today,
             status=status,
             summary=summary,
             meal_desc="Ăn hết suất ăn trưa và bữa xế theo thực đơn trường.",
@@ -722,8 +1657,99 @@ def _build_reports_and_responses(
             extra_entry=None,
         )
 
-    # 12 ReportResponse tuong minh cho cac bao cao cua lop Mam A
-    # (resp_idx, child_idx, days_ago, author_user_id, role, content, is_read, is_resolved, hours_offset)
+    # Bo sung bao cao hom nay cho cac be moi trong Mam B (100% SENT) va cac lop con lai (tru Mam A)
+    for c_pos, child in enumerate(children):
+        if (child.child_id, today) in seen_reports:
+            continue
+        if child.class_id == CLASS_MAM_A:
+            continue
+        if (child.child_id, today) in absent_keys:
+            continue
+
+        nick = child.nickname or child.full_name
+        if child.class_id == CLASS_MAM_B:
+            st = DailyReportStatus.SENT
+            summary = f"Bé {nick} hôm nay ăn hết suất cơm trưa, ngủ ngoan và chơi vui cùng lớp Mầm B."
+        elif child.class_id in (CLASS_CHOI_A, CLASS_CHOI_C, CLASS_LA_B):
+            st = DailyReportStatus.READ if c_pos % 3 == 0 else DailyReportStatus.SENT
+            summary = f"Bé {nick} tích cực tham gia giờ học buổi sáng, ăn ngủ đúng giờ và vui vẻ với bạn."
+        else:
+            mod = c_pos % 6
+            if mod < 4:
+                st = DailyReportStatus.SENT
+                summary = f"Bé {nick} hôm nay ngoan, hoàn thành tốt hoạt động tạo hình và vận động ngoài trời."
+            elif mod == 4:
+                st = DailyReportStatus.DRAFT
+                summary = f"Bản nháp: Bé {nick} ăn ngủ tốt, đang chờ giáo viên rà soát gửi phụ huynh."
+            else:
+                continue
+
+        _emit_report(
+            child=child,
+            r_date=today,
+            status=st,
+            summary=summary,
+            meal_desc="Ăn hết khẩu phần ăn trưa và sữa bữa xế theo thực đơn trường.",
+            nap_desc="Ngủ trưa ngoan từ 11h45 đến 13h50.",
+            learn_desc="Tham gia tích cực giờ học chủ đích và vui chơi góc cùng bạn.",
+            extra_entry=None,
+        )
+
+    # Bo sung toan bo bao cao lich su tu start_date den today - 1
+    meal_templates = [
+        "Ăn hết suất cơm trưa thịt bằm bí đỏ và uống hết sữa xế.",
+        "Ăn ngoan khẩu phần cơm cá hồi sốt cà chua và tráng miệng trái cây.",
+        "Tự xúc ăn gọn gàng hết bát cơm, uống đủ nước ấm trong ngày.",
+        "Dùng hết súp buổi sáng, cơm sườn non buổi trưa và bánh flan xế.",
+    ]
+    nap_templates = [
+        "Ngủ sâu giấc từ 11h45 đến 13h50.",
+        "Ngủ trưa ngoan 120 phút, dậy tỉnh táo.",
+        "Vào giấc ngủ nhanh, ngủ ngon cùng các bạn.",
+    ]
+    learn_templates = [
+        "Tích cực tham gia giờ học kể chuyện và nhận biết hình khối.",
+        "Hoàn thành bức tranh tô màu và chơi góc xây dựng rất khéo.",
+        "Hát múa tự tin trong giờ âm nhạc, biết chia sẻ đồ chơi cùng bạn.",
+        "Tham gia vận động ngoài sân cỏ sôi nổi và xếp hàng trật tự.",
+    ]
+    extra_pool: list[tuple[ActivityCategory, str, str, str]] = [
+        (ActivityCategory.BEHAVIOR, "Thái độ học", "Tập trung lắng nghe cô và giúp bạn dọn đồ chơi.", "star"),
+        (ActivityCategory.PLAY, "Hoạt động ngoài trời", "Chơi trò chơi vận động phối hợp nhóm rất hào hứng.", "play"),
+        (ActivityCategory.HEALTH, "Sức khỏe", "Thân nhiệt ổn định, bé vui vẻ linh hoạt suốt cả ngày.", "heart"),
+    ]
+
+    for day_idx, d in enumerate(school_days):
+        if d < start_date or d >= today:
+            continue
+        for c_pos, child in enumerate(children):
+            if (child.child_id, d) in seen_reports or (child.child_id, d) in absent_keys:
+                continue
+
+            nick = child.nickname or child.full_name
+            exc_bcast_id = exception_broadcast_map.get((child.child_id, d))
+            rtype = DailyReportType.EXCEPTION if exc_bcast_id else DailyReportType.INDIVIDUAL
+            st = DailyReportStatus.READ if (c_pos + day_idx) % 4 != 0 else DailyReportStatus.SENT
+            summary = (
+                f"Bé {nick} hôm nay ngoan, ăn ngủ đúng giờ và tham gia hào hứng các hoạt động của lớp."
+                if not exc_bcast_id
+                else f"Ghi chú riêng cho bé {nick}: Bé cần cô nhắc nhẹ ăn chậm hơn nhưng vẫn hoàn thành tốt suất ăn và vui chơi ngoan."
+            )
+            extra = extra_pool[(c_pos + day_idx) % len(extra_pool)] if (c_pos + day_idx) % 3 == 0 else None
+            _emit_report(
+                child=child,
+                r_date=d,
+                status=st,
+                summary=summary,
+                meal_desc=meal_templates[(c_pos + day_idx) % len(meal_templates)],
+                nap_desc=nap_templates[(c_pos + day_idx) % len(nap_templates)],
+                learn_desc=learn_templates[(c_pos + day_idx) % len(learn_templates)],
+                extra_entry=extra,
+                report_type=rtype,
+                source_broadcast_id=exc_bcast_id,
+            )
+
+    # --- 12 ReportResponse goc cho lop Mam A ---
     response_specs: list[tuple[int, int, int, uuid.UUID, str, str, bool, bool, int]] = [
         (1, 1, 6, _parent_user_id(1), ResponseAuthorRole.PARENT.value, "Cảm ơn cô Mai, ở nhà Bảo cũng nhắc chuyện kể trên lớp suốt ạ.", True, True, 18),
         (2, 1, 6, USER_MAI, ResponseAuthorRole.TEACHER.value, "Dạ Bảo ngoan và tiếp thu nhanh lắm ạ, ba yên tâm nhé!", True, True, 19),
@@ -762,184 +1788,81 @@ def _build_reports_and_responses(
             )
         )
 
+    # Bo sung phan hoi lich su cho cac lop trong 3 thang
+    parent_msgs = [
+        "Cảm ơn cô giáo đã chăm sóc bé chu đáo hôm nay ạ.",
+        "Ở nhà bé kể rất vui về giờ học vẽ và hát múa trên lớp!",
+        "Nhờ cô lưu ý giúp gia đình nhắc bé uống thêm nước ấm vào buổi chiều ạ.",
+        "Mừng quá hôm nay thấy bé ăn hết suất và ngủ trưa ngoan.",
+    ]
+    teacher_replies = [
+        "Dạ cảm ơn phụ huynh, ở lớp bé hợp tác rất ngoan ạ!",
+        "Dạ vâng, cô đã ghi chú và theo dõi thêm cho bé rồi ạ.",
+        "Cảm ơn ba mẹ đã phối hợp cùng cô để rèn nếp cho bé nhé!",
+    ]
+    resp_idx = len(response_specs)
+    # Chon toi da ~180 bao cao lich su trai deu 3 thang (tranh dung them phan hoi T-1 cua Mam A)
+    step = max(1, len(historical_report_refs) // 180)
+    for idx_ref in range(0, len(historical_report_refs), step):
+        rep, child = historical_report_refs[idx_ref]
+        if child.class_id == CLASS_MAM_A and (today - rep.report_date).days <= 6:
+            continue
+        assert child.parent_id is not None and child.class_id is not None
+        p_uid = parent_user_by_parent_id[child.parent_id]
+        t_uid = class_teacher_user[child.class_id]
+        days_diff = (today - rep.report_date).days
+        p_created = (now - timedelta(days=days_diff)).replace(hour=18, minute=30, second=0, microsecond=0)
+        is_recent_unread = days_diff == 1 and child.class_id != CLASS_MAM_A and (idx_ref % 3 == 0)
+
+        resp_idx += 1
+        responses.append(
+            ReportResponse(
+                response_id=_response_id(resp_idx),
+                daily_report_id=rep.daily_report_id,
+                child_id=child.child_id,
+                author_user_id=p_uid,
+                author_role=ResponseAuthorRole.PARENT.value,
+                content=parent_msgs[idx_ref % len(parent_msgs)],
+                is_read=not is_recent_unread,
+                is_resolved=not is_recent_unread,
+                resolved_at=(p_created + timedelta(minutes=25)) if not is_recent_unread else None,
+                resolved_by_user_id=t_uid if not is_recent_unread else None,
+                created_at=p_created,
+                updated_at=p_created,
+            )
+        )
+        if not is_recent_unread and idx_ref % 2 == 0:
+            resp_idx += 1
+            t_created = p_created + timedelta(minutes=20)
+            responses.append(
+                ReportResponse(
+                    response_id=_response_id(resp_idx),
+                    daily_report_id=rep.daily_report_id,
+                    child_id=child.child_id,
+                    author_user_id=t_uid,
+                    author_role=ResponseAuthorRole.TEACHER.value,
+                    content=teacher_replies[idx_ref % len(teacher_replies)],
+                    is_read=True,
+                    is_resolved=True,
+                    resolved_at=t_created,
+                    resolved_by_user_id=t_uid,
+                    created_at=t_created,
+                    updated_at=t_created,
+                )
+            )
+
     return reports, activities, responses
 
 
-def _build_attendance(
-    today: date,
-    now: datetime,
-    child_by_idx: dict[int, Child],
-    class_teacher: dict[uuid.UUID, uuid.UUID],
-) -> list[AttendanceRecord]:
-    """Xay dung 96 ban ghi diem danh:
-    - Mam A: T-3, T-2, T-1 (36 dong) -> hom nay (T-0) de trong 0 dong de co Mai diem danh live.
-    - Mam B: T-1 (12 dong) + T-0 (12 dong).
-    - Choi A, Choi B, La A: T-0 (36 dong).
-    """
-    records: list[AttendanceRecord] = []
-    att_idx = 0
-
-    def _add(
-        child_idx: int,
-        days_ago: int,
-        status: AttendanceStatus,
-        check_in: time | None = None,
-        eta: time | None = None,
-        note: str | None = None,
-    ) -> None:
-        nonlocal att_idx
-        att_idx += 1
-        child = child_by_idx[child_idx]
-        assert child.class_id is not None
-        rec_date = today - timedelta(days=days_ago)
-        base_dt = now - timedelta(days=days_ago)
-        records.append(
-            AttendanceRecord(
-                record_id=_attendance_id(att_idx),
-                child_id=child.child_id,
-                class_id=child.class_id,
-                date=rec_date,
-                status=status,
-                check_in_time=check_in,
-                expected_arrival_time=eta,
-                note=note,
-                teacher_id=class_teacher[child.class_id],
-                created_at=base_dt,
-                updated_at=base_dt,
-            )
-        )
-
-    # Mam A: T-3, T-2, T-1 (12 be x 3 ngay = 36 dong)
-    mam_a_indices = [1, 2, 3, 4, 5, 11, 12, 13, 14, 15, 16, 17]
-    for days_ago in (3, 2, 1):
-        for c_idx in mam_a_indices:
-            if days_ago == 3 and c_idx == 14:
-                _add(c_idx, days_ago, AttendanceStatus.EXCUSED_ABSENT, note="Phụ huynh xin nghỉ đi khám răng")
-            elif days_ago == 2 and c_idx == 15:
-                _add(c_idx, days_ago, AttendanceStatus.LATE, check_in=time(8, 25), eta=time(8, 30), note="Kẹt xe buổi sáng")
-            elif days_ago == 1 and c_idx == 17:
-                _add(c_idx, days_ago, AttendanceStatus.ABSENT, note="Nghỉ chưa rõ lý do, cô đã gọi điện hỏi thăm")
-            else:
-                _add(c_idx, days_ago, AttendanceStatus.PRESENT, check_in=time(7, 35))
-
-    # Mam B: T-1 (12 dong) + T-0 (12 dong)
-    mam_b_indices = [6, 7, 8, 9, 10, 18, 19, 20, 21, 22, 23, 24]
-    for c_idx in mam_b_indices:
-        if c_idx == 20:
-            _add(c_idx, 1, AttendanceStatus.EXCUSED_ABSENT, note="Nghỉ về quê cùng gia đình")
-        else:
-            _add(c_idx, 1, AttendanceStatus.PRESENT, check_in=time(7, 40))
-
-    for c_idx in mam_b_indices:
-        if c_idx == 9:
-            _add(c_idx, 0, AttendanceStatus.LATE, check_in=time(8, 15), eta=time(8, 15), note="Ba đưa đi khám mắt buổi sáng")
-        elif c_idx == 24:
-            _add(c_idx, 0, AttendanceStatus.EXCUSED_ABSENT, note="Xin nghỉ phép 1 ngày")
-        else:
-            _add(c_idx, 0, AttendanceStatus.PRESENT, check_in=time(7, 30))
-
-    # Choi A: T-0 (12 dong)
-    for c_idx in range(25, 37):
-        if c_idx == 33:
-            _add(c_idx, 0, AttendanceStatus.EXCUSED_ABSENT, note="Xin nghỉ đi đám cưới người thân")
-        elif c_idx == 36:
-            _add(c_idx, 0, AttendanceStatus.LATE, check_in=time(8, 20), eta=time(8, 20), note="Đến muộn có báo trước")
-        else:
-            _add(c_idx, 0, AttendanceStatus.PRESENT, check_in=time(7, 35))
-
-    # Choi B: T-0 (12 dong)
-    for c_idx in range(37, 49):
-        if c_idx == 47:
-            _add(c_idx, 0, AttendanceStatus.ABSENT, note="Chưa thấy phụ huynh đưa trẻ đến lớp")
-        elif c_idx == 48:
-            _add(c_idx, 0, AttendanceStatus.EXCUSED_ABSENT, note="Xin nghỉ ho nhẹ")
-        else:
-            _add(c_idx, 0, AttendanceStatus.PRESENT, check_in=time(7, 40))
-
-    # La A: T-0 (12 dong)
-    for c_idx in range(49, 61):
-        if c_idx == 58:
-            _add(c_idx, 0, AttendanceStatus.LATE, check_in=time(8, 10), eta=time(8, 10), note="Đến muộn 10 phút")
-        elif c_idx == 60:
-            _add(c_idx, 0, AttendanceStatus.EXCUSED_ABSENT, note="Nghỉ phép 2 ngày")
-        else:
-            _add(c_idx, 0, AttendanceStatus.PRESENT, check_in=time(7, 30))
-
-    return records
-
-
-def _build_leave_requests(
-    today: date,
-    now: datetime,
-    child_by_idx: dict[int, Child],
-    class_teacher_user: dict[uuid.UUID, uuid.UUID],
-) -> list[LeaveRequest]:
-    """Xay dung 16 don xin nghi / di tre (co 2 don PENDING hom nay cho lop Mam A)."""
-    # (idx, child_idx, ltype, from_off, to_off, eta, status, reason, after_cutoff, reviewer_uid, reject_reason)
-    specs: list[tuple[int, int, LeaveType, int, int, time | None, LeaveStatus, str, bool, uuid.UUID | None, str | None]] = [
-        # --- 2 DON PENDING HOM NAY CHO LOP MAM A (MOI CHO KICH BAN LIVE) ---
-        (1, 2, LeaveType.SINGLE_DAY, 0, 0, None, LeaveStatus.PENDING, "Bé Bống sáng nay hơi mệt, gia đình xin cho bé nghỉ 1 ngày đi khám tổng quát.", False, None, None),
-        (2, 3, LeaveType.LATE, 0, 0, time(8, 30), LeaveStatus.PENDING, "Sáng nay ba đưa Khang đi lấy kết quả xét nghiệm dị ứng, 8h30 đến lớp ạ.", False, None, None),
-        # --- Cac don da duyet / tu choi / huy & don lop khac ---
-        (3, 14, LeaveType.SINGLE_DAY, -3, -3, None, LeaveStatus.APPROVED, "Xin cho bé Mây nghỉ đi khám răng định kỳ.", False, USER_MAI, None),
-        (4, 15, LeaveType.LATE, -2, -2, time(8, 30), LeaveStatus.APPROVED, "Đoạn đường Nguyễn Văn Cừ kẹt xe, xin đến muộn 8h30.", True, USER_MAI, None),
-        (5, 1, LeaveType.SINGLE_DAY, -5, -5, None, LeaveStatus.CANCELLED, "Gia đình đổi kế hoạch về quê nên hủy đơn, bé vẫn đi học bình thường.", False, None, None),
-        (6, 4, LeaveType.MULTI_DAY, -10, -9, None, LeaveStatus.APPROVED, "Bé Thỏ về quê nội thăm ông bà 2 ngày.", False, USER_MAI, None),
-        (7, 13, LeaveType.SINGLE_DAY, -7, -7, None, LeaveStatus.REJECTED, "Xin nghỉ buổi chiều đi chơi sớm nhưng gửi nhầm cả ngày.", True, USER_MAI, "Phụ huynh gửi nhầm ngày, đã trao đổi trực tiếp qua điện thoại."),
-        (8, 24, LeaveType.SINGLE_DAY, 0, 0, None, LeaveStatus.APPROVED, "Gia đình có việc bận xin cho Bắp Cải nghỉ hôm nay.", False, USER_LAN, None),
-        (9, 9, LeaveType.LATE, 0, 0, time(8, 15), LeaveStatus.APPROVED, "Bé Sóc đi đo mắt buổi sáng, 8h15 vào lớp.", False, USER_LAN, None),
-        (10, 20, LeaveType.MULTI_DAY, -2, -1, None, LeaveStatus.APPROVED, "Bé Tôm nghỉ cùng gia đình 2 ngày.", False, USER_LAN, None),
-        (11, 33, LeaveType.SINGLE_DAY, 0, 0, None, LeaveStatus.APPROVED, "Bé Linh Đan xin nghỉ dự tiệc gia đình.", False, USER_HUONG, None),
-        (12, 36, LeaveType.LATE, 0, 0, time(8, 20), LeaveStatus.APPROVED, "Ba kẹt họp sáng, đưa bé Pooh đến muộn 8h20.", True, USER_HUONG, None),
-        (13, 48, LeaveType.SINGLE_DAY, 0, 0, None, LeaveStatus.APPROVED, "Bé Bống Bống ho nhẹ, nghỉ ở nhà theo dõi.", False, USER_THAO, None),
-        (14, 58, LeaveType.LATE, 0, 0, time(8, 10), LeaveStatus.APPROVED, "Trời mưa lớn, mẹ đưa bé Sò đến muộn 10 phút.", False, USER_NGOC, None),
-        (15, 60, LeaveType.MULTI_DAY, 0, 1, None, LeaveStatus.APPROVED, "Bé Mít Mật nghỉ phép 2 ngày đi du lịch cùng gia đình.", False, USER_NGOC, None),
-        (16, 11, LeaveType.SINGLE_DAY, 1, 1, None, LeaveStatus.PENDING, "Xin phép cho bé Sóc Nâu nghỉ ngày mai để tiêm vắc-xin cúm.", False, None, None),
-    ]
-
-    requests: list[LeaveRequest] = []
-    for idx, c_idx, ltype, from_off, to_off, eta, status, reason, after_cutoff, reviewer_uid, rej_reason in specs:
-        child = child_by_idx[c_idx]
-        assert child.parent_id is not None and child.class_id is not None
-        f_date = today + timedelta(days=from_off)
-        t_date = today + timedelta(days=to_off)
-        base_dt = now + timedelta(days=min(0, from_off))
-        action_dt = base_dt + timedelta(minutes=25) if reviewer_uid is not None else None
-        requests.append(
-            LeaveRequest(
-                leave_id=_leave_id(idx),
-                child_id=child.child_id,
-                parent_id=child.parent_id,
-                class_id=child.class_id,
-                type=ltype,
-                from_date=f_date,
-                to_date=t_date,
-                expected_arrival_time=eta,
-                meal_warning_acknowledged=True,
-                reason=reason,
-                contact_phone=f"0912{c_idx:06d}" if c_idx <= 55 else "0912000001",
-                submitted_after_cutoff=after_cutoff,
-                status=status,
-                approved_by=reviewer_uid,
-                reject_reason=rej_reason,
-                action_at=action_dt,
-                created_at=base_dt,
-                updated_at=action_dt or base_dt,
-            )
-        )
-    return requests
-
-
 def _build_health_exams(
+    start_date: date,
     today: date,
     now: datetime,
+    children: list[Child],
     child_by_idx: dict[int, Child],
+    class_grades: dict[uuid.UUID, str],
 ) -> list[HealthExamination]:
-    """Xay dung 63 ban ghi kham suc khoe (7 ban ghi goc seed.sql + 56 ban ghi bo sung).
-    Co y chua 5 be chua kham (4, 5, 47, 48, 60) de demo Bulk Edit / Nhap Excel tren Admin Web.
-    """
-    # (exam_idx, child_idx, days_ago, height_cm, weight_kg, conclusion, creator_uid)
-    # 1..7 giu nguyen tu backend/seed.sql
+    """Xay dung 63 ban ghi goc + 3 dot kham dinh ky trong 3 thang (giu 5 be chua kham)."""
     specs: list[tuple[int, int, int, float, float, str, uuid.UUID]] = [
         (1, 1, 60, 98.5, 15.2, "Khám đầu năm: Bé phát triển thể lực tốt, linh hoạt, thị lực 10/10.", _parent_user_id(1)),
         (2, 1, 30, 99.5, 15.8, "Đo định kỳ tháng trước: Chiều cao và cân nặng tăng trưởng chuẩn độ tuổi.", _parent_user_id(1)),
@@ -948,7 +1871,6 @@ def _build_health_exams(
         (5, 2, 3, 96.5, 13.3, "Khám mới nhất: Bé tăng 1.3kg, thể trạng đạt chuẩn bình thường.", _parent_user_id(1)),
         (6, 3, 60, 97.0, 18.6, "Đầu năm: Thừa cân nhẹ, tăng cường vận động ngoài trời.", _parent_user_id(1)),
         (7, 3, 3, 98.8, 18.4, "Khám mới nhất: Cân nặng duy trì ổn định, chiều cao tăng 1.8cm.", _parent_user_id(1)),
-        # Mam A (con lai: 11..17; chua be 4 & 5 chua co de demo)
         (8, 11, 5, 101.0, 16.0, "Thể lực tốt, tim phổi bình thường, răng miệng sạch.", ADMIN_USER_ID),
         (9, 12, 5, 97.5, 14.5, "Phát triển cân đối, uống sữa hạt đều nên tăng cân ổn định.", ADMIN_USER_ID),
         (10, 13, 5, 100.0, 15.6, "Khỏe mạnh, vận động nhanh nhẹn.", ADMIN_USER_ID),
@@ -956,7 +1878,6 @@ def _build_health_exams(
         (12, 15, 5, 99.0, 15.4, "Phát triển bình thường theo độ tuổi.", ADMIN_USER_ID),
         (13, 16, 5, 98.0, 14.8, "Thị lực tốt, cân nặng đạt chuẩn.", ADMIN_USER_ID),
         (14, 17, 5, 102.0, 19.2, "Thừa cân nhẹ, tăng cường hoạt động ngoài trời.", ADMIN_USER_ID),
-        # Mam B (6..10, 18..24 — co them lich su cho be 6 & 7)
         (15, 6, 45, 99.0, 15.3, "Khám đợt 1: Thể trạng bình thường.", ADMIN_USER_ID),
         (16, 6, 5, 100.2, 16.0, "Khám đợt 2: Tăng trưởng tốt cả chiều cao và cân nặng.", ADMIN_USER_ID),
         (17, 7, 45, 97.2, 14.1, "Khám đợt 1: Bình thường, lưu ý tránh phấn hoa.", ADMIN_USER_ID),
@@ -971,7 +1892,6 @@ def _build_health_exams(
         (26, 22, 5, 101.2, 16.1, "Phát triển rất tốt.", ADMIN_USER_ID),
         (27, 23, 5, 98.4, 14.4, "Bình thường, răng hàm đều đẹp.", ADMIN_USER_ID),
         (28, 24, 5, 96.8, 14.9, "Thể trạng bình thường theo lứa tuổi.", ADMIN_USER_ID),
-        # Choi A (25..36 — co lich su cho be 25)
         (29, 25, 45, 105.0, 16.5, "Khám đợt 1: Phát triển cân đối.", ADMIN_USER_ID),
         (30, 25, 4, 106.5, 17.2, "Khám đợt 2: Thể lực tốt, chiều cao vượt chuẩn nhẹ.", ADMIN_USER_ID),
         (31, 26, 4, 107.0, 17.8, "Khỏe mạnh, nhanh nhẹn.", ADMIN_USER_ID),
@@ -985,7 +1905,6 @@ def _build_health_exams(
         (39, 34, 4, 106.8, 20.4, "Thừa cân nhẹ, khuyến khích chơi thể thao buổi chiều.", ADMIN_USER_ID),
         (40, 35, 4, 103.8, 15.8, "Bình thường theo độ tuổi.", ADMIN_USER_ID),
         (41, 36, 4, 107.5, 17.9, "Sức khỏe tốt.", ADMIN_USER_ID),
-        # Choi B (37..46 — chua 47, 48 chua kham de demo)
         (42, 37, 4, 106.0, 17.4, "Phát triển tốt, tránh thực phẩm chứa đậu phộng.", ADMIN_USER_ID),
         (43, 38, 4, 105.0, 16.5, "Thể trạng bình thường.", ADMIN_USER_ID),
         (44, 39, 4, 106.2, 21.0, "Thừa cân, cần phối hợp dinh dưỡng giữa trường và gia đình.", ADMIN_USER_ID),
@@ -996,7 +1915,6 @@ def _build_health_exams(
         (49, 44, 4, 105.4, 16.3, "Sức khỏe ổn định.", ADMIN_USER_ID),
         (50, 45, 4, 106.5, 17.5, "Khỏe mạnh, vận động tốt.", ADMIN_USER_ID),
         (51, 46, 4, 103.9, 15.9, "Bình thường theo lứa tuổi.", ADMIN_USER_ID),
-        # La A (49..59 — chua 60 chua kham de demo)
         (52, 49, 2, 113.0, 19.5, "Phát triển tốt, sẵn sàng thể lực vào lớp 1.", ADMIN_USER_ID),
         (53, 50, 2, 112.0, 19.0, "Thể trạng cân đối, mắt sáng.", ADMIN_USER_ID),
         (54, 51, 2, 114.0, 23.8, "Thừa cân nhẹ, tăng cường vận động chạy nhảy.", ADMIN_USER_ID),
@@ -1008,14 +1926,22 @@ def _build_health_exams(
         (60, 57, 2, 113.0, 19.4, "Sức khỏe ổn định, đã lưu hồ sơ dị ứng Penicillin.", ADMIN_USER_ID),
         (61, 58, 2, 111.0, 18.6, "Bình thường theo độ tuổi.", ADMIN_USER_ID),
         (62, 59, 2, 115.0, 20.5, "Chiều cao tốt, thể lực khỏe.", ADMIN_USER_ID),
-        # Them 1 dot cu cho be 49
         (63, 49, 45, 111.5, 18.9, "Khám đợt 1: Thể trạng bình thường.", ADMIN_USER_ID),
     ]
 
     exams: list[HealthExamination] = []
-    for exam_idx, c_idx, days_ago, height, weight, conclusion, creator_uid in specs:
-        child = child_by_idx[c_idx]
-        exam_date = today - timedelta(days=days_ago)
+    existing_dates_by_child: dict[uuid.UUID, list[date]] = {}
+    unexamined_child_ids = {child_by_idx[i].child_id for i in UNEXAMINED_CHILD_INDICES}
+
+    def _add_exam(
+        exam_idx: int,
+        child: Child,
+        exam_date: date,
+        height: float,
+        weight: float,
+        conclusion: str,
+        creator_uid: uuid.UUID,
+    ) -> None:
         bmi = round(weight / ((height / 100.0) ** 2), 2)
         category: HealthCategory = classify_bmi_who(
             bmi,
@@ -1023,7 +1949,8 @@ def _build_health_exams(
             exam_date=exam_date,
             gender=child.gender,
         )
-        dt = now - timedelta(days=days_ago)
+        days_diff = (today - exam_date).days
+        dt = (now - timedelta(days=days_diff)).replace(hour=9, minute=30, second=0, microsecond=0)
         exams.append(
             HealthExamination(
                 examination_id=_exam_id(exam_idx),
@@ -1039,21 +1966,91 @@ def _build_health_exams(
                 updated_at=dt,
             )
         )
+        existing_dates_by_child.setdefault(child.child_id, []).append(exam_date)
+
+    for exam_idx, c_idx, days_ago, height, weight, conclusion, creator_uid in specs:
+        child = child_by_idx[c_idx]
+        _add_exam(
+            exam_idx=exam_idx,
+            child=child,
+            exam_date=today - timedelta(days=days_ago),
+            height=height,
+            weight=weight,
+            conclusion=conclusion,
+            creator_uid=creator_uid,
+        )
+
+    # 3 dot kham dinh ky trong 3 thang: Thang 9, Thang 10, Thang 11
+    wave_dates = [
+        d
+        for d in (
+            date(start_date.year, 9, 10),
+            date(start_date.year, 10, 15),
+            date(start_date.year, 11, 18),
+        )
+        if start_date <= d <= today
+    ]
+    base_by_grade = {
+        "Mầm": (98.0, 15.1),
+        "Chồi": (105.5, 17.0),
+        "Lá": (112.5, 19.4),
+    }
+
+    exam_idx = len(specs)
+    for w_idx, w_date in enumerate(wave_dates, start=1):
+        for c_pos, child in enumerate(children):
+            if child.child_id in unexamined_child_ids:
+                continue
+            prev_dates = existing_dates_by_child.get(child.child_id, [])
+            if any(abs((w_date - pd).days) <= 7 for pd in prev_dates):
+                continue
+
+            assert child.class_id is not None
+            grade = class_grades[child.class_id]
+            base_h, base_w = base_by_grade.get(grade, (100.0, 15.5))
+            h_var = ((c_pos * 13) % 7 - 3) * 0.6
+            height = round(base_h + h_var + (w_idx - 1) * 0.6, 1)
+
+            # ~82% binh thuong, ~9% nhe can, ~9% thua can
+            profile_mod = c_pos % 11
+            if profile_mod == 0:
+                weight = round(base_w * 0.80 + (w_idx - 1) * 0.2, 1)
+                note_suffix = "Thể trạng hơi nhẹ cân, lưu ý bổ sung thêm sữa và bữa phụ."
+            elif profile_mod == 10:
+                weight = round(base_w * 1.24 + (w_idx - 1) * 0.15, 1)
+                note_suffix = "Thừa cân nhẹ, khuyến khích tăng cường vận động ngoài trời."
+            else:
+                w_var = ((c_pos * 7) % 5 - 2) * 0.3
+                weight = round(base_w + w_var + (w_idx - 1) * 0.25, 1)
+                note_suffix = "Thể trạng đạt chuẩn phát triển WHO theo độ tuổi."
+
+            exam_idx += 1
+            _add_exam(
+                exam_idx=exam_idx,
+                child=child,
+                exam_date=w_date,
+                height=height,
+                weight=weight,
+                conclusion=f"Đợt khám định kỳ tháng {w_date.month}: {note_suffix}",
+                creator_uid=ADMIN_USER_ID,
+            )
+
     return exams
 
 
 def _build_health_incidents(
+    start_date: date,
+    today: date,
     now: datetime,
+    children: list[Child],
     child_by_idx: dict[int, Child],
     class_teacher: dict[uuid.UUID, uuid.UUID],
+    school_days: list[date],
 ) -> list[HealthIncident]:
-    """Xay dung 8 su co suc khoe (2 ca goc tu seed.sql + 6 ca lich su cac lop)."""
-    # (idx, child_idx, incident_type, offset_delta, temp, description, action_taken)
+    """Xay dung 8 su co goc + bo sung su co lich su trai deu 3 thang & 10 lop."""
     specs: list[tuple[int, int, str, timedelta, float | None, str, str]] = [
-        # 1 & 2 giu nguyen noi dung tu backend/seed.sql
         (1, 1, HealthIncidentType.HIGH_FEVER.value, timedelta(hours=2), 39.2, "Bé Gia Bảo trán nóng ran, quấy khóc, đo nhiệt kế điện tử 39.2 độ C.", "Cô đã chườm ấm trán, nách, bẹn cho bé, cởi bớt áo khoác và gọi phụ huynh đến đón."),
         (2, 2, HealthIncidentType.ACUTE_ALLERGY.value, timedelta(days=1), None, "Bé Ngọc Ánh xuất hiện mẩn đỏ ở cổ và quanh miệng sau giờ ăn xế.", "Cho bé uống nước lọc, bôi kem làm dịu da dị ứng theo hướng dẫn y tế của trường."),
-        # 6 ca bo sung
         (3, 5, HealthIncidentType.HIGH_FEVER.value, timedelta(days=4), 38.6, "Bé Đức Anh sốt 38.6 độ C sau giấc ngủ trưa, kèm sổ mũi.", "Đưa bé xuống phòng y tế nghỉ ngơi, lau ấm và báo phụ huynh."),
         (4, 13, HealthIncidentType.SEVERE_INJURY.value, timedelta(days=7), None, "Bé Gia Hưng bị trượt chân ngã khi chạy ở sân cỏ, trầy xước đầu gối trái.", "Rửa sạch vết xước bằng nước muối sinh lý, sát khuẩn Povidine và dán băng cá nhân."),
         (5, 7, HealthIncidentType.ACUTE_ALLERGY.value, timedelta(days=10), None, "Bé Bảo Ngọc hắt hơi liên tục và ngứa mắt nhẹ sau giờ dạo vườn cổ tích.", "Đưa bé vào phòng máy lạnh rửa mặt sạch sẽ, theo dõi 30 phút đã ổn định."),
@@ -1082,11 +2079,66 @@ def _build_health_incidents(
                 updated_at=now if idx <= 2 else rep_at,
             )
         )
+
+    # Bo sung 32 su co lich su trai deu tu start_date den today - 1
+    past_days = [d for d in school_days if start_date <= d < today]
+    allergy_children = [c for c in children if c.allergy_status == "present"]
+    if past_days:
+        step = max(1, len(past_days) // 32)
+        inc_idx = len(specs)
+        for k in range(32):
+            d = past_days[min(k * step, len(past_days) - 1)]
+            days_diff = (today - d).days
+            rep_at = (now - timedelta(days=days_diff)).replace(hour=10 + (k % 5), minute=15, second=0, microsecond=0)
+            mod = k % 4
+            if mod == 0:
+                child = children[(k * 19) % len(children)]
+                inc_type = HealthIncidentType.HIGH_FEVER.value
+                temp = round(38.3 + (k % 5) * 0.2, 1)
+                desc = f"Bé {child.nickname or child.full_name} sốt {temp} độ C sau giờ ăn trưa."
+                action = "Chườm ấm hạ nhiệt, cho uống nước và thông báo phụ huynh."
+            elif mod == 1:
+                child = children[(k * 23) % len(children)]
+                inc_type = HealthIncidentType.SEVERE_INJURY.value
+                temp = None
+                desc = f"Bé {child.nickname or child.full_name} trầy xước nhẹ đầu gối khi chơi cầu trượt."
+                action = "Rửa sạch bằng nước muối sinh lý, sát khuẩn và dán băng cá nhân."
+            elif mod == 2 and allergy_children:
+                child = allergy_children[k % len(allergy_children)]
+                inc_type = HealthIncidentType.ACUTE_ALLERGY.value
+                temp = None
+                desc = f"Bé {child.nickname or child.full_name} hơi mẩn đỏ vùng má do thời tiết hanh khô."
+                action = "Rửa mặt sạch, bôi kem dưỡng dịu da và theo dõi tại lớp."
+            else:
+                child = children[(k * 29) % len(children)]
+                inc_type = HealthIncidentType.OTHER.value
+                temp = 37.0
+                desc = f"Bé {child.nickname or child.full_name} mệt nhẹ và ăn ít hơn mọi ngày."
+                action = "Cho bé nghỉ ngơi ở phòng y tế, uống nước ấm và báo gia đình."
+
+            assert child.class_id is not None
+            inc_idx += 1
+            incidents.append(
+                HealthIncident(
+                    incident_id=_incident_id(inc_idx),
+                    child_id=child.child_id,
+                    class_id=child.class_id,
+                    reported_by_id=class_teacher[child.class_id],
+                    incident_type=inc_type,
+                    reported_at=rep_at,
+                    temperature=temp,
+                    description=desc,
+                    action_taken=action,
+                    created_at=rep_at,
+                    updated_at=rep_at,
+                )
+            )
+
     return incidents
 
 
 def _build_bugs(now: datetime) -> tuple[list[BugReport], list[BugReportAttachment], list[BugReportHistory]]:
-    """Giu nguyen 9 bug report + 5 attachment + 22 history goc tu seed.sql va bo sung 6 ticket moi."""
+    """Giu nguyen 15 bug report + 5 attachment + 34 history goc va bo sung 10 ticket trong 3 thang."""
     long_desc_block = (
         'Khi em cuộn danh sách trẻ trong lớp xuống khoảng 20 dòng thì giao diện bắt đầu hiển thị '
         'tràn ra ngoài khung màn hình và làm che mất nút "Tạo báo cáo mới" ở phía dưới. Em đã thử '
@@ -1177,7 +2229,7 @@ def _build_bugs(now: datetime) -> tuple[list[BugReport], list[BugReportAttachmen
             app_version="1.2.1", build_number="39", os_version="Android 13", device_model="Xiaomi Redmi Note 11", network_type="wifi",
             resolved_at=now - timedelta(days=20), closed_at=now - timedelta(days=18), created_at=now - timedelta(days=25), updated_at=now - timedelta(days=18),
         ),
-        # 6 ticket bo sung (10..15) de Admin Web co du 15 ticket & phan trang
+        # 10..15 giu nguyen tu seed_demo v1
         BugReport(
             bug_report_id=_bug_id(10), user_id=USER_HUONG, teacher_id=None,
             title="Lịch học thứ 6 hiển thị chậm khi đổi giữa hai lớp",
@@ -1260,43 +2312,43 @@ def _build_bugs(now: datetime) -> tuple[list[BugReport], list[BugReportAttachmen
         BugReportAttachment(
             attachment_id=_attach_id(5), bug_report_id=_bug_id(8),
             file_url="https://minio.kinderlog.local/bug-reports/2026/10/09/screenshot-loi-thanh-toan.png",
-            file_name="screenshot-app-bao-sai-so-tien.png", file_size=198437, mime_type="image/png",
-            description="Screenshot app báo số tiền sai (5.000.000đ thay vì 2.500.000đ)",
+            file_name="screenshot-loi-thanh-toan.png", file_size=294102, mime_type="image/png",
+            description="Ảnh chụp màn hình hệ thống báo 5.000.000đ thay vì 2.500.000đ",
             created_at=now - timedelta(days=3), updated_at=now - timedelta(days=3),
         ),
     ]
 
     histories: list[BugReportHistory] = [
-        # 1..22: giu nguyen tu seed.sql
+        # 1..22 giu nguyen tu seed.sql
         BugReportHistory(history_id=_history_id(1), bug_report_id=_bug_id(1), changed_by_id=USER_MAI, old_status=None, new_status=BugStatus.OPEN, old_teacher_id=None, new_teacher_id=None, comment="Report created by teacher", created_at=now - timedelta(hours=2), updated_at=now - timedelta(hours=2)),
         BugReportHistory(history_id=_history_id(2), bug_report_id=_bug_id(2), changed_by_id=_parent_user_id(1), old_status=None, new_status=BugStatus.OPEN, old_teacher_id=None, new_teacher_id=None, comment="Report created by parent", created_at=now - timedelta(days=1), updated_at=now - timedelta(days=1)),
-        BugReportHistory(history_id=_history_id(3), bug_report_id=_bug_id(2), changed_by_id=ADMIN_USER_ID, old_status=BugStatus.OPEN, new_status=BugStatus.IN_PROGRESS, old_teacher_id=None, new_teacher_id=TEACHER_MAI, comment="Đã assign cho Cô Mai xử lý FCM token. Đang kiểm tra log.", created_at=now - timedelta(hours=12), updated_at=now - timedelta(hours=12)),
+        BugReportHistory(history_id=_history_id(3), bug_report_id=_bug_id(2), changed_by_id=ADMIN_USER_ID, old_status=BugStatus.OPEN, new_status=BugStatus.IN_PROGRESS, old_teacher_id=None, new_teacher_id=TEACHER_MAI, comment="Đã gán cho Cô Mai kiểm tra FCM token trên thiết bị Android.", created_at=now - timedelta(hours=12), updated_at=now - timedelta(hours=12)),
         BugReportHistory(history_id=_history_id(4), bug_report_id=_bug_id(3), changed_by_id=USER_LAN, old_status=None, new_status=BugStatus.OPEN, old_teacher_id=None, new_teacher_id=None, comment="Report created by teacher", created_at=now - timedelta(days=5), updated_at=now - timedelta(days=5)),
-        BugReportHistory(history_id=_history_id(5), bug_report_id=_bug_id(3), changed_by_id=ADMIN_USER_ID, old_status=BugStatus.OPEN, new_status=BugStatus.IN_PROGRESS, old_teacher_id=None, new_teacher_id=TEACHER_MAI, comment="Đang fix responsive layout cho mobile nhỏ.", created_at=now - timedelta(days=3), updated_at=now - timedelta(days=3)),
-        BugReportHistory(history_id=_history_id(6), bug_report_id=_bug_id(3), changed_by_id=ADMIN_USER_ID, old_status=BugStatus.IN_PROGRESS, new_status=BugStatus.RESOLVED, old_teacher_id=TEACHER_MAI, new_teacher_id=TEACHER_MAI, comment="Đã fix bằng cách thêm SafeArea + MediaQuery padding. Build mới 1.2.3 đã deploy lên TestFlight.", created_at=now - timedelta(hours=2), updated_at=now - timedelta(hours=2)),
+        BugReportHistory(history_id=_history_id(5), bug_report_id=_bug_id(3), changed_by_id=ADMIN_USER_ID, old_status=BugStatus.OPEN, new_status=BugStatus.IN_PROGRESS, old_teacher_id=None, new_teacher_id=TEACHER_MAI, comment="Bắt đầu điều chỉnh responsive padding cho màn hình < 5.5 inch.", created_at=now - timedelta(days=3), updated_at=now - timedelta(days=3)),
+        BugReportHistory(history_id=_history_id(6), bug_report_id=_bug_id(3), changed_by_id=ADMIN_USER_ID, old_status=BugStatus.IN_PROGRESS, new_status=BugStatus.RESOLVED, old_teacher_id=TEACHER_MAI, new_teacher_id=TEACHER_MAI, comment="Đã fix padding dưới cùng cho iPhone SE 2 và Samsung A13.", created_at=now - timedelta(hours=2), updated_at=now - timedelta(hours=2)),
         BugReportHistory(history_id=_history_id(7), bug_report_id=_bug_id(4), changed_by_id=_parent_user_id(2), old_status=None, new_status=BugStatus.OPEN, old_teacher_id=None, new_teacher_id=None, comment="Report created by parent", created_at=now - timedelta(days=15), updated_at=now - timedelta(days=15)),
-        BugReportHistory(history_id=_history_id(8), bug_report_id=_bug_id(4), changed_by_id=ADMIN_USER_ID, old_status=BugStatus.OPEN, new_status=BugStatus.IN_PROGRESS, old_teacher_id=None, new_teacher_id=TEACHER_LAN, comment="Cô Lan đang investigate timeout issue.", created_at=now - timedelta(days=12), updated_at=now - timedelta(days=12)),
-        BugReportHistory(history_id=_history_id(9), bug_report_id=_bug_id(4), changed_by_id=ADMIN_USER_ID, old_status=BugStatus.IN_PROGRESS, new_status=BugStatus.RESOLVED, old_teacher_id=TEACHER_LAN, new_teacher_id=TEACHER_LAN, comment="Root cause: MinIO chunk size quá nhỏ (5MB). Đã bump lên 15MB. PR #141 merged.", created_at=now - timedelta(days=10), updated_at=now - timedelta(days=10)),
-        BugReportHistory(history_id=_history_id(10), bug_report_id=_bug_id(4), changed_by_id=ADMIN_USER_ID, old_status=BugStatus.RESOLVED, new_status=BugStatus.CLOSED, old_teacher_id=TEACHER_LAN, new_teacher_id=TEACHER_LAN, comment="Phụ huynh Nam đã xác nhận app upload OK. Đóng ticket.", created_at=now - timedelta(days=8), updated_at=now - timedelta(days=8)),
+        BugReportHistory(history_id=_history_id(8), bug_report_id=_bug_id(4), changed_by_id=ADMIN_USER_ID, old_status=BugStatus.OPEN, new_status=BugStatus.IN_PROGRESS, old_teacher_id=None, new_teacher_id=TEACHER_LAN, comment="Đã gán cho Cô Lan phối hợp kiểm tra log upload MinIO.", created_at=now - timedelta(days=13), updated_at=now - timedelta(days=13)),
+        BugReportHistory(history_id=_history_id(9), bug_report_id=_bug_id(4), changed_by_id=ADMIN_USER_ID, old_status=BugStatus.IN_PROGRESS, new_status=BugStatus.RESOLVED, old_teacher_id=TEACHER_LAN, new_teacher_id=TEACHER_LAN, comment="Đã tăng timeout API upload từ 30s lên 120s và tối ưu chunk upload.", created_at=now - timedelta(days=10), updated_at=now - timedelta(days=10)),
+        BugReportHistory(history_id=_history_id(10), bug_report_id=_bug_id(4), changed_by_id=ADMIN_USER_ID, old_status=BugStatus.RESOLVED, new_status=BugStatus.CLOSED, old_teacher_id=TEACHER_LAN, new_teacher_id=TEACHER_LAN, comment="Phụ huynh xác nhận upload mượt mà.", created_at=now - timedelta(days=8), updated_at=now - timedelta(days=8)),
         BugReportHistory(history_id=_history_id(11), bug_report_id=_bug_id(5), changed_by_id=_parent_user_id(3), old_status=None, new_status=BugStatus.OPEN, old_teacher_id=None, new_teacher_id=None, comment="Report created by parent", created_at=now - timedelta(days=7), updated_at=now - timedelta(days=7)),
-        BugReportHistory(history_id=_history_id(12), bug_report_id=_bug_id(5), changed_by_id=ADMIN_USER_ID, old_status=BugStatus.OPEN, new_status=BugStatus.WONT_FIX, old_teacher_id=None, new_teacher_id=None, comment="Dark mode là feature mới, không phải bug. Sẽ đưa vào backlog Q1/2027.", created_at=now - timedelta(days=6), updated_at=now - timedelta(days=6)),
-        BugReportHistory(history_id=_history_id(13), bug_report_id=_bug_id(6), changed_by_id=USER_LAN, old_status=None, new_status=BugStatus.OPEN, old_teacher_id=None, new_teacher_id=None, comment="Report created by teacher", created_at=now - timedelta(hours=6), updated_at=now - timedelta(hours=6)),
+        BugReportHistory(history_id=_history_id(12), bug_report_id=_bug_id(5), changed_by_id=ADMIN_USER_ID, old_status=BugStatus.OPEN, new_status=BugStatus.WONT_FIX, old_teacher_id=None, new_teacher_id=None, comment="Ghi nhận đề xuất cho roadmap phiên bản 2.0.", created_at=now - timedelta(days=6), updated_at=now - timedelta(days=6)),
+        BugReportHistory(history_id=_history_id(13), bug_report_id=_bug_id(6), changed_by_id=USER_LAN, old_status=None, new_status=BugStatus.OPEN, old_teacher_id=None, new_teacher_id=None, comment="Report created by teacher with 3 screenshot attachments", created_at=now - timedelta(hours=6), updated_at=now - timedelta(hours=6)),
         BugReportHistory(history_id=_history_id(14), bug_report_id=_bug_id(7), changed_by_id=_parent_user_id(4), old_status=None, new_status=BugStatus.OPEN, old_teacher_id=None, new_teacher_id=None, comment="Report created by parent", created_at=now - timedelta(days=35), updated_at=now - timedelta(days=35)),
-        BugReportHistory(history_id=_history_id(15), bug_report_id=_bug_id(8), changed_by_id=_parent_user_id(5), old_status=None, new_status=BugStatus.OPEN, old_teacher_id=None, new_teacher_id=None, comment="Report created by parent", created_at=now - timedelta(days=3), updated_at=now - timedelta(days=3)),
-        BugReportHistory(history_id=_history_id(16), bug_report_id=_bug_id(8), changed_by_id=ADMIN_USER_ID, old_status=BugStatus.OPEN, new_status=BugStatus.IN_PROGRESS, old_teacher_id=None, new_teacher_id=TEACHER_MAI, comment="Đã giao cho Cô Mai liên hệ phụ huynh xác minh hóa đơn.", created_at=now - timedelta(days=2), updated_at=now - timedelta(days=2)),
-        BugReportHistory(history_id=_history_id(17), bug_report_id=_bug_id(8), changed_by_id=ADMIN_USER_ID, old_status=None, new_status=None, old_teacher_id=TEACHER_MAI, new_teacher_id=TEACHER_LAN, comment="Cô Mai bận họp phụ huynh, chuyển qua Cô Lan (có kinh nghiệm xử lý payment issues).", created_at=now - timedelta(days=1), updated_at=now - timedelta(days=1)),
-        BugReportHistory(history_id=_history_id(18), bug_report_id=_bug_id(8), changed_by_id=USER_LAN, old_status=None, new_status=None, old_teacher_id=TEACHER_LAN, new_teacher_id=TEACHER_LAN, comment="Đã xác minh: payment gateway trả về amount*2 do bug ở webhook handler. Đang liên hệ backend team rollback.", created_at=now - timedelta(hours=6), updated_at=now - timedelta(hours=6)),
-        BugReportHistory(history_id=_history_id(19), bug_report_id=_bug_id(9), changed_by_id=USER_MAI, old_status=None, new_status=BugStatus.OPEN, old_teacher_id=None, new_teacher_id=None, comment="Report created by teacher", created_at=now - timedelta(days=25), updated_at=now - timedelta(days=25)),
-        BugReportHistory(history_id=_history_id(20), bug_report_id=_bug_id(9), changed_by_id=ADMIN_USER_ID, old_status=BugStatus.OPEN, new_status=BugStatus.IN_PROGRESS, old_teacher_id=None, new_teacher_id=TEACHER_LAN, comment="Cô Lan đang kiểm tra AudioService config.", created_at=now - timedelta(days=23), updated_at=now - timedelta(days=23)),
-        BugReportHistory(history_id=_history_id(21), bug_report_id=_bug_id(9), changed_by_id=ADMIN_USER_ID, old_status=BugStatus.IN_PROGRESS, new_status=BugStatus.RESOLVED, old_teacher_id=TEACHER_LAN, new_teacher_id=TEACHER_LAN, comment="Root cause: notification channel dùng IMPORTANCE_LOW bị hệ thống cắt ngắn. Đã bump lên IMPORTANCE_DEFAULT. Build 1.2.2 deploy lên Play Store.", created_at=now - timedelta(days=20), updated_at=now - timedelta(days=20)),
-        BugReportHistory(history_id=_history_id(22), bug_report_id=_bug_id(9), changed_by_id=ADMIN_USER_ID, old_status=BugStatus.RESOLVED, new_status=BugStatus.CLOSED, old_teacher_id=TEACHER_LAN, new_teacher_id=TEACHER_LAN, comment="Cô Mai xác nhận âm thanh phát đủ sau khi cập nhật app. Đóng ticket.", created_at=now - timedelta(days=18), updated_at=now - timedelta(days=18)),
-        # 23..36: lich su cho 6 ticket moi (10..15)
+        BugReportHistory(history_id=_history_id(15), bug_report_id=_bug_id(8), changed_by_id=_parent_user_id(5), old_status=None, new_status=BugStatus.OPEN, old_teacher_id=None, new_teacher_id=None, comment="Report created by parent with 2 payment receipt screenshots", created_at=now - timedelta(days=3), updated_at=now - timedelta(days=3)),
+        BugReportHistory(history_id=_history_id(16), bug_report_id=_bug_id(8), changed_by_id=ADMIN_USER_ID, old_status=BugStatus.OPEN, new_status=BugStatus.IN_PROGRESS, old_teacher_id=None, new_teacher_id=TEACHER_LAN, comment="Đang kiểm tra giao dịch chuyển khoản và đối chiếu hóa đơn.", created_at=now - timedelta(days=2), updated_at=now - timedelta(days=2)),
+        BugReportHistory(history_id=_history_id(17), bug_report_id=_bug_id(8), changed_by_id=ADMIN_USER_ID, old_status=BugStatus.IN_PROGRESS, new_status=BugStatus.IN_PROGRESS, old_teacher_id=TEACHER_LAN, new_teacher_id=TEACHER_LAN, comment="Đã xác nhận giao dịch 2.500.000đ hợp lệ, đang chuẩn bị điều chỉnh lại hóa đơn.", created_at=now - timedelta(hours=6), updated_at=now - timedelta(hours=6)),
+        BugReportHistory(history_id=_history_id(18), bug_report_id=_bug_id(9), changed_by_id=USER_MAI, old_status=None, new_status=BugStatus.OPEN, old_teacher_id=None, new_teacher_id=None, comment="Report created by teacher", created_at=now - timedelta(days=25), updated_at=now - timedelta(days=25)),
+        BugReportHistory(history_id=_history_id(19), bug_report_id=_bug_id(9), changed_by_id=ADMIN_USER_ID, old_status=BugStatus.OPEN, new_status=BugStatus.IN_PROGRESS, old_teacher_id=None, new_teacher_id=TEACHER_LAN, comment="Đang kiểm tra audio codec và cấu hình notification channel trên Android.", created_at=now - timedelta(days=23), updated_at=now - timedelta(days=23)),
+        BugReportHistory(history_id=_history_id(20), bug_report_id=_bug_id(9), changed_by_id=ADMIN_USER_ID, old_status=BugStatus.IN_PROGRESS, new_status=BugStatus.RESOLVED, old_teacher_id=TEACHER_LAN, new_teacher_id=TEACHER_LAN, comment="Đã sửa audio channel priority, phát đủ 5 giây không bị ngắt.", created_at=now - timedelta(days=20), updated_at=now - timedelta(days=20)),
+        BugReportHistory(history_id=_history_id(21), bug_report_id=_bug_id(9), changed_by_id=ADMIN_USER_ID, old_status=BugStatus.RESOLVED, new_status=BugStatus.CLOSED, old_teacher_id=TEACHER_LAN, new_teacher_id=TEACHER_LAN, comment="Cô Mai xác nhận âm thanh phát đầy đủ sau khi cập nhật app.", created_at=now - timedelta(days=18), updated_at=now - timedelta(days=18)),
+        BugReportHistory(history_id=_history_id(22), bug_report_id=_bug_id(9), changed_by_id=ADMIN_USER_ID, old_status=BugStatus.CLOSED, new_status=BugStatus.CLOSED, old_teacher_id=TEACHER_LAN, new_teacher_id=TEACHER_LAN, comment="Đóng ticket sau kiểm tra trên bản 1.2.2.", created_at=now - timedelta(days=18), updated_at=now - timedelta(days=18)),
+        # 23..34 cho 6 bug bo sung (10..15)
         BugReportHistory(history_id=_history_id(23), bug_report_id=_bug_id(10), changed_by_id=USER_HUONG, old_status=None, new_status=BugStatus.OPEN, old_teacher_id=None, new_teacher_id=None, comment="Report created by teacher", created_at=now - timedelta(days=2), updated_at=now - timedelta(days=2)),
         BugReportHistory(history_id=_history_id(24), bug_report_id=_bug_id(11), changed_by_id=USER_THAO, old_status=None, new_status=BugStatus.OPEN, old_teacher_id=None, new_teacher_id=None, comment="Report created by teacher", created_at=now - timedelta(days=4), updated_at=now - timedelta(days=4)),
-        BugReportHistory(history_id=_history_id(25), bug_report_id=_bug_id(11), changed_by_id=ADMIN_USER_ID, old_status=BugStatus.OPEN, new_status=BugStatus.IN_PROGRESS, old_teacher_id=None, new_teacher_id=TEACHER_THAO, comment="Đã kiểm tra state provider sau thao tác duyệt đơn.", created_at=now - timedelta(days=3), updated_at=now - timedelta(days=3)),
-        BugReportHistory(history_id=_history_id(26), bug_report_id=_bug_id(11), changed_by_id=ADMIN_USER_ID, old_status=BugStatus.IN_PROGRESS, new_status=BugStatus.RESOLVED, old_teacher_id=TEACHER_THAO, new_teacher_id=TEACHER_THAO, comment="Đã invalidate cache danh sách điểm danh ngay sau khi duyệt đơn.", created_at=now - timedelta(days=1), updated_at=now - timedelta(days=1)),
+        BugReportHistory(history_id=_history_id(25), bug_report_id=_bug_id(11), changed_by_id=ADMIN_USER_ID, old_status=BugStatus.OPEN, new_status=BugStatus.IN_PROGRESS, old_teacher_id=None, new_teacher_id=TEACHER_THAO, comment="Đã kiểm tra cache state sau duyệt đơn nghỉ.", created_at=now - timedelta(days=3), updated_at=now - timedelta(days=3)),
+        BugReportHistory(history_id=_history_id(26), bug_report_id=_bug_id(11), changed_by_id=ADMIN_USER_ID, old_status=BugStatus.IN_PROGRESS, new_status=BugStatus.RESOLVED, old_teacher_id=TEACHER_THAO, new_teacher_id=TEACHER_THAO, comment="Đã trigger refresh sĩ số ngay sau khi duyệt/từ chối đơn.", created_at=now - timedelta(days=1), updated_at=now - timedelta(days=1)),
         BugReportHistory(history_id=_history_id(27), bug_report_id=_bug_id(12), changed_by_id=_parent_user_id(6), old_status=None, new_status=BugStatus.OPEN, old_teacher_id=None, new_teacher_id=None, comment="Report created by parent", created_at=now - timedelta(days=2), updated_at=now - timedelta(days=2)),
-        BugReportHistory(history_id=_history_id(28), bug_report_id=_bug_id(12), changed_by_id=ADMIN_USER_ID, old_status=BugStatus.OPEN, new_status=BugStatus.IN_PROGRESS, old_teacher_id=None, new_teacher_id=TEACHER_NGOC, comment="Đang kiểm tra race condition khi refresh token trong lúc đổi bé.", created_at=now - timedelta(hours=10), updated_at=now - timedelta(hours=10)),
+        BugReportHistory(history_id=_history_id(28), bug_report_id=_bug_id(12), changed_by_id=ADMIN_USER_ID, old_status=BugStatus.OPEN, new_status=BugStatus.IN_PROGRESS, old_teacher_id=None, new_teacher_id=TEACHER_NGOC, comment="Đang kiểm tra Redis session refresh khi đổi child_id.", created_at=now - timedelta(hours=10), updated_at=now - timedelta(hours=10)),
         BugReportHistory(history_id=_history_id(29), bug_report_id=_bug_id(13), changed_by_id=USER_NGOC, old_status=None, new_status=BugStatus.OPEN, old_teacher_id=None, new_teacher_id=None, comment="Report created by teacher", created_at=now - timedelta(hours=18), updated_at=now - timedelta(hours=18)),
         BugReportHistory(history_id=_history_id(30), bug_report_id=_bug_id(14), changed_by_id=_parent_user_id(7), old_status=None, new_status=BugStatus.OPEN, old_teacher_id=None, new_teacher_id=None, comment="Report created by parent", created_at=now - timedelta(days=16), updated_at=now - timedelta(days=16)),
         BugReportHistory(history_id=_history_id(31), bug_report_id=_bug_id(14), changed_by_id=ADMIN_USER_ID, old_status=BugStatus.OPEN, new_status=BugStatus.IN_PROGRESS, old_teacher_id=None, new_teacher_id=TEACHER_LAN, comment="Đang sắp xếp lại danh sách ngày khám theo chiều tăng dần.", created_at=now - timedelta(days=15), updated_at=now - timedelta(days=15)),
@@ -1305,12 +2357,90 @@ def _build_bugs(now: datetime) -> tuple[list[BugReport], list[BugReportAttachmen
         BugReportHistory(history_id=_history_id(34), bug_report_id=_bug_id(15), changed_by_id=_parent_user_id(11), old_status=None, new_status=BugStatus.OPEN, old_teacher_id=None, new_teacher_id=None, comment="Report created by parent", created_at=now - timedelta(hours=8), updated_at=now - timedelta(hours=8)),
     ]
 
+    # Bo sung 10 ticket lich su trai deu trong 3 thang (16..25)
+    extra_bug_specs: list[tuple[int, uuid.UUID, uuid.UUID | None, str, str, BugCategory, BugSeverity, BugStatus, int]] = [
+        (16, USER_PHUONG, TEACHER_PHUONG, "Đồng bộ điểm danh sáng mất hơn 5 giây", "Khi bấm lưu điểm danh toàn lớp 23 bé, thanh loading quay hơi lâu vào giờ cao điểm.", BugCategory.PERFORMANCE, BugSeverity.LOW, BugStatus.CLOSED, 88),
+        (17, USER_TRANG, TEACHER_TRANG, "Không lọc được báo cáo tuần trước trên Admin Web", "Khi chọn bộ lọc ngày cũ ở màn tổng hợp lớp Chồi C, bảng hiển thị chậm.", BugCategory.DATA, BugSeverity.MEDIUM, BugStatus.CLOSED, 80),
+        (18, _parent_user_id(56), None, "Ảnh bữa ăn trưa tải chậm trên 4G", "Mở xem lại báo cáo ngày cũ bằng mạng di động hơi chậm hơn wifi.", BugCategory.NETWORK, BugSeverity.LOW, BugStatus.WONT_FIX, 72),
+        (19, USER_LINH, TEACHER_LINH, "Cảnh báo trùng phòng chức năng khi xếp TKB", "Khi kéo tiết Mỹ thuật sang thứ 5, thông báo trùng phòng hiện đúng nhưng chữ hơi dài.", BugCategory.UI, BugSeverity.LOW, BugStatus.CLOSED, 65),
+        (20, USER_HA, TEACHER_HA, "Xuất file Excel sổ sức khỏe bị lệch cột ghi chú", "Cột kết luận chung bị cắt nhẹ khi mở trên WPS Office.", BugCategory.DATA, BugSeverity.MEDIUM, BugStatus.RESOLVED, 55),
+        (21, _parent_user_id(65), None, "Nút gửi phản hồi bấm 2 lần bị gửi đúp", "Khi mạng yếu bấm gửi nhanh 2 lần tạo 2 tin nhắn giống nhau.", BugCategory.UI, BugSeverity.MEDIUM, BugStatus.CLOSED, 48),
+        (22, USER_VY, TEACHER_VY, "Âm thanh ghi âm lớp Lá C hơi nhỏ khi phát lại", "Nghe lại file ghi âm trong lớp có tiếng quạt hơi ồn.", BugCategory.OTHER, BugSeverity.LOW, BugStatus.RESOLVED, 42),
+        (23, _parent_user_id(80), TEACHER_MAI, "Thông báo đơn xin nghỉ duyệt chậm 2 phút", "Nhận được push thông báo sau khi cô bấm duyệt khoảng 2 phút.", BugCategory.NOTIFICATION, BugSeverity.LOW, BugStatus.CLOSED, 34),
+        (24, USER_PHUONG, None, "Màn hình chi tiết bé không tự cuộn lên đầu trang", "Khi chuyển từ bé trước sang bé sau vị trí cuộn vẫn giữ nguyên.", BugCategory.UI, BugSeverity.LOW, BugStatus.IN_PROGRESS, 28),
+        (25, _parent_user_id(95), None, "Không xem được lịch sử khám sức khỏe tháng 9", "Trên thiết bị cũ cần kéo xuống để tải thêm dữ liệu.", BugCategory.DATA, BugSeverity.MEDIUM, BugStatus.OPEN, 19),
+    ]
+    h_idx = 34
+    for b_idx, uid, tid, title, desc, cat, sev, st, days_ago in extra_bug_specs:
+        c_at = now - timedelta(days=days_ago)
+        res_at = (c_at + timedelta(days=2)) if st in (BugStatus.RESOLVED, BugStatus.CLOSED) else None
+        cls_at = (c_at + timedelta(days=4)) if st == BugStatus.CLOSED else None
+        bugs.append(
+            BugReport(
+                bug_report_id=_bug_id(b_idx),
+                user_id=uid,
+                teacher_id=tid,
+                title=title,
+                description=desc,
+                category=cat,
+                severity=sev,
+                status=st,
+                app_version="1.2.3",
+                build_number="42",
+                os_version="Android 14",
+                device_model="Samsung Galaxy A54",
+                network_type="wifi",
+                resolved_at=res_at,
+                closed_at=cls_at,
+                created_at=c_at,
+                updated_at=cls_at or res_at or c_at,
+            )
+        )
+        h_idx += 1
+        histories.append(
+            BugReportHistory(
+                history_id=_history_id(h_idx),
+                bug_report_id=_bug_id(b_idx),
+                changed_by_id=uid,
+                old_status=None,
+                new_status=BugStatus.OPEN,
+                old_teacher_id=None,
+                new_teacher_id=None,
+                comment="Report created",
+                created_at=c_at,
+                updated_at=c_at,
+            )
+        )
+        if st != BugStatus.OPEN:
+            h_idx += 1
+            histories.append(
+                BugReportHistory(
+                    history_id=_history_id(h_idx),
+                    bug_report_id=_bug_id(b_idx),
+                    changed_by_id=ADMIN_USER_ID,
+                    old_status=BugStatus.OPEN,
+                    new_status=st,
+                    old_teacher_id=None,
+                    new_teacher_id=tid,
+                    comment="Đã cập nhật trạng thái xử lý",
+                    created_at=cls_at or res_at or (c_at + timedelta(days=1)),
+                    updated_at=cls_at or res_at or (c_at + timedelta(days=1)),
+                )
+            )
+
     return bugs, attachments, histories
 
 
-def build_dataset(today: date | None = None, now: datetime | None = None) -> SeedDataset:
+def build_dataset(
+    start_date: date | None = None,
+    today: date | None = None,
+    now: datetime | None = None,
+) -> SeedDataset:
     """Tao toan bo bo du lieu chuan trong bo nho (100% deterministic, khong random)."""
     ref_today = today or get_today()
+    ref_start = start_date or DEFAULT_START_DATE
+    if ref_start > ref_today:
+        raise ValueError(f"start_date ({ref_start}) khong duoc lon hon today ({ref_today})")
     ref_now = now or datetime.now(timezone.utc)
 
     schools = [
@@ -1333,7 +2463,13 @@ def build_dataset(today: date | None = None, now: datetime | None = None) -> See
         Class_(class_id=CLASS_CHOI_A, school_id=SCHOOL_ID, name="Chồi A", grade_label="Chồi", room_number="Room 201", capacity=25, is_active=True, created_at=ref_now, updated_at=ref_now),
         Class_(class_id=CLASS_CHOI_B, school_id=SCHOOL_ID, name="Chồi B", grade_label="Chồi", room_number="Room 202", capacity=25, is_active=True, created_at=ref_now, updated_at=ref_now),
         Class_(class_id=CLASS_LA_A, school_id=SCHOOL_ID, name="Lá A", grade_label="Lá", room_number="Room 301", capacity=25, is_active=True, created_at=ref_now, updated_at=ref_now),
+        Class_(class_id=CLASS_MAM_C, school_id=SCHOOL_ID, name="Mầm C", grade_label="Mầm", room_number="Room 103", capacity=25, is_active=True, created_at=ref_now, updated_at=ref_now),
+        Class_(class_id=CLASS_CHOI_C, school_id=SCHOOL_ID, name="Chồi C", grade_label="Chồi", room_number="Room 203", capacity=25, is_active=True, created_at=ref_now, updated_at=ref_now),
+        Class_(class_id=CLASS_CHOI_D, school_id=SCHOOL_ID, name="Chồi D", grade_label="Chồi", room_number="Room 204", capacity=25, is_active=True, created_at=ref_now, updated_at=ref_now),
+        Class_(class_id=CLASS_LA_B, school_id=SCHOOL_ID, name="Lá B", grade_label="Lá", room_number="Room 302", capacity=25, is_active=True, created_at=ref_now, updated_at=ref_now),
+        Class_(class_id=CLASS_LA_C, school_id=SCHOOL_ID, name="Lá C", grade_label="Lá", room_number="Room 303", capacity=25, is_active=True, created_at=ref_now, updated_at=ref_now),
     ]
+    class_grades: dict[uuid.UUID, str] = {c.class_id: (c.grade_label or "Mầm") for c in classes}
 
     teachers = [
         Teacher(teacher_id=TEACHER_MAI, school_id=SCHOOL_ID, class_id=CLASS_MAM_A, full_name="Nguyễn Thị Mai", email="shimarin395@gmail.com", phone="0987654321", status=TeacherStatus.ACTIVE, is_verified=True, created_at=ref_now, updated_at=ref_now),
@@ -1341,21 +2477,27 @@ def build_dataset(today: date | None = None, now: datetime | None = None) -> See
         Teacher(teacher_id=TEACHER_HUONG, school_id=SCHOOL_ID, class_id=CLASS_CHOI_A, full_name="Lê Thị Hương", email="teacher.huong@hoami.edu.vn", phone="0987654323", status=TeacherStatus.ACTIVE, is_verified=True, created_at=ref_now, updated_at=ref_now),
         Teacher(teacher_id=TEACHER_THAO, school_id=SCHOOL_ID, class_id=CLASS_CHOI_B, full_name="Phạm Thị Thảo", email="teacher.thao@hoami.edu.vn", phone="0987654324", status=TeacherStatus.ACTIVE, is_verified=True, created_at=ref_now, updated_at=ref_now),
         Teacher(teacher_id=TEACHER_NGOC, school_id=SCHOOL_ID, class_id=CLASS_LA_A, full_name="Võ Thị Ngọc", email="teacher.ngoc@hoami.edu.vn", phone="0987654325", status=TeacherStatus.ACTIVE, is_verified=True, created_at=ref_now, updated_at=ref_now),
+        Teacher(teacher_id=TEACHER_PHUONG, school_id=SCHOOL_ID, class_id=CLASS_MAM_C, full_name="Đặng Thị Phương", email="teacher.phuong@hoami.edu.vn", phone="0987654326", status=TeacherStatus.ACTIVE, is_verified=True, created_at=ref_now, updated_at=ref_now),
+        Teacher(teacher_id=TEACHER_TRANG, school_id=SCHOOL_ID, class_id=CLASS_CHOI_C, full_name="Bùi Thị Thu Trang", email="teacher.trang@hoami.edu.vn", phone="0987654327", status=TeacherStatus.ACTIVE, is_verified=True, created_at=ref_now, updated_at=ref_now),
+        Teacher(teacher_id=TEACHER_LINH, school_id=SCHOOL_ID, class_id=CLASS_CHOI_D, full_name="Hoàng Thị Mỹ Linh", email="teacher.linh@hoami.edu.vn", phone="0987654328", status=TeacherStatus.ACTIVE, is_verified=True, created_at=ref_now, updated_at=ref_now),
+        Teacher(teacher_id=TEACHER_HA, school_id=SCHOOL_ID, class_id=CLASS_LA_B, full_name="Đỗ Thị Thanh Hà", email="teacher.ha@hoami.edu.vn", phone="0987654329", status=TeacherStatus.ACTIVE, is_verified=True, created_at=ref_now, updated_at=ref_now),
+        Teacher(teacher_id=TEACHER_VY, school_id=SCHOOL_ID, class_id=CLASS_LA_C, full_name="Phan Thị Tường Vy", email="teacher.vy@hoami.edu.vn", phone="0987654330", status=TeacherStatus.ACTIVE, is_verified=True, created_at=ref_now, updated_at=ref_now),
     ]
 
-    class_teacher = {
-        CLASS_MAM_A: TEACHER_MAI,
-        CLASS_MAM_B: TEACHER_LAN,
-        CLASS_CHOI_A: TEACHER_HUONG,
-        CLASS_CHOI_B: TEACHER_THAO,
-        CLASS_LA_A: TEACHER_NGOC,
+    class_teacher: dict[uuid.UUID, uuid.UUID] = {
+        t.class_id: t.teacher_id for t in teachers if t.class_id is not None
     }
-    class_teacher_user = {
+    class_teacher_user: dict[uuid.UUID, uuid.UUID] = {
         CLASS_MAM_A: USER_MAI,
         CLASS_MAM_B: USER_LAN,
         CLASS_CHOI_A: USER_HUONG,
         CLASS_CHOI_B: USER_THAO,
         CLASS_LA_A: USER_NGOC,
+        CLASS_MAM_C: USER_PHUONG,
+        CLASS_CHOI_C: USER_TRANG,
+        CLASS_CHOI_D: USER_LINH,
+        CLASS_LA_B: USER_HA,
+        CLASS_LA_C: USER_VY,
     }
 
     parents: list[Parent] = []
@@ -1377,12 +2519,24 @@ def build_dataset(today: date | None = None, now: datetime | None = None) -> See
         User(user_id=USER_HUONG, username="cohuong", password_hash=DEFAULT_PASSWORD_HASH, role=UserRole.TEACHER, teacher_id=TEACHER_HUONG, parent_id=None, status=UserStatus.ACTIVE, is_verified=True, created_at=ref_now, updated_at=ref_now),
         User(user_id=USER_THAO, username="cothao", password_hash=DEFAULT_PASSWORD_HASH, role=UserRole.TEACHER, teacher_id=TEACHER_THAO, parent_id=None, status=UserStatus.ACTIVE, is_verified=True, created_at=ref_now, updated_at=ref_now),
         User(user_id=USER_NGOC, username="congoc", password_hash=DEFAULT_PASSWORD_HASH, role=UserRole.TEACHER, teacher_id=TEACHER_NGOC, parent_id=None, status=UserStatus.ACTIVE, is_verified=True, created_at=ref_now, updated_at=ref_now),
+        User(user_id=USER_PHUONG, username="cophuong", password_hash=DEFAULT_PASSWORD_HASH, role=UserRole.TEACHER, teacher_id=TEACHER_PHUONG, parent_id=None, status=UserStatus.ACTIVE, is_verified=True, created_at=ref_now, updated_at=ref_now),
+        User(user_id=USER_TRANG, username="cotrang", password_hash=DEFAULT_PASSWORD_HASH, role=UserRole.TEACHER, teacher_id=TEACHER_TRANG, parent_id=None, status=UserStatus.ACTIVE, is_verified=True, created_at=ref_now, updated_at=ref_now),
+        User(user_id=USER_LINH, username="colinh", password_hash=DEFAULT_PASSWORD_HASH, role=UserRole.TEACHER, teacher_id=TEACHER_LINH, parent_id=None, status=UserStatus.ACTIVE, is_verified=True, created_at=ref_now, updated_at=ref_now),
+        User(user_id=USER_HA, username="coha", password_hash=DEFAULT_PASSWORD_HASH, role=UserRole.TEACHER, teacher_id=TEACHER_HA, parent_id=None, status=UserStatus.ACTIVE, is_verified=True, created_at=ref_now, updated_at=ref_now),
+        User(user_id=USER_VY, username="covy", password_hash=DEFAULT_PASSWORD_HASH, role=UserRole.TEACHER, teacher_id=TEACHER_VY, parent_id=None, status=UserStatus.ACTIVE, is_verified=True, created_at=ref_now, updated_at=ref_now),
     ]
 
+    extra_parents, extra_children = _generate_extra_families(class_grades)
+    all_parent_specs = PARENT_SPECS + extra_parents
+    all_child_specs = CHILD_SPECS + extra_children
+
     parent_rel_by_idx: dict[int, str] = {}
-    for p_idx, full_name, phone, email, rel, username in PARENT_SPECS:
+    parent_user_by_parent_id: dict[uuid.UUID, uuid.UUID] = {}
+    for p_idx, full_name, phone, email, rel, username in all_parent_specs:
         pid = _parent_id(p_idx)
+        uid = _parent_user_id(p_idx)
         parent_rel_by_idx[p_idx] = rel
+        parent_user_by_parent_id[pid] = uid
         parents.append(
             Parent(
                 parent_id=pid,
@@ -1398,7 +2552,7 @@ def build_dataset(today: date | None = None, now: datetime | None = None) -> See
         )
         users.append(
             User(
-                user_id=_parent_user_id(p_idx),
+                user_id=uid,
                 username=username,
                 password_hash=DEFAULT_PASSWORD_HASH,
                 role=UserRole.PARENT,
@@ -1414,7 +2568,9 @@ def build_dataset(today: date | None = None, now: datetime | None = None) -> See
     children: list[Child] = []
     parent_children: list[ParentChild] = []
     child_by_idx: dict[int, Child] = {}
-    for c_idx, p_idx, class_id, full_name, nickname, dob, gender, allergies, care_notes in CHILD_SPECS:
+    children_by_class: dict[uuid.UUID, list[Child]] = {c.class_id: [] for c in classes}
+
+    for c_idx, p_idx, class_id, full_name, nickname, dob, gender, allergies, care_notes in all_child_specs:
         cid = _child_id(c_idx)
         pid = _parent_id(p_idx)
         allergy_status = "none" if allergies == "Không có" else "present"
@@ -1435,6 +2591,7 @@ def build_dataset(today: date | None = None, now: datetime | None = None) -> See
         )
         children.append(child)
         child_by_idx[c_idx] = child
+        children_by_class[class_id].append(child)
         parent_children.append(
             ParentChild(
                 id=_link_id(c_idx),
@@ -1490,14 +2647,39 @@ def build_dataset(today: date | None = None, now: datetime | None = None) -> See
         for idx, cid, name, r_type, cap, is_shared in ROOM_SPECS
     ]
 
+    school_days = _school_days(ref_start, ref_today)
+    handcrafted_past_rkeys = _handcrafted_past_report_keys(ref_today, child_by_idx)
+    handcrafted_rkeys = _handcrafted_report_keys(ref_today, child_by_idx)
+
     class_schedules = _build_schedules(ref_now)
-    daily_reports, activity_entries, report_responses = _build_reports_and_responses(
-        ref_today, ref_now, child_by_idx, class_teacher
+    leave_requests, approved_leave_map = _build_leave_requests(
+        ref_start, ref_today, ref_now, children, child_by_idx, class_teacher_user, school_days,
+        protected_present_keys=handcrafted_past_rkeys,
     )
-    attendance_records = _build_attendance(ref_today, ref_now, child_by_idx, class_teacher)
-    leave_requests = _build_leave_requests(ref_today, ref_now, child_by_idx, class_teacher_user)
-    health_examinations = _build_health_exams(ref_today, ref_now, child_by_idx)
-    health_incidents = _build_health_incidents(ref_now, child_by_idx, class_teacher)
+    attendance_records, absent_keys = _build_attendance(
+        ref_start, ref_today, ref_now, children, child_by_idx, class_teacher, approved_leave_map, school_days,
+        protected_present_keys=handcrafted_past_rkeys,
+    )
+    voice_sessions, voice_records, broadcasts, exception_bcast_map = _build_voice_and_broadcasts(
+        ref_start, ref_today, ref_now, classes, children_by_class, class_teacher, absent_keys, handcrafted_rkeys, school_days
+    )
+    daily_reports, activity_entries, report_responses = _build_reports_and_responses(
+        ref_start,
+        ref_today,
+        ref_now,
+        children,
+        child_by_idx,
+        class_teacher,
+        class_teacher_user,
+        parent_user_by_parent_id,
+        absent_keys,
+        exception_bcast_map,
+        school_days,
+    )
+    health_examinations = _build_health_exams(ref_start, ref_today, ref_now, children, child_by_idx, class_grades)
+    health_incidents = _build_health_incidents(
+        ref_start, ref_today, ref_now, children, child_by_idx, class_teacher, school_days
+    )
     bug_reports, bug_report_attachments, bug_report_histories = _build_bugs(ref_now)
 
     return SeedDataset(
@@ -1512,6 +2694,9 @@ def build_dataset(today: date | None = None, now: datetime | None = None) -> See
         subjects=subjects,
         rooms=rooms,
         class_schedules=class_schedules,
+        voice_recording_sessions=voice_sessions,
+        voice_records=voice_records,
+        class_broadcast_reports=broadcasts,
         daily_reports=daily_reports,
         activity_entries=activity_entries,
         report_responses=report_responses,
@@ -1526,7 +2711,7 @@ def build_dataset(today: date | None = None, now: datetime | None = None) -> See
 
 
 def validate_dataset(ds: SeedDataset, today: date | None = None) -> None:
-    """Kiem tra toan bo rang buoc khoa ngoai, duy nhat va lich phong hoc truoc khi nap DB."""
+    """Kiem tra toan bo rang buoc khoa ngoai, duy nhat, si so lop, ty le anh em va lich phong hoc."""
     ref_today = today or get_today()
 
     def _assert_unique(items: list[Any], key_fn: Any, label: str) -> None:
@@ -1558,6 +2743,10 @@ def validate_dataset(ds: SeedDataset, today: date | None = None) -> None:
     _assert_unique(ds.rooms, lambda x: x.room_id, "room.room_id")
     _assert_unique(ds.class_schedules, lambda x: x.schedule_id, "class_schedule.schedule_id")
     _assert_unique(ds.class_schedules, lambda x: (x.class_id, x.day_of_week, x.slot_id), "class_schedule(class_id, day_of_week, slot_id)")
+    _assert_unique(ds.voice_recording_sessions, lambda x: x.session_id, "voice_recording_session.session_id")
+    _assert_unique(ds.voice_records, lambda x: x.voice_record_id, "voice_record.voice_record_id")
+    _assert_unique(ds.class_broadcast_reports, lambda x: x.broadcast_report_id, "class_broadcast_report.broadcast_report_id")
+    _assert_unique(ds.class_broadcast_reports, lambda x: (x.class_id, x.report_date), "class_broadcast_report(class_id, report_date)")
     _assert_unique(ds.daily_reports, lambda x: x.daily_report_id, "daily_report.daily_report_id")
     _assert_unique(ds.daily_reports, lambda x: (x.child_id, x.report_date), "daily_report(child_id, report_date)")
     _assert_unique(ds.activity_entries, lambda x: x.activity_entry_id, "activity_entry.activity_entry_id")
@@ -1571,13 +2760,32 @@ def validate_dataset(ds: SeedDataset, today: date | None = None) -> None:
     _assert_unique(ds.bug_report_attachments, lambda x: x.attachment_id, "bug_report_attachment.attachment_id")
     _assert_unique(ds.bug_report_histories, lambda x: x.history_id, "bug_report_history.history_id")
 
-    # Kiem tra moi lop dung 1 giao vien
+    # Kiem tra 10 lop, moi lop dung 1 giao vien, si so 20..25
+    if len(ds.classes) != 10:
+        raise ValueError(f"Phai co dung 10 lop, hien co {len(ds.classes)}")
     teachers_per_class: dict[uuid.UUID, int] = {}
     for t in ds.teachers:
         assert t.class_id is not None
         teachers_per_class[t.class_id] = teachers_per_class.get(t.class_id, 0) + 1
     if len(teachers_per_class) != len(ds.classes) or any(v != 1 for v in teachers_per_class.values()):
         raise ValueError(f"Moi lop phai co dung 1 giao vien: {teachers_per_class}")
+
+    children_per_class: dict[uuid.UUID, int] = {}
+    for c in ds.children:
+        assert c.class_id is not None
+        children_per_class[c.class_id] = children_per_class.get(c.class_id, 0) + 1
+    for cls in ds.classes:
+        cnt = children_per_class.get(cls.class_id, 0)
+        if not (20 <= cnt <= 25):
+            raise ValueError(f"Lop {cls.name} phai co 20..25 be, hien co {cnt}")
+
+    # Kiem tra ty le be chung phu huynh (~3-4%)
+    children_per_parent: dict[uuid.UUID, int] = {}
+    for link in ds.parent_children:
+        children_per_parent[link.parent_id] = children_per_parent.get(link.parent_id, 0) + 1
+    shared_children = sum(cnt for cnt in children_per_parent.values() if cnt >= 2)
+    if shared_children == 0:
+        raise ValueError("Phai co cac be chung phu huynh")
 
     # Kiem tra khong trung phong chuc nang / phong hoc rieng trong cung khung gio
     room_by_name = {r.name: r for r in ds.rooms}
@@ -1641,81 +2849,478 @@ def validate_dataset(ds: SeedDataset, today: date | None = None) -> None:
     if len(mam_a_today_pending_leaves) != 2:
         raise ValueError(f"Lop Mam A hom nay phai co dung 2 don PENDING, hien co {len(mam_a_today_pending_leaves)}")
 
+    # Kiem tra nhat quan Diem danh <-> Bao cao hang ngay:
+    # 1) Khong co bat ky bao cao nao cho be vang mat trong ngay
+    att_by_child_date = {(a.child_id, a.date): a for a in ds.attendance_records}
+    absent_keys = {
+        k for k, a in att_by_child_date.items()
+        if a.status in (AttendanceStatus.ABSENT, AttendanceStatus.EXCUSED_ABSENT)
+    }
+    for r in ds.daily_reports:
+        if (r.child_id, r.report_date) in absent_keys:
+            raise ValueError(f"Khong duoc tao DailyReport cho be vang mat: child_id={r.child_id}, date={r.report_date}")
+
+    # 2) Moi ngay di hoc qua khu (< today), so bao cao moi lop bang dung (si so - so vang)
+    child_class_map = {c.child_id: c.class_id for c in ds.children}
+    past_school_days = sorted({
+        a.date for a in ds.attendance_records
+        if a.date < ref_today and a.date.weekday() < 5
+    })
+    reports_per_class_day: dict[tuple[uuid.UUID | None, date], int] = {}
+    for r in ds.daily_reports:
+        cid = child_class_map.get(r.child_id) if r.child_id else None
+        reports_per_class_day[(cid, r.report_date)] = reports_per_class_day.get((cid, r.report_date), 0) + 1
+    absent_per_class_day: dict[tuple[uuid.UUID | None, date], int] = {}
+    for child_id_k, d_k in absent_keys:
+        cid = child_class_map.get(child_id_k)
+        absent_per_class_day[(cid, d_k)] = absent_per_class_day.get((cid, d_k), 0) + 1
+
+    day_totals: list[int] = []
+    for d in past_school_days:
+        day_sum = 0
+        for cls in ds.classes:
+            enrolled = children_per_class.get(cls.class_id, 0)
+            absent_cnt = absent_per_class_day.get((cls.class_id, d), 0)
+            rep_cnt = reports_per_class_day.get((cls.class_id, d), 0)
+            expected = enrolled - absent_cnt
+            if rep_cnt != expected:
+                raise ValueError(
+                    f"Lech so bao cao lop {cls.name} ngay {d}: "
+                    f"co {rep_cnt} bao cao nhung si so {enrolled} - vang {absent_cnt} = {expected}"
+                )
+            day_sum += rep_cnt
+        day_totals.append(day_sum)
+
+    if len(past_school_days) >= 15 and (max(day_totals) - min(day_totals) < 20):
+        raise ValueError(
+            f"So bao cao giua cac ngay it bien dong: min={min(day_totals)}, max={max(day_totals)}"
+        )
+
+
+# ---------------------------------------------------------------------------
+# Database Persistence (Reset + Additive Upsert + Batched Bulk Insert)
+# ---------------------------------------------------------------------------
+
 
 def _table_exists(db: Session, table_name: str) -> bool:
-    exists = db.execute(
-        text("SELECT to_regclass(:tname) IS NOT NULL"),
-        {"tname": f"public.{table_name}"},
-    ).scalar()
-    return bool(exists)
+    conn = db.connection()
+    return bool(inspect(conn).has_table(table_name))
 
 
 def reset_database(db: Session) -> list[str]:
     """Xoa toan bo du lieu nghiep vu theo thu tu khoa ngoai (giu nguyen admin_user & alembic_version)."""
+    if _table_exists(db, "voice_recording_session"):
+        db.execute(text("UPDATE voice_recording_session SET representative_voice_record_id = NULL"))
+
     cleared: list[str] = []
     for table_name in RESET_DELETE_ORDER:
         if _table_exists(db, table_name):
             db.execute(text(f'DELETE FROM "{table_name}"'))
             cleared.append(table_name)
+    db.expire_all()
     return cleared
 
 
-def _merge_collection(db: Session, items: list[Any]) -> None:
+def _model_to_dicts(model: type[Any], items: list[Any], *, omit_attrs: set[str] | None = None) -> list[dict[str, Any]]:
+    mapper = inspect(model)
+    col_attrs: list[tuple[str, bool]] = []
+    for prop in mapper.column_attrs:
+        attr_key = prop.key
+        if omit_attrs and attr_key in omit_attrs:
+            continue
+        col = prop.columns[0]
+        has_default = col.default is not None or col.server_default is not None or not col.nullable
+        col_attrs.append((attr_key, has_default))
+    rows: list[dict[str, Any]] = []
     for item in items:
-        db.merge(item)
+        row: dict[str, Any] = {}
+        for attr_key, has_default in col_attrs:
+            val = getattr(item, attr_key)
+            if val is not None or not has_default:
+                row[attr_key] = val
+        rows.append(row)
+    return rows
+
+
+def _insert_batches(
+    db: Session,
+    model: type[Any],
+    items: list[Any],
+    *,
+    batch_size: int = 2000,
+    omit_attrs: set[str] | None = None,
+) -> int:
+    if not items:
+        return 0
+    rows = _model_to_dicts(model, items, omit_attrs=omit_attrs)
+    for idx in range(0, len(rows), batch_size):
+        db.execute(sa.insert(model), rows[idx : idx + batch_size])
+    return len(rows)
+
+
+def _filter_missing_rows(
+    db: Session,
+    model: type[Any],
+    items: list[Any],
+    pk_attr: str,
+    unique_extractors: list[tuple[tuple[str, ...], Any]] | None = None,
+) -> list[Any]:
+    """Loc ra nhung item chua ton tai trong DB theo PK va cac khoa duy nhat tu nhien."""
+    if not items:
+        return []
+
+    pk_col = getattr(model, pk_attr)
+    existing_pks = set(db.scalars(select(pk_col)).all())
+
+    existing_uniques: list[set[Any]] = []
+    if unique_extractors:
+        for col_names, _ in unique_extractors:
+            cols = [getattr(model, cname) for cname in col_names]
+            rows = db.execute(select(*cols)).all()
+            if len(col_names) == 1:
+                existing_uniques.append({r[0] for r in rows if r[0] is not None})
+            else:
+                existing_uniques.append({tuple(r) for r in rows})
+
+    to_insert: list[Any] = []
+    for item in items:
+        if getattr(item, pk_attr) in existing_pks:
+            continue
+        conflict = False
+        if unique_extractors:
+            for (_, key_fn), existing_set in zip(unique_extractors, existing_uniques):
+                k = key_fn(item)
+                if k is not None and k in existing_set:
+                    conflict = True
+                    break
+        if conflict:
+            continue
+        to_insert.append(item)
+    return to_insert
+
+
+def _bump_class_capacity_if_needed(db: Session, ds: SeedDataset) -> None:
+    """Trong che do upsert: giu nguyen lop cu, chi nang capacity len 25 neu nho hon si so muc tieu."""
+    target_by_id = {c.class_id: CLASS_TARGET_SIZES.get(c.class_id, 25) for c in ds.classes}
+    existing_classes = db.scalars(select(Class_)).all()
+    for cls in existing_classes:
+        target = target_by_id.get(cls.class_id, 25)
+        if cls.capacity is not None and cls.capacity < target:
+            db.execute(
+                update(Class_)
+                .where(Class_.class_id == cls.class_id)
+                .values(capacity=max(25, target))
+            )
 
 
 def apply_seed(db: Session, ds: SeedDataset, *, reset: bool = False) -> list[str]:
-    """Nap bo du lieu chuan vao PostgreSQL trong 1 transaction."""
+    """Nap bo du lieu chuan vao DB trong 1 transaction (bulk insert sieu toc)."""
     cleared: list[str] = []
     if reset:
         cleared = reset_database(db)
         db.flush()
 
-    ordered_groups: list[list[Any]] = [
-        ds.schools,
-        ds.classes,
-        ds.teachers,
-        ds.parents,
-        ds.users,
-        ds.children,
-        ds.parent_children,
-        ds.time_slots,
-        ds.subjects,
-        ds.rooms,
-        ds.class_schedules,
-        ds.daily_reports,
-        ds.activity_entries,
-        ds.report_responses,
-        ds.attendance_records,
-        ds.leave_requests,
-        ds.health_examinations,
-        ds.health_incidents,
-        ds.bug_reports,
-        ds.bug_report_attachments,
-        ds.bug_report_histories,
-    ]
-    for group in ordered_groups:
-        _merge_collection(db, group)
-        db.flush()
+    if reset:
+        _insert_batches(db, School, ds.schools)
+        _insert_batches(db, Class_, ds.classes)
+        _insert_batches(db, Teacher, ds.teachers)
+        _insert_batches(db, Parent, ds.parents)
+        _insert_batches(db, User, ds.users)
+        _insert_batches(db, Child, ds.children)
+        _insert_batches(db, ParentChild, ds.parent_children)
+        _insert_batches(db, TimeSlot, ds.time_slots)
+        _insert_batches(db, Subject, ds.subjects)
+        _insert_batches(db, Room, ds.rooms)
+        _insert_batches(db, ClassSchedule, ds.class_schedules)
+        _insert_batches(
+            db,
+            VoiceRecordingSession,
+            ds.voice_recording_sessions,
+            omit_attrs={"representative_voice_record_id"},
+        )
+        _insert_batches(db, VoiceRecord, ds.voice_records)
+        if ds.voice_recording_sessions:
+            for idx in range(0, len(ds.voice_recording_sessions), 2000):
+                chunk = ds.voice_recording_sessions[idx : idx + 2000]
+                for s in chunk:
+                    if s.representative_voice_record_id is not None:
+                        db.execute(
+                            update(VoiceRecordingSession)
+                            .where(VoiceRecordingSession.session_id == s.session_id)
+                            .values(representative_voice_record_id=s.representative_voice_record_id)
+                        )
+        _insert_batches(db, ClassBroadcastReport, ds.class_broadcast_reports)
+        _insert_batches(db, LeaveRequest, ds.leave_requests)
+        _insert_batches(db, AttendanceRecord, ds.attendance_records)
+        _insert_batches(db, DailyReport, ds.daily_reports)
+        _insert_batches(db, ActivityEntry, ds.activity_entries)
+        _insert_batches(db, ReportResponse, ds.report_responses)
+        _insert_batches(db, HealthExamination, ds.health_examinations)
+        _insert_batches(db, HealthIncident, ds.health_incidents)
+        _insert_batches(db, BugReport, ds.bug_reports)
+        _insert_batches(db, BugReportAttachment, ds.bug_report_attachments)
+        _insert_batches(db, BugReportHistory, ds.bug_report_histories)
+    else:
+        # Upsert an toan: giu nguyen ban ghi cu trong DB, chi them ban ghi con thieu
+        _insert_batches(
+            db, School,
+            _filter_missing_rows(db, School, ds.schools, "school_id", [(("code",), lambda x: x.code), (("name",), lambda x: x.name)]),
+        )
+        _bump_class_capacity_if_needed(db, ds)
+        _insert_batches(
+            db, Class_,
+            _filter_missing_rows(db, Class_, ds.classes, "class_id", [(("school_id", "name"), lambda x: (x.school_id, x.name))]),
+        )
+        existing_class_ids = set(db.scalars(select(Class_.class_id)).all())
+
+        _insert_batches(
+            db, Teacher,
+            _filter_missing_rows(
+                db, Teacher,
+                [t for t in ds.teachers if t.class_id in existing_class_ids],
+                "teacher_id", [(("email",), lambda x: x.email)],
+            ),
+        )
+        existing_teacher_ids = set(db.scalars(select(Teacher.teacher_id)).all())
+
+        _insert_batches(
+            db, Parent,
+            _filter_missing_rows(
+                db, Parent, ds.parents, "parent_id",
+                [(("phone",), lambda x: x.phone), (("email",), lambda x: x.email)],
+            ),
+        )
+        existing_parent_ids = set(db.scalars(select(Parent.parent_id)).all())
+
+        valid_users = [
+            u for u in ds.users
+            if (u.teacher_id is None or u.teacher_id in existing_teacher_ids)
+            and (u.parent_id is None or u.parent_id in existing_parent_ids)
+        ]
+        _insert_batches(
+            db, User,
+            _filter_missing_rows(db, User, valid_users, "user_id", [(("username",), lambda x: x.username)]),
+        )
+        existing_user_ids = set(db.scalars(select(User.user_id)).all())
+
+        valid_children = [
+            c for c in ds.children
+            if (c.class_id is None or c.class_id in existing_class_ids)
+            and (c.parent_id is None or c.parent_id in existing_parent_ids)
+        ]
+        _insert_batches(
+            db, Child,
+            _filter_missing_rows(db, Child, valid_children, "child_id"),
+        )
+        existing_child_ids = set(db.scalars(select(Child.child_id)).all())
+
+        valid_links = [
+            link for link in ds.parent_children
+            if link.parent_id in existing_parent_ids and link.child_id in existing_child_ids
+        ]
+        _insert_batches(
+            db, ParentChild,
+            _filter_missing_rows(
+                db, ParentChild, valid_links, "id",
+                [(("parent_id", "child_id"), lambda x: (x.parent_id, x.child_id))],
+            ),
+        )
+
+        _insert_batches(db, TimeSlot, _filter_missing_rows(db, TimeSlot, ds.time_slots, "slot_id"))
+        existing_slot_ids = set(db.scalars(select(TimeSlot.slot_id)).all())
+
+        _insert_batches(
+            db, Subject,
+            _filter_missing_rows(db, Subject, ds.subjects, "subject_id", [(("name",), lambda x: x.name)]),
+        )
+        existing_subject_ids = set(db.scalars(select(Subject.subject_id)).all())
+
+        _insert_batches(
+            db, Room,
+            _filter_missing_rows(
+                db, Room,
+                [r for r in ds.rooms if r.class_id is None or r.class_id in existing_class_ids],
+                "room_id",
+            ),
+        )
+
+        valid_schedules = [
+            s for s in ds.class_schedules
+            if s.class_id in existing_class_ids
+            and s.subject_id in existing_subject_ids
+            and (s.slot_id is None or s.slot_id in existing_slot_ids)
+            and (s.teacher_id is None or s.teacher_id in existing_teacher_ids)
+        ]
+        _insert_batches(
+            db, ClassSchedule,
+            _filter_missing_rows(
+                db, ClassSchedule, valid_schedules, "schedule_id",
+                [(("class_id", "day_of_week", "slot_id"), lambda x: (x.class_id, x.day_of_week, x.slot_id))],
+            ),
+        )
+
+        valid_sessions = [
+            s for s in ds.voice_recording_sessions
+            if (s.teacher_id is None or s.teacher_id in existing_teacher_ids)
+            and (s.class_id is None or s.class_id in existing_class_ids)
+            and (s.child_id is None or s.child_id in existing_child_ids)
+        ]
+        missing_sessions = _filter_missing_rows(db, VoiceRecordingSession, valid_sessions, "session_id")
+        _insert_batches(
+            db, VoiceRecordingSession, missing_sessions,
+            omit_attrs={"representative_voice_record_id"},
+        )
+        existing_session_ids = set(db.scalars(select(VoiceRecordingSession.session_id)).all())
+
+        valid_voices = [
+            v for v in ds.voice_records
+            if (v.teacher_id is None or v.teacher_id in existing_teacher_ids)
+            and (v.class_id is None or v.class_id in existing_class_ids)
+            and (v.child_id is None or v.child_id in existing_child_ids)
+            and (v.session_id is None or v.session_id in existing_session_ids)
+        ]
+        _insert_batches(db, VoiceRecord, _filter_missing_rows(db, VoiceRecord, valid_voices, "voice_record_id"))
+        existing_voice_ids = set(db.scalars(select(VoiceRecord.voice_record_id)).all())
+
+        for s in missing_sessions:
+            if s.representative_voice_record_id in existing_voice_ids:
+                db.execute(
+                    update(VoiceRecordingSession)
+                    .where(VoiceRecordingSession.session_id == s.session_id)
+                    .values(representative_voice_record_id=s.representative_voice_record_id)
+                )
+
+        valid_broadcasts = [
+            b for b in ds.class_broadcast_reports
+            if (b.class_id is None or b.class_id in existing_class_ids)
+            and (b.teacher_id is None or b.teacher_id in existing_teacher_ids)
+            and (b.voice_record_id is None or b.voice_record_id in existing_voice_ids)
+        ]
+        _insert_batches(
+            db, ClassBroadcastReport,
+            _filter_missing_rows(
+                db, ClassBroadcastReport, valid_broadcasts, "broadcast_report_id",
+                [(("class_id", "report_date"), lambda x: (x.class_id, x.report_date))],
+            ),
+        )
+        existing_broadcast_ids = set(db.scalars(select(ClassBroadcastReport.broadcast_report_id)).all())
+
+        valid_leaves = [
+            lr for lr in ds.leave_requests
+            if lr.child_id in existing_child_ids
+            and lr.parent_id in existing_parent_ids
+            and lr.class_id in existing_class_ids
+            and (lr.approved_by is None or lr.approved_by in existing_user_ids)
+        ]
+        _insert_batches(db, LeaveRequest, _filter_missing_rows(db, LeaveRequest, valid_leaves, "leave_id"))
+        existing_leave_ids = set(db.scalars(select(LeaveRequest.leave_id)).all())
+
+        valid_att = [
+            a for a in ds.attendance_records
+            if a.child_id in existing_child_ids
+            and a.class_id in existing_class_ids
+            and (a.teacher_id is None or a.teacher_id in existing_teacher_ids)
+            and (a.source_leave_id is None or a.source_leave_id in existing_leave_ids)
+        ]
+        _insert_batches(
+            db, AttendanceRecord,
+            _filter_missing_rows(
+                db, AttendanceRecord, valid_att, "record_id",
+                [(("child_id", "date"), lambda x: (x.child_id, x.date))],
+            ),
+        )
+
+        valid_reports = [
+            r for r in ds.daily_reports
+            if (r.child_id is None or r.child_id in existing_child_ids)
+            and (r.teacher_id is None or r.teacher_id in existing_teacher_ids)
+            and (r.source_broadcast_id is None or r.source_broadcast_id in existing_broadcast_ids)
+        ]
+        _insert_batches(
+            db, DailyReport,
+            _filter_missing_rows(
+                db, DailyReport, valid_reports, "daily_report_id",
+                [(("child_id", "report_date"), lambda x: (x.child_id, x.report_date))],
+            ),
+        )
+        existing_report_ids = set(db.scalars(select(DailyReport.daily_report_id)).all())
+
+        valid_activities = [a for a in ds.activity_entries if a.daily_report_id in existing_report_ids]
+        _insert_batches(db, ActivityEntry, _filter_missing_rows(db, ActivityEntry, valid_activities, "activity_entry_id"))
+
+        valid_responses = [
+            rr for rr in ds.report_responses
+            if rr.daily_report_id in existing_report_ids
+            and (rr.child_id is None or rr.child_id in existing_child_ids)
+            and (rr.author_user_id is None or rr.author_user_id in existing_user_ids)
+            and (rr.resolved_by_user_id is None or rr.resolved_by_user_id in existing_user_ids)
+        ]
+        _insert_batches(db, ReportResponse, _filter_missing_rows(db, ReportResponse, valid_responses, "response_id"))
+
+        valid_exams = [
+            e for e in ds.health_examinations
+            if e.child_id in existing_child_ids
+            and (e.created_by_user_id is None or e.created_by_user_id in existing_user_ids)
+        ]
+        _insert_batches(
+            db, HealthExamination,
+            _filter_missing_rows(db, HealthExamination, valid_exams, "examination_id"),
+        )
+
+        valid_incidents = [
+            hi for hi in ds.health_incidents
+            if hi.child_id in existing_child_ids
+            and hi.class_id in existing_class_ids
+            and (hi.reported_by_id is None or hi.reported_by_id in existing_teacher_ids)
+        ]
+        _insert_batches(db, HealthIncident, _filter_missing_rows(db, HealthIncident, valid_incidents, "incident_id"))
+
+        valid_bugs = [
+            b for b in ds.bug_reports
+            if (b.user_id is None or b.user_id in existing_user_ids)
+            and (b.teacher_id is None or b.teacher_id in existing_teacher_ids)
+        ]
+        _insert_batches(db, BugReport, _filter_missing_rows(db, BugReport, valid_bugs, "bug_report_id"))
+        existing_bug_ids = set(db.scalars(select(BugReport.bug_report_id)).all())
+
+        valid_atts = [att for att in ds.bug_report_attachments if att.bug_report_id in existing_bug_ids]
+        _insert_batches(db, BugReportAttachment, _filter_missing_rows(db, BugReportAttachment, valid_atts, "attachment_id"))
+
+        valid_hists = [
+            h for h in ds.bug_report_histories
+            if h.bug_report_id in existing_bug_ids
+            and (h.changed_by_id is None or h.changed_by_id in existing_user_ids)
+            and (h.old_teacher_id is None or h.old_teacher_id in existing_teacher_ids)
+            and (h.new_teacher_id is None or h.new_teacher_id in existing_teacher_ids)
+        ]
+        _insert_batches(db, BugReportHistory, _filter_missing_rows(db, BugReportHistory, valid_hists, "history_id"))
 
     # Dong bo bang M2M teacher_class vi app/core/access.py truy van truc tiep bang nay
     if _table_exists(db, "teacher_class"):
-        db.execute(
-            text(
-                """
-                INSERT INTO teacher_class (teacher_id, class_id)
-                SELECT teacher_id, class_id FROM teacher
-                WHERE class_id IS NOT NULL
-                ON CONFLICT DO NOTHING
-                """
-            )
-        )
+        existing_tc = {
+            (r[0], r[1])
+            for r in db.execute(text("SELECT teacher_id, class_id FROM teacher_class")).all()
+        }
+        teacher_rows = db.execute(
+            text("SELECT teacher_id, class_id FROM teacher WHERE class_id IS NOT NULL")
+        ).all()
+        for tid, cid in teacher_rows:
+            if (tid, cid) not in existing_tc:
+                db.execute(
+                    text("INSERT INTO teacher_class (teacher_id, class_id) VALUES (:tid, :cid)"),
+                    {"tid": tid, "cid": cid},
+                )
 
     return cleared
 
 
-def format_summary(ds: SeedDataset) -> str:
+def format_summary(ds: SeedDataset, *, start_date: date | None = None, today: date | None = None) -> str:
+    children_per_parent: dict[uuid.UUID, int] = {}
+    for link in ds.parent_children:
+        children_per_parent[link.parent_id] = children_per_parent.get(link.parent_id, 0) + 1
+    shared_children = sum(cnt for cnt in children_per_parent.values() if cnt >= 2)
+    shared_pct = (shared_children / len(ds.children) * 100) if ds.children else 0.0
+
     rows = [
         ("school", len(ds.schools)),
         ("class", len(ds.classes)),
@@ -1728,6 +3333,9 @@ def format_summary(ds: SeedDataset) -> str:
         ("subject", len(ds.subjects)),
         ("room", len(ds.rooms)),
         ("class_schedule", len(ds.class_schedules)),
+        ("voice_recording_session", len(ds.voice_recording_sessions)),
+        ("voice_record", len(ds.voice_records)),
+        ("class_broadcast_report", len(ds.class_broadcast_reports)),
         ("daily_report", len(ds.daily_reports)),
         ("activity_entry", len(ds.activity_entries)),
         ("report_response", len(ds.report_responses)),
@@ -1740,14 +3348,44 @@ def format_summary(ds: SeedDataset) -> str:
         ("bug_report_history", len(ds.bug_report_histories)),
     ]
     lines = ["=== KinderLog Demo Seed Summary ==="]
+    if start_date and today:
+        lines.append(f"  Range               : {start_date.isoformat()} -> {today.isoformat()}")
+        past_rep_counts: dict[date, int] = {}
+        for r in ds.daily_reports:
+            if start_date <= r.report_date < today and r.report_date.weekday() < 5:
+                past_rep_counts[r.report_date] = past_rep_counts.get(r.report_date, 0) + 1
+        if past_rep_counts:
+            lines.append(
+                f"  Daily reports/day   : min={min(past_rep_counts.values())} .. max={max(past_rep_counts.values())}"
+            )
+    lines.append(f"  Shared-parent kids  : {shared_children}/{len(ds.children)} ({shared_pct:.2f}%)")
     for name, count in rows:
-        lines.append(f"  - {name:<24}: {count}")
+        lines.append(f"  - {name:<25}: {count}")
     return "\n".join(lines)
+
+
+def _parse_iso_date(raw: str) -> date:
+    try:
+        return date.fromisoformat(raw.strip())
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"Ngay khong hop le (can YYYY-MM-DD): {raw!r}") from exc
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Nap / Reset bo du lieu demo chuan (1 truong, 5 lop, 5 co, 60 be) cho KinderLog",
+        description="Nap / Reset bo du lieu demo chuan (10 lop, 10 co, 240 be, tu 01/09 den hien tai) cho KinderLog",
+    )
+    parser.add_argument(
+        "--start-date",
+        type=_parse_iso_date,
+        default=DEFAULT_START_DATE,
+        help="Ngay bat dau do du lieu lich su (YYYY-MM-DD, mac dinh: 2026-09-01)",
+    )
+    parser.add_argument(
+        "--end-date",
+        type=_parse_iso_date,
+        default=None,
+        help="Ngay ket thuc (YYYY-MM-DD, mac dinh: hom nay theo gio Viet Nam)",
     )
     parser.add_argument(
         "--reset",
@@ -1766,11 +3404,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    today = get_today()
+    today = args.end_date or get_today()
     now = datetime.now(timezone.utc)
-    ds = build_dataset(today=today, now=now)
+    ds = build_dataset(start_date=args.start_date, today=today, now=now)
     validate_dataset(ds, today=today)
-    print(format_summary(ds))
+    print(format_summary(ds, start_date=args.start_date, today=today))
 
     if args.dry_run:
         print("\n[dry-run] Du lieu hop le 100%, khong ghi vao database.")
@@ -1792,7 +3430,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.reset:
             print(f"\n[OK] Da reset {len(cleared)} bang va nap lai toan bo du lieu chuan.")
         else:
-            print("\n[OK] Da nap/cap nhat du lieu chuan thanh cong (upsert).")
+            print("\n[OK] Da nap/bo sung du lieu chuan thanh cong (upsert).")
         return 0
     except Exception as exc:
         db.rollback()
@@ -1804,3 +3442,4 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+

@@ -2,11 +2,14 @@
 tests/test_seed_demo.py
 =======================
 Kiem tra toan ven du lieu chuan trong ``scripts/seed_demo.py``:
-- Giu nguyen day du UUID & du lieu goc tu ``backend/seed.sql``
-- Du 1 truong, 5 lop, 5 giao vien (1/lop), 55 phu huynh (5 PH co 2 con), 60 hoc sinh
+- Giu nguyen day du UUID & du lieu goc tu ``backend/seed.sql`` va ``seed_demo.py``
+- Du 1 truong, 10 lop, 10 giao vien (1/lop), 235 phu huynh (5 PH co 2 con = 10 be ~4.17%), 240 hoc sinh
+- Moi lop co tu 20..25 be
+- Du lieu xuyen suot tu 2026-09-01 den today
 - Khong trung PK / UniqueConstraint / phong hoc chuc nang
-- Dung chuan FK va phan loai WHO BMI
+- Dung chuan FK, attendance sync voi don nghi da duyet, va phan loai WHO BMI
 - Lop Mam A san sang kich ban demo live ngay hom nay
+- ``apply_seed`` hoat dong dung cho ca ``reset=True`` va ``reset=False`` (idempotent, khong ghi de du lieu cu)
 - CLI ``--dry-run`` chay thanh cong
 """
 
@@ -15,61 +18,126 @@ from __future__ import annotations
 import uuid
 from datetime import date, datetime, timedelta, timezone
 
+from sqlalchemy import create_engine, func, select
+from sqlalchemy.dialects.postgresql import UUID as PG_UUID
+from sqlalchemy.ext.compiler import compiles
+from sqlalchemy.orm import sessionmaker
+
+from app.models.attendance import AttendanceRecord, AttendanceStatus
+from app.models.base import Base
+from app.models.child import Child, Parent, ParentChild
 from app.models.health_examination import HealthCategory
 from app.models.leave_request import LeaveStatus, LeaveType
-from app.models.report import DailyReportStatus
+from app.models.report import DailyReport, DailyReportStatus
+from app.models.schedule import ClassSchedule
+from app.models.user import Class_, School, Teacher
 from app.services.who_growth import classify_bmi_who
 from scripts.seed_demo import (
     ADMIN_USER_ID,
     CLASS_CHOI_A,
     CLASS_CHOI_B,
+    CLASS_CHOI_C,
+    CLASS_CHOI_D,
     CLASS_LA_A,
+    CLASS_LA_B,
+    CLASS_LA_C,
     CLASS_MAM_A,
     CLASS_MAM_B,
+    CLASS_MAM_C,
     SCHOOL_ID,
+    TEACHER_HA,
     TEACHER_HUONG,
     TEACHER_LAN,
+    TEACHER_LINH,
     TEACHER_MAI,
     TEACHER_NGOC,
+    TEACHER_PHUONG,
     TEACHER_THAO,
+    TEACHER_TRANG,
+    TEACHER_VY,
+    UNEXAMINED_CHILD_INDICES,
+    apply_seed,
     build_dataset,
     main,
     validate_dataset,
 )
 
-FIXED_TODAY = date(2026, 12, 6)
-FIXED_NOW = datetime(2026, 12, 6, 13, 0, 0, tzinfo=timezone.utc)
+
+@compiles(PG_UUID, "sqlite")
+def _compile_pg_uuid_for_sqlite(_type, _compiler, **_kw):
+    return "CHAR(32)"
+
+FIXED_START = date(2026, 9, 1)
+FIXED_TODAY = date(2026, 12, 11)
+FIXED_NOW = datetime(2026, 12, 11, 13, 0, 0, tzinfo=timezone.utc)
 
 
 def test_counts_and_structure():
-    ds = build_dataset(today=FIXED_TODAY, now=FIXED_NOW)
+    ds = build_dataset(start_date=FIXED_START, today=FIXED_TODAY, now=FIXED_NOW)
     validate_dataset(ds, today=FIXED_TODAY)
 
     assert len(ds.schools) == 1
-    assert len(ds.classes) == 5
-    assert len(ds.teachers) == 5
-    assert len(ds.parents) == 55
-    assert len(ds.users) == 61
-    assert len(ds.children) == 60
-    assert len(ds.parent_children) == 60
+    assert len(ds.classes) == 10
+    assert len(ds.teachers) == 10
+    assert len(ds.parents) == 235
+    assert len(ds.users) == 246  # 1 admin + 10 teachers + 235 parents
+    assert len(ds.children) == 240
+    assert len(ds.parent_children) == 240
     assert len(ds.time_slots) == 12
     assert len(ds.subjects) == 9
-    assert len(ds.rooms) == 15
-    assert len(ds.class_schedules) == 300
-    assert len(ds.daily_reports) >= 95
-    assert len(ds.activity_entries) >= 300
-    assert len(ds.report_responses) == 12
-    assert len(ds.attendance_records) >= 90
-    assert len(ds.leave_requests) == 16
-    assert len(ds.health_examinations) >= 60
-    assert len(ds.health_incidents) == 8
-    assert len(ds.bug_reports) == 15
+    assert len(ds.rooms) == 20
+    assert len(ds.class_schedules) == 600
+
+    # Du lieu xuyen suot tu 01/09 den 11/12 (4 thang: 9, 10, 11, 12)
+    att_dates = {a.date for a in ds.attendance_records}
+    rep_dates = {r.report_date for r in ds.daily_reports}
+    assert min(att_dates) == FIXED_START
+    assert max(att_dates) == FIXED_TODAY
+    assert min(rep_dates) == FIXED_START
+    assert max(rep_dates) == FIXED_TODAY
+    assert {d.month for d in att_dates} == {9, 10, 11, 12}
+    assert {d.month for d in rep_dates} == {9, 10, 11, 12}
+    # Quoc khanh 02/09 khong co diem danh
+    assert date(2026, 9, 2) not in att_dates
+
+    assert len(ds.voice_recording_sessions) >= 700
+    assert len(ds.voice_records) >= 800
+    assert len(ds.class_broadcast_reports) >= 700
+    assert len(ds.daily_reports) >= 14500
+    assert len(ds.activity_entries) >= 48000
+    assert len(ds.report_responses) >= 200
+    assert len(ds.attendance_records) >= 16000
+    assert len(ds.leave_requests) >= 200
+    assert len(ds.health_examinations) >= 700
+    assert len(ds.health_incidents) >= 35
+    assert len(ds.bug_reports) == 25
     assert len(ds.bug_report_attachments) == 5
-    assert len(ds.bug_report_histories) == 34
+    assert len(ds.bug_report_histories) >= 50
 
 
-def test_preserves_original_seed_sql_records():
-    ds = build_dataset(today=FIXED_TODAY, now=FIXED_NOW)
+def test_class_distribution_and_siblings():
+    ds = build_dataset(start_date=FIXED_START, today=FIXED_TODAY, now=FIXED_NOW)
+
+    per_class: dict[uuid.UUID, int] = {}
+    for c in ds.children:
+        assert c.class_id is not None
+        per_class[c.class_id] = per_class.get(c.class_id, 0) + 1
+
+    assert len(per_class) == 10
+    for cid, cnt in per_class.items():
+        assert 20 <= cnt <= 25, f"Class {cid} has {cnt} children (expected 20..25)"
+
+    children_per_parent: dict[uuid.UUID, list[uuid.UUID]] = {}
+    for link in ds.parent_children:
+        children_per_parent.setdefault(link.parent_id, []).append(link.child_id)
+    multi_child_parents = [pid for pid, cids in children_per_parent.items() if len(cids) == 2]
+    assert len(multi_child_parents) == 5
+    shared_pct = (len(multi_child_parents) * 2) / len(ds.children) * 100
+    assert 2.0 <= shared_pct <= 5.0
+
+
+def test_preserves_original_seed_demo_and_seed_sql_records():
+    ds = build_dataset(start_date=FIXED_START, today=FIXED_TODAY, now=FIXED_NOW)
 
     school = ds.schools[0]
     assert school.school_id == SCHOOL_ID
@@ -82,25 +150,35 @@ def test_preserves_original_seed_sql_records():
     assert class_by_id[CLASS_CHOI_A].name == "Chồi A"
     assert class_by_id[CLASS_CHOI_B].name == "Chồi B"
     assert class_by_id[CLASS_LA_A].name == "Lá A"
+    assert class_by_id[CLASS_MAM_C].name == "Mầm C"
+    assert class_by_id[CLASS_CHOI_C].name == "Chồi C"
+    assert class_by_id[CLASS_CHOI_D].name == "Chồi D"
+    assert class_by_id[CLASS_LA_B].name == "Lá B"
+    assert class_by_id[CLASS_LA_C].name == "Lá C"
 
     teacher_by_id = {t.teacher_id: t for t in ds.teachers}
     assert teacher_by_id[TEACHER_MAI].full_name == "Nguyễn Thị Mai"
     assert teacher_by_id[TEACHER_MAI].email == "shimarin395@gmail.com"
     assert teacher_by_id[TEACHER_LAN].full_name == "Trần Thị Lan"
     assert teacher_by_id[TEACHER_LAN].email == "teacher.lan@hoami.edu.vn"
-    assert {t.class_id for t in ds.teachers} == {
-        CLASS_MAM_A,
-        CLASS_MAM_B,
-        CLASS_CHOI_A,
-        CLASS_CHOI_B,
-        CLASS_LA_A,
+    all_teachers = {
+        TEACHER_MAI, TEACHER_LAN, TEACHER_HUONG, TEACHER_THAO, TEACHER_NGOC,
+        TEACHER_PHUONG, TEACHER_TRANG, TEACHER_LINH, TEACHER_HA, TEACHER_VY,
     }
-    assert len({TEACHER_MAI, TEACHER_LAN, TEACHER_HUONG, TEACHER_THAO, TEACHER_NGOC}) == 5
+    assert set(teacher_by_id.keys()) == all_teachers
+    assert {t.class_id for t in ds.teachers} == {
+        CLASS_MAM_A, CLASS_MAM_B, CLASS_CHOI_A, CLASS_CHOI_B, CLASS_LA_A,
+        CLASS_MAM_C, CLASS_CHOI_C, CLASS_CHOI_D, CLASS_LA_B, CLASS_LA_C,
+    }
 
     usernames = {u.username: u for u in ds.users}
     assert usernames["admin"].user_id == ADMIN_USER_ID
     assert usernames["comai"].teacher_id == TEACHER_MAI
     assert usernames["colan"].teacher_id == TEACHER_LAN
+    assert usernames["cohuong"].teacher_id == TEACHER_HUONG
+    assert usernames["cothao"].teacher_id == TEACHER_THAO
+    assert usernames["congoc"].teacher_id == TEACHER_NGOC
+    assert usernames["cophuong"].teacher_id == TEACHER_PHUONG
     for idx, uname in enumerate(
         ["tuan", "nam", "hung", "thao", "thanh", "dung", "minh", "trong", "tuand", "khang"],
         start=1,
@@ -108,7 +186,6 @@ def test_preserves_original_seed_sql_records():
         assert usernames[uname].user_id == uuid.UUID(f"22222222-0000-0000-0000-{idx:012d}")
         assert usernames[uname].parent_id == uuid.UUID(f"cccccccc-0000-0000-0000-{idx:012d}")
 
-    # 10 tre goc + 10 lien ket goc
     child_by_id = {c.child_id: c for c in ds.children}
     assert child_by_id[uuid.UUID("dddddddd-0000-0000-0000-000000000001")].full_name == "Trần Gia Bảo"
     assert child_by_id[uuid.UUID("dddddddd-0000-0000-0000-000000000002")].full_name == "Lê Ngọc Ánh"
@@ -116,8 +193,9 @@ def test_preserves_original_seed_sql_records():
     assert child_by_id[uuid.UUID("dddddddd-0000-0000-0000-000000000004")].full_name == "Vũ Thùy Chi"
     assert child_by_id[uuid.UUID("dddddddd-0000-0000-0000-000000000005")].full_name == "Đỗ Đức Anh"
     assert child_by_id[uuid.UUID("dddddddd-0000-0000-0000-000000000010")].full_name == "Ngô Phương Thảo"
+    assert child_by_id[uuid.UUID("dddddddd-0000-0000-0000-000000000060")].full_name == "Sầm Thảo Vy"
 
-    # 12 slot, 9 mon, 12 phong goc, 120 tiet Mam A + Mam B
+    # 12 slot, 9 mon, 15 phong goc + 5 phong moi
     slot_ids = {s.slot_id for s in ds.time_slots}
     for i in range(1, 13):
         assert uuid.UUID(f"e0000000-0000-0000-0000-{i:012d}") in slot_ids
@@ -125,67 +203,56 @@ def test_preserves_original_seed_sql_records():
     for i in range(1, 10):
         assert uuid.UUID(f"f0000000-0000-0000-0000-{i:012d}") in subj_ids
     room_ids = {r.room_id for r in ds.rooms}
-    for i in range(1, 13):
+    for i in range(1, 21):
         assert uuid.UUID(f"10000000-0000-0000-0000-{i:012d}") in room_ids
 
-    mam_schedules = [
-        s for s in ds.class_schedules if s.class_id in (CLASS_MAM_A, CLASS_MAM_B)
-    ]
-    assert len(mam_schedules) == 120
-
-    # 9 bug report + 5 attachment + 22 history goc (hex 0001..0016)
+    # Giu nguyen 15 bug goc, 5 attachment, 34 history goc, 63 exam goc, 8 incident goc, 96 att goc
     bug_ids = {b.bug_report_id for b in ds.bug_reports}
-    for i in range(1, 10):
+    for i in range(1, 16):
         assert uuid.UUID(f"10000000-0000-0000-0000-{i:012d}") in bug_ids
     att_ids = {a.attachment_id for a in ds.bug_report_attachments}
     for i in range(1, 6):
         assert uuid.UUID(f"b0000000-0000-0000-0000-{i:012d}") in att_ids
     hist_ids = {h.history_id for h in ds.bug_report_histories}
-    for i in range(1, 23):
+    for i in range(1, 35):
         assert uuid.UUID(f"a0000000-0000-0000-0000-{i:012x}") in hist_ids
-
-    # 7 health exam + 2 health incident goc
     exam_ids = {e.examination_id for e in ds.health_examinations}
-    for i in range(1, 8):
+    for i in range(1, 64):
         assert uuid.UUID(f"88888888-0000-0000-0000-{i:012d}") in exam_ids
-    inc_ids = {i.incident_id for i in ds.health_incidents}
-    for i in range(1, 3):
+    inc_ids = {inc.incident_id for inc in ds.health_incidents}
+    for i in range(1, 9):
         assert uuid.UUID(f"55555555-0000-0000-0000-{i:012d}") in inc_ids
-
-
-def test_class_distribution_and_siblings():
-    ds = build_dataset(today=FIXED_TODAY, now=FIXED_NOW)
-
-    per_class: dict[uuid.UUID, int] = {}
-    for c in ds.children:
-        assert c.class_id is not None
-        per_class[c.class_id] = per_class.get(c.class_id, 0) + 1
-    assert per_class == {
-        CLASS_MAM_A: 12,
-        CLASS_MAM_B: 12,
-        CLASS_CHOI_A: 12,
-        CLASS_CHOI_B: 12,
-        CLASS_LA_A: 12,
-    }
-
-    children_per_parent: dict[uuid.UUID, list[uuid.UUID]] = {}
-    for link in ds.parent_children:
-        children_per_parent.setdefault(link.parent_id, []).append(link.child_id)
-    multi_child_parents = [pid for pid, cids in children_per_parent.items() if len(cids) == 2]
-    assert len(multi_child_parents) == 5
+    att_rec_ids = {a.record_id for a in ds.attendance_records}
+    for i in range(1, 97):
+        assert uuid.UUID(f"41000000-0000-0000-0000-{i:012d}") in att_rec_ids
 
 
 def test_foreign_keys_and_who_health_classification():
-    ds = build_dataset(today=FIXED_TODAY, now=FIXED_NOW)
+    ds = build_dataset(start_date=FIXED_START, today=FIXED_TODAY, now=FIXED_NOW)
 
     user_ids = {u.user_id for u in ds.users}
     teacher_ids = {t.teacher_id for t in ds.teachers}
     child_by_id = {c.child_id: c for c in ds.children}
     report_ids = {r.daily_report_id for r in ds.daily_reports}
+    session_ids = {s.session_id for s in ds.voice_recording_sessions}
+    voice_ids = {v.voice_record_id for v in ds.voice_records}
+    broadcast_ids = {b.broadcast_report_id for b in ds.class_broadcast_reports}
+
+    for v in ds.voice_records:
+        if v.session_id is not None:
+            assert v.session_id in session_ids
+    for s in ds.voice_recording_sessions:
+        if s.representative_voice_record_id is not None:
+            assert s.representative_voice_record_id in voice_ids
+    for b in ds.class_broadcast_reports:
+        if b.voice_record_id is not None:
+            assert b.voice_record_id in voice_ids
 
     for r in ds.daily_reports:
         assert r.child_id in child_by_id
         assert r.teacher_id in teacher_ids
+        if r.source_broadcast_id is not None:
+            assert r.source_broadcast_id in broadcast_ids
 
     for a in ds.activity_entries:
         assert a.daily_report_id in report_ids
@@ -197,9 +264,26 @@ def test_foreign_keys_and_who_health_classification():
         if resp.resolved_by_user_id is not None:
             assert resp.resolved_by_user_id in user_ids
 
+    att_by_child_date = {(a.child_id, a.date): a for a in ds.attendance_records}
     for att in ds.attendance_records:
         assert att.child_id in child_by_id
         assert att.teacher_id in teacher_ids
+
+    # Moi don da duyet trong ngay hoc phai khop attendance (tru Mam A hom nay)
+    for lr in ds.leave_requests:
+        if lr.status != LeaveStatus.APPROVED:
+            continue
+        cur = lr.from_date
+        while cur <= lr.to_date:
+            if FIXED_START <= cur <= FIXED_TODAY and cur.weekday() < 5 and not (cur.month == 9 and cur.day == 2):
+                if not (cur == FIXED_TODAY and lr.class_id == CLASS_MAM_A):
+                    rec = att_by_child_date.get((lr.child_id, cur))
+                    assert rec is not None, f"Missing attendance for approved leave {lr.leave_id} on {cur}"
+                    if lr.type == LeaveType.LATE:
+                        assert rec.status == AttendanceStatus.LATE
+                    else:
+                        assert rec.status == AttendanceStatus.EXCUSED_ABSENT
+            cur += timedelta(days=1)
 
     for exam in ds.health_examinations:
         assert exam.child_id in child_by_id
@@ -222,17 +306,18 @@ def test_foreign_keys_and_who_health_classification():
             HealthCategory.OVERWEIGHT,
         )
 
-    # Co it nhat 5 be chua kham suc khoe de demo Bulk Edit / Excel Import
+    # Giu nguyen dung 5 be chua kham suc khoe de demo Bulk Edit / Excel Import
     examined_children = {e.child_id for e in ds.health_examinations}
-    assert len(child_by_id) - len(examined_children) == 5
+    unexamined_expected = {uuid.UUID(f"dddddddd-0000-0000-0000-{i:012d}") for i in UNEXAMINED_CHILD_INDICES}
+    assert (set(child_by_id.keys()) - examined_children) == unexamined_expected
 
 
-def test_live_demo_readiness_and_7_day_trends():
-    ds = build_dataset(today=FIXED_TODAY, now=FIXED_NOW)
+def test_live_demo_readiness_on_today():
+    ds = build_dataset(start_date=FIXED_START, today=FIXED_TODAY, now=FIXED_NOW)
 
     mam_a_children = {c.child_id for c in ds.children if c.class_id == CLASS_MAM_A}
 
-    # 7 ngay bao cao deu co du lieu (T-6..T)
+    # 7 ngay bao cao gan nhat deu co du lieu (T-6..T)
     report_dates = {r.report_date for r in ds.daily_reports}
     for offset in range(7):
         expected_date = FIXED_TODAY - timedelta(days=offset)
@@ -242,10 +327,16 @@ def test_live_demo_readiness_and_7_day_trends():
     assert not [r for r in ds.daily_reports if r.child_id in mam_a_children and r.report_date == FIXED_TODAY]
     assert not [a for a in ds.attendance_records if a.class_id == CLASS_MAM_A and a.date == FIXED_TODAY]
 
-    # Lop Mam B hom nay 12/12 SENT
+    # Lop Mam B hom nay tat ca be di hoc deu SENT (bo qua be vang mat)
     mam_b_children = {c.child_id for c in ds.children if c.class_id == CLASS_MAM_B}
+    mam_b_absent_today = {
+        a.child_id for a in ds.attendance_records
+        if a.class_id == CLASS_MAM_B
+        and a.date == FIXED_TODAY
+        and a.status in (AttendanceStatus.ABSENT, AttendanceStatus.EXCUSED_ABSENT)
+    }
     mam_b_today = [r for r in ds.daily_reports if r.child_id in mam_b_children and r.report_date == FIXED_TODAY]
-    assert len(mam_b_today) == 12
+    assert len(mam_b_today) == len(mam_b_children) - len(mam_b_absent_today)
     assert all(r.status == DailyReportStatus.SENT for r in mam_b_today)
 
     # Lop Mam A hom nay co dung 2 don PENDING (1 single_day + 1 late)
@@ -257,9 +348,122 @@ def test_live_demo_readiness_and_7_day_trends():
     assert {lr.type for lr in pending_mam_a} == {LeaveType.SINGLE_DAY, LeaveType.LATE}
 
 
+def test_daily_reports_match_attendance_and_vary_across_days():
+    ds = build_dataset(start_date=FIXED_START, today=FIXED_TODAY, now=FIXED_NOW)
+
+    absent_keys = {
+        (a.child_id, a.date)
+        for a in ds.attendance_records
+        if a.status in (AttendanceStatus.ABSENT, AttendanceStatus.EXCUSED_ABSENT)
+    }
+    report_keys = {(r.child_id, r.report_date) for r in ds.daily_reports}
+
+    # 1) Tuyet doi khong co bao cao cho be vang mat (ke ca hom nay: be 24 Mam B, be 33 Choi A)
+    assert not (absent_keys & report_keys)
+    assert (uuid.UUID("dddddddd-0000-0000-0000-000000000024"), FIXED_TODAY) not in report_keys
+    assert (uuid.UUID("dddddddd-0000-0000-0000-000000000033"), FIXED_TODAY) not in report_keys
+
+    # 2) Moi ngay di hoc qua khu va moi lop: so bao cao == si so - so vang
+    child_class = {c.child_id: c.class_id for c in ds.children}
+    enrolled_per_class: dict[uuid.UUID, int] = {}
+    for c in ds.children:
+        assert c.class_id is not None
+        enrolled_per_class[c.class_id] = enrolled_per_class.get(c.class_id, 0) + 1
+
+    past_school_days = sorted({
+        a.date for a in ds.attendance_records
+        if FIXED_START <= a.date < FIXED_TODAY and a.date.weekday() < 5
+    })
+    assert len(past_school_days) >= 60
+
+    day_totals: dict[date, int] = {}
+    mam_a_day_counts: list[int] = []
+    for d in past_school_days:
+        total_for_day = 0
+        for cls in ds.classes:
+            absent_cnt = sum(1 for cid_k, d_k in absent_keys if d_k == d and child_class.get(cid_k) == cls.class_id)
+            rep_cnt = sum(1 for r in ds.daily_reports if r.report_date == d and child_class.get(r.child_id) == cls.class_id)
+            assert rep_cnt == enrolled_per_class[cls.class_id] - absent_cnt
+            total_for_day += rep_cnt
+            if cls.class_id == CLASS_MAM_A:
+                mam_a_day_counts.append(rep_cnt)
+        day_totals[d] = total_for_day
+
+    # 3) So bao cao hang ngay co chenh lech ro ret giua cac ngay & trong tung lop
+    assert max(day_totals.values()) - min(day_totals.values()) >= 20
+    assert len(set(day_totals.values())) >= 10
+    mam_a_enrolled = enrolled_per_class[CLASS_MAM_A]
+    assert any(cnt == mam_a_enrolled for cnt in mam_a_day_counts)
+    assert any(mam_a_enrolled - 2 <= cnt <= mam_a_enrolled - 1 for cnt in mam_a_day_counts)
+    assert any(cnt <= mam_a_enrolled - 3 for cnt in mam_a_day_counts)
+
+
+def test_apply_seed_reset_and_upsert_on_sqlite():
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False})
+    Base.metadata.create_all(engine)
+    Session = sessionmaker(bind=engine, expire_on_commit=False)
+
+    # Dung cua so 14 ngay de chay integration test SQLite nhanh gon ma van du tat ca bang
+    ds = build_dataset(
+        start_date=FIXED_TODAY - timedelta(days=14),
+        today=FIXED_TODAY,
+        now=FIXED_NOW,
+    )
+
+    with Session() as db:
+        apply_seed(db, ds, reset=True)
+        db.commit()
+
+        assert db.scalar(select(func.count()).select_from(School)) == 1
+        assert db.scalar(select(func.count()).select_from(Class_)) == 10
+        assert db.scalar(select(func.count()).select_from(Teacher)) == 10
+        assert db.scalar(select(func.count()).select_from(Child)) == 240
+        assert db.scalar(select(func.count()).select_from(Parent)) == 235
+        assert db.scalar(select(func.count()).select_from(ParentChild)) == 240
+        assert db.scalar(select(func.count()).select_from(ClassSchedule)) == 600
+        assert db.scalar(select(func.count()).select_from(DailyReport)) == len(ds.daily_reports)
+        assert db.scalar(select(func.count()).select_from(AttendanceRecord)) == len(ds.attendance_records)
+
+        # Mo phong du lieu test ban & cap nhat tuy chinh truoc khi chay upsert
+        mam_a = db.scalar(select(Class_).where(Class_.class_id == CLASS_MAM_A))
+        assert mam_a is not None
+        mam_a.room_number = "Phòng Custom Giữ Nguyên"
+        mam_a.capacity = 18  # se duoc nang len >= 25 de chua du 24 be
+
+        extra_school = School(
+            school_id=uuid.uuid4(),
+            name="Trường Test Bẩn",
+            code="DIRTY-01",
+        )
+        db.add(extra_school)
+        db.commit()
+
+        # Chay upsert (reset=False): khong ghi de du lieu cu, khong sinh trung ban ghi
+        apply_seed(db, ds, reset=False)
+        db.commit()
+
+        mam_a_after = db.scalar(select(Class_).where(Class_.class_id == CLASS_MAM_A))
+        assert mam_a_after is not None
+        assert mam_a_after.room_number == "Phòng Custom Giữ Nguyên"
+        assert mam_a_after.capacity == 25
+        assert db.scalar(select(func.count()).select_from(School)) == 2
+        assert db.scalar(select(func.count()).select_from(Child)) == 240
+        assert db.scalar(select(func.count()).select_from(DailyReport)) == len(ds.daily_reports)
+
+        # Chay reset=True: don sach du lieu test ban, dua ve dung 1 truong chuan
+        apply_seed(db, ds, reset=True)
+        db.commit()
+        assert db.scalar(select(func.count()).select_from(School)) == 1
+        mam_a_reset = db.scalar(select(Class_).where(Class_.class_id == CLASS_MAM_A))
+        assert mam_a_reset is not None
+        assert mam_a_reset.room_number == "Room 101"
+
+
 def test_cli_dry_run_exits_zero(capsys):
-    exit_code = main(["--dry-run"])
+    exit_code = main(["--dry-run", "--start-date", "2026-09-01"])
     assert exit_code == 0
     captured = capsys.readouterr()
     assert "KinderLog Demo Seed Summary" in captured.out
+    assert "2026-09-01" in captured.out
     assert "[dry-run]" in captured.out
+
