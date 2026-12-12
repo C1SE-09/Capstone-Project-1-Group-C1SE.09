@@ -20,9 +20,9 @@ from app.config import settings
 engine = create_engine(
     settings.database_url,
     pool_pre_ping=True,  # kiểm tra kết nối trước khi dùng (tránh stale connections)
-    pool_size=15,
+    pool_size=10,
     max_overflow=10,
-    pool_timeout=10,
+    pool_timeout=15,
     pool_recycle=1800,
     echo=False,  # Đổi thành True để debug SQL query
 )

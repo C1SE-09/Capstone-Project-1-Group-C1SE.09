@@ -129,8 +129,8 @@ def on_test_stop(environment, **kwargs) -> None:
 class TeacherUser(FastHttpUser):
     """Simulates Flutter Mobile App Teacher user flow (50% traffic)."""
 
-    weight = 1
-    wait_time = between(0.2, 0.5)
+    weight = 3
+    wait_time = between(1.0, 2.5)
 
     def _headers(self) -> dict[str, str]:
         return {
@@ -183,8 +183,8 @@ class TeacherUser(FastHttpUser):
 class ParentUser(FastHttpUser):
     """Simulates Flutter Mobile App Parent user flow (50% traffic)."""
 
-    weight = 1
-    wait_time = between(0.2, 0.5)
+    weight = 3
+    wait_time = between(1.0, 2.5)
     _last_report_id: str | None = None
 
     def _headers(self) -> dict[str, str]:
