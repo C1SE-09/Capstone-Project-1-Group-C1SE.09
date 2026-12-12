@@ -89,6 +89,9 @@ class _ReviewScreenState extends State<ReviewScreen> {
   /// True khi đang gọi send-batch.
   bool isSendingBatch = false;
 
+  /// Số bé vắng bị bỏ qua khi duyệt báo cáo cả lớp.
+  int classwideSkippedAbsentCount = 0;
+
   ExtractionData? currentExtraction;
   String? editedTranscript;
 
@@ -571,8 +574,20 @@ class _ReviewScreenState extends State<ReviewScreen> {
         }
       }
 
+      final skippedAbsentCount =
+          (res['skipped_absent_count'] as num?)?.toInt() ?? 0;
+
       if (newDraftIds.isEmpty && kind == 'classwide') {
-        // Nếu API trả rỗng cho classwide, fallback manual để lấy draft ids
+        if (skippedAbsentCount > 0) {
+          if (mounted) {
+            _showError(
+              res['note']?.toString() ??
+                  'Tất cả các bé trong lớp đều vắng mặt hôm nay nên không tạo báo cáo chung.',
+            );
+          }
+          return;
+        }
+        // Nếu API trả rỗng cho classwide (mock/legacy), fallback manual để lấy draft ids
         await _approveItemManualFallback(item, teacherId);
         return;
       }
@@ -581,6 +596,9 @@ class _ReviewScreenState extends State<ReviewScreen> {
       setState(() {
         approvedDraftIds[item.id] = newDraftIds;
         item.decision = ObservationDecision.approved;
+        if (kind == 'classwide') {
+          classwideSkippedAbsentCount = skippedAbsentCount;
+        }
       });
 
       if (kind == 'classwide') {
@@ -671,6 +689,9 @@ class _ReviewScreenState extends State<ReviewScreen> {
     setState(() {
       item.decision = ObservationDecision.discarded;
       approvedDraftIds.remove(item.id);
+      if (item.kind == ObservationKind.classwide) {
+        classwideSkippedAbsentCount = 0;
+      }
     });
     if (draftIds.isNotEmpty) teacherRepository.deleteDraftReports(draftIds);
   }
@@ -682,6 +703,9 @@ class _ReviewScreenState extends State<ReviewScreen> {
     setState(() {
       item.decision = ObservationDecision.pending;
       approvedDraftIds.remove(item.id);
+      if (item.kind == ObservationKind.classwide) {
+        classwideSkippedAbsentCount = 0;
+      }
     });
     if (draftIds.isNotEmpty) teacherRepository.deleteDraftReports(draftIds);
   }
@@ -709,6 +733,9 @@ class _ReviewScreenState extends State<ReviewScreen> {
     setState(() {
       item.decision = ObservationDecision.pending;
       approvedDraftIds.remove(item.id);
+      if (item.kind == ObservationKind.classwide) {
+        classwideSkippedAbsentCount = 0;
+      }
     });
 
     // Kiểm tra xem mục "Chung cả lớp" có đang được duyệt hay không
@@ -809,6 +836,7 @@ class _ReviewScreenState extends State<ReviewScreen> {
         }
       }
       approvedDraftIds.clear();
+      classwideSkippedAbsentCount = 0;
     });
     if (allDraftIdsToDelete.isNotEmpty) {
       try {
@@ -847,10 +875,17 @@ class _ReviewScreenState extends State<ReviewScreen> {
     final approvedItemCount =
         items.where((i) => i.decision == ObservationDecision.approved).length;
 
+    final targetCount =
+        approvedDraftIds.values.expand((ids) => ids).toSet().length;
+
     final subtitle = hasApprovedClasswide
-        ? (isEn
-            ? 'Reports will be sent to parents of the entire $classLabel${roster.isNotEmpty ? ' (${roster.length} children)' : ''}.'
-            : 'Báo cáo sẽ được gửi tới phụ huynh cả $classLabel${roster.isNotEmpty ? ' (${roster.length} bé)' : ''}.')
+        ? (classwideSkippedAbsentCount > 0 && targetCount > 0
+            ? (isEn
+                ? 'Reports will be sent to $targetCount attending child(ren) in $classLabel ($classwideSkippedAbsentCount absent skipped).'
+                : 'Báo cáo sẽ được gửi tới phụ huynh của $targetCount bé đi học ở $classLabel (bỏ qua $classwideSkippedAbsentCount bé vắng).')
+            : (isEn
+                ? 'Reports will be sent to parents of the entire $classLabel${roster.isNotEmpty ? ' (${roster.length} children)' : ''}.'
+                : 'Báo cáo sẽ được gửi tới phụ huynh cả $classLabel${roster.isNotEmpty ? ' (${roster.length} bé)' : ''}.'))
         : (isEn
             ? 'Reports will be sent to $approvedItemCount parent(s) now.'
             : 'Báo cáo sẽ được gửi tới $approvedItemCount phụ huynh ngay bây giờ.');
@@ -1874,6 +1909,7 @@ class _ReviewScreenState extends State<ReviewScreen> {
           editedTranscript = newText;
           currentExtraction = newExtraction;
           approvedDraftIds.clear();
+          classwideSkippedAbsentCount = 0;
           items = _buildObservations(roster, newExtraction);
         });
 

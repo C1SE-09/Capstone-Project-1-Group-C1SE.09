@@ -1,0 +1,186 @@
+name: Seed Demo Data to VPS
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Chế độ chạy (reset = xóa sạch data test cũ & nạp lại từ đầu; upsert = giữ data cũ & bổ sung; dry-run = chỉ kiểm tra)"
+        type: choice
+        required: true
+        default: "reset"
+        options:
+          - reset
+          - upsert
+          - dry-run
+      start_date:
+        description: "Ngày bắt đầu đổ dữ liệu lịch sử (YYYY-MM-DD, kéo thẳng tới ngày hiện tại)"
+        type: string
+        required: true
+        default: "2026-09-01"
+      confirm:
+        description: "Gõ chính xác chữ SEED để xác nhận chạy trên VPS"
+        type: string
+        required: true
+        default: ""
+
+jobs:
+  seed-vps:
+    name: Backup DB & Seed Demo Data on VPS
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Validate inputs
+        run: |
+          if [ "${{ github.event.inputs.confirm }}" != "SEED" ]; then
+            echo "❌ Bạn cần gõ chính xác chữ 'SEED' vào ô xác nhận trước khi chạy trên VPS."
+            exit 1
+          fi
+          if ! echo "${{ github.event.inputs.start_date }}" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}$'; then
+            echo "❌ start_date phải có định dạng YYYY-MM-DD (nhận được: '${{ github.event.inputs.start_date }}')"
+            exit 1
+          fi
+          echo "✅ Xác nhận hợp lệ. Chế độ: ${{ github.event.inputs.mode }} | Từ ngày: ${{ github.event.inputs.start_date }}"
+
+      - name: SSH and Seed Demo Data on VPS
+        uses: appleboy/ssh-action@v1.0.3
+        env:
+          SEED_MODE: ${{ github.event.inputs.mode }}
+          START_DATE: ${{ github.event.inputs.start_date }}
+        with:
+          host: ${{ secrets.VPS_HOST }}
+          username: ${{ secrets.VPS_USERNAME }}
+          password: ${{ secrets.VPS_PASSWORD }}
+          port: ${{ secrets.VPS_PORT || 22 }}
+          envs: SEED_MODE,START_DATE
+          script: |
+            set -e
+
+            echo "🔍 Đang tìm thư mục dự án trên VPS..."
+            PROJECT_DIR=""
+            for candidate in \
+              "/var/www/kinderlog" \
+              "$HOME/kinderlog" \
+              "/root/kinderlog" \
+              "$HOME/Capstone-Project-1-Group-C1SE.09" \
+              "/root/Capstone-Project-1-Group-C1SE.09" \
+              "/var/www/Capstone-Project-1-Group-C1SE.09"; do
+              if [ -d "$candidate" ] && [ -f "$candidate/docker-compose.yml" ]; then
+                PROJECT_DIR="$candidate"
+                break
+              fi
+            done
+
+            if [ -z "$PROJECT_DIR" ]; then
+              API_CID=$(docker ps -q --filter "name=api" 2>/dev/null | head -n 1)
+              if [ -n "$API_CID" ]; then
+                MOUNT_SRC=$(docker inspect --format '{{ range .Mounts }}{{ if or (eq .Destination "/app") (eq .Destination "/app/backend") }}{{ .Source }}{{ end }}{{ end }}' "$API_CID" 2>/dev/null || true)
+                if [ -n "$MOUNT_SRC" ]; then
+                  if [ -f "$MOUNT_SRC/docker-compose.yml" ]; then
+                    PROJECT_DIR="$MOUNT_SRC"
+                  elif [ -f "$(dirname "$MOUNT_SRC")/docker-compose.yml" ]; then
+                    PROJECT_DIR="$(dirname "$MOUNT_SRC")"
+                  fi
+                fi
+              fi
+            fi
+
+            if [ -z "$PROJECT_DIR" ]; then
+              PROJECT_DIR=$(find /root /home /var/www /opt -maxdepth 4 -name "docker-compose.yml" 2>/dev/null | head -n 1 | xargs -r dirname)
+            fi
+
+            if [ -z "$PROJECT_DIR" ] || [ ! -d "$PROJECT_DIR" ]; then
+              echo "❌ Không tìm thấy thư mục dự án trên VPS!"
+              exit 1
+            fi
+
+            echo "📁 Thư mục dự án: $PROJECT_DIR"
+            cd "$PROJECT_DIR"
+
+            if [ ! -f "backend/scripts/seed_demo.py" ]; then
+              echo "❌ Chưa thấy file backend/scripts/seed_demo.py trên VPS!"
+              echo "👉 Hãy push code lên nhánh develop/main và chờ workflow 'Deploy to VPS' chạy xong trước."
+              exit 1
+            fi
+
+            echo "📦 Đảm bảo Alembic migration đang ở bản mới nhất..."
+            docker compose exec -T api alembic upgrade heads
+
+            if [ "$SEED_MODE" != "dry-run" ]; then
+              BACKUP_DIR="$HOME/kinderlog_backups"
+              mkdir -p "$BACKUP_DIR"
+              BACKUP_FILE="$BACKUP_DIR/backup_before_seed_$(date +%Y%m%d_%H%M%S).sql"
+              echo "💾 Đang backup database hiện tại ra: $BACKUP_FILE"
+              docker compose exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB"' > "$BACKUP_FILE"
+              echo "✅ Backup thành công: $BACKUP_FILE"
+            fi
+
+            echo "🌱 Đang chạy scripts.seed_demo (chế độ: $SEED_MODE, từ ngày: $START_DATE)..."
+            if [ "$SEED_MODE" = "dry-run" ]; then
+              docker compose exec -T api python -m scripts.seed_demo --start-date "$START_DATE" --dry-run
+            elif [ "$SEED_MODE" = "upsert" ]; then
+              docker compose exec -T api python -m scripts.seed_demo --start-date "$START_DATE"
+            elif [ "$SEED_MODE" = "reset" ]; then
+              docker compose exec -T api python -m scripts.seed_demo --start-date "$START_DATE" --reset --yes
+            else
+              echo "❌ Chế độ không hợp lệ: $SEED_MODE"
+              exit 1
+            fi
+
+            if [ "$SEED_MODE" != "dry-run" ]; then
+              echo "📊 Kiểm tra số lượng bản ghi trong PostgreSQL:"
+              docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "
+                SELECT '\''school'\'' AS table_name, count(*) AS row_count FROM school
+                UNION ALL SELECT '\''class'\'', count(*) FROM class
+                UNION ALL SELECT '\''teacher'\'', count(*) FROM teacher
+                UNION ALL SELECT '\''parent'\'', count(*) FROM parent
+                UNION ALL SELECT '\''child'\'', count(*) FROM child
+                UNION ALL SELECT '\''class_schedule'\'', count(*) FROM class_schedule
+                UNION ALL SELECT '\''voice_recording_session'\'', count(*) FROM voice_recording_session
+                UNION ALL SELECT '\''voice_record'\'', count(*) FROM voice_record
+                UNION ALL SELECT '\''class_broadcast_report'\'', count(*) FROM class_broadcast_report
+                UNION ALL SELECT '\''daily_report'\'', count(*) FROM daily_report
+                UNION ALL SELECT '\''activity_entry'\'', count(*) FROM activity_entry
+                UNION ALL SELECT '\''report_response'\'', count(*) FROM report_response
+                UNION ALL SELECT '\''attendance_record'\'', count(*) FROM attendance_record
+                UNION ALL SELECT '\''leave_request'\'', count(*) FROM leave_request
+                UNION ALL SELECT '\''health_examinations'\'', count(*) FROM health_examinations
+                UNION ALL SELECT '\''health_incident'\'', count(*) FROM health_incident
+                UNION ALL SELECT '\''bug_report'\'', count(*) FROM bug_report
+                UNION ALL SELECT '\''admin_user'\'', count(*) FROM admin_user
+                ORDER BY table_name;
+              "'
+
+              echo "🏫 Kiểm tra sĩ số từng lớp (mục tiêu 20..25 bé/lớp):"
+              docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "
+                SELECT c.name AS class_name, c.grade_label, c.capacity, count(ch.child_id) AS enrolled_children
+                FROM class c
+                LEFT JOIN child ch ON ch.class_id = c.class_id AND ch.status = '\''ENROLLED'\''
+                GROUP BY c.class_id, c.name, c.grade_label, c.capacity
+                ORDER BY c.name;
+              "'
+
+              echo "👨‍👩‍👧‍👦 Kiểm tra tỷ lệ bé chung phụ huynh & khoảng ngày dữ liệu:"
+              docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "
+                WITH multi_parent AS (
+                  SELECT parent_id, count(*) AS child_cnt
+                  FROM parent_child
+                  GROUP BY parent_id
+                  HAVING count(*) >= 2
+                )
+                SELECT
+                  (SELECT count(*) FROM child) AS total_children,
+                  COALESCE((SELECT sum(child_cnt) FROM multi_parent), 0) AS shared_parent_children,
+                  ROUND(
+                    COALESCE((SELECT sum(child_cnt) FROM multi_parent), 0)::numeric * 100.0
+                    / NULLIF((SELECT count(*) FROM child), 0),
+                    2
+                  ) AS shared_pct,
+                  (SELECT min(date) FROM attendance_record) AS min_attendance_date,
+                  (SELECT max(date) FROM attendance_record) AS max_attendance_date,
+                  (SELECT min(report_date) FROM daily_report) AS min_report_date,
+                  (SELECT max(report_date) FROM daily_report) AS max_report_date;
+              "'
+            fi
+
+            echo "✅ Hoàn tất nạp dữ liệu demo trên VPS!"
+
