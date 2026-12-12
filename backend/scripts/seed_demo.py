@@ -84,6 +84,18 @@ from app.services.who_growth import classify_bmi_who
 # Password mac dinh cho tat ca user demo: "123456"
 DEFAULT_PASSWORD_HASH = "$2b$12$TkaOWed2gmZwMOYzn3zHt.cTK7wQjAkvhy0gSDTPovjxZ9A/8k.PW"
 DEFAULT_START_DATE = date(2026, 9, 1)
+DEFAULT_END_DAYS_AGO = 2
+VN_TZ = timezone(timedelta(hours=7))
+
+
+def get_default_end_date() -> date:
+    """Mac dinh dung o ngay hom kia (hom nay - 2 ngay theo gio VN) de chua trong 2 ngay gan nhat."""
+    return get_today() - timedelta(days=DEFAULT_END_DAYS_AGO)
+
+
+def _anchor_now_for_date(target_date: date) -> datetime:
+    """Moc thoi gian 17:00+07 (10:00 UTC) cua target_date de moi timestamp nam tron trong <= target_date."""
+    return datetime(target_date.year, target_date.month, target_date.day, 10, 0, 0, tzinfo=timezone.utc)
 
 SCHOOL_ID = uuid.UUID("aaaaaaaa-0000-0000-0000-000000000001")
 ADMIN_USER_ID = uuid.UUID("99999999-0000-0000-0000-000000000001")
@@ -803,8 +815,8 @@ def _build_leave_requests(
         (12, 36, LeaveType.LATE, 0, 0, time(8, 20), LeaveStatus.APPROVED, "Ba kẹt họp sáng, đưa bé Pooh đến muộn 8h20.", True, USER_HUONG, None),
         (13, 48, LeaveType.SINGLE_DAY, 0, 0, None, LeaveStatus.APPROVED, "Bé Bống Bống ho nhẹ, nghỉ ở nhà theo dõi.", False, USER_THAO, None),
         (14, 58, LeaveType.LATE, 0, 0, time(8, 10), LeaveStatus.APPROVED, "Trời mưa lớn, mẹ đưa bé Sò đến muộn 10 phút.", False, USER_NGOC, None),
-        (15, 60, LeaveType.MULTI_DAY, 0, 1, None, LeaveStatus.APPROVED, "Bé Mít Mật nghỉ phép 2 ngày đi du lịch cùng gia đình.", False, USER_NGOC, None),
-        (16, 11, LeaveType.SINGLE_DAY, 1, 1, None, LeaveStatus.PENDING, "Xin phép cho bé Sóc Nâu nghỉ ngày mai để tiêm vắc-xin cúm.", False, None, None),
+        (15, 60, LeaveType.MULTI_DAY, -1, 0, None, LeaveStatus.APPROVED, "Bé Mít Mật nghỉ phép 2 ngày đi du lịch cùng gia đình.", False, USER_NGOC, None),
+        (16, 11, LeaveType.SINGLE_DAY, 0, 0, None, LeaveStatus.PENDING, "Xin phép cho bé Sóc Nâu nghỉ để tiêm vắc-xin cúm.", False, None, None),
     ]
 
     requests: list[LeaveRequest] = []
@@ -825,7 +837,7 @@ def _build_leave_requests(
         assert child.parent_id is not None and child.class_id is not None
         f_date = today + timedelta(days=from_off)
         t_date = today + timedelta(days=to_off)
-        base_dt = now + timedelta(days=min(0, from_off))
+        base_dt = (now + timedelta(days=min(0, from_off))).replace(hour=0, minute=5, second=0, microsecond=0)
         action_dt = base_dt + timedelta(minutes=25) if reviewer_uid is not None else None
         lr = LeaveRequest(
             leave_id=_leave_id(idx),
@@ -932,7 +944,7 @@ def _build_leave_requests(
 
             lr_idx += 1
             days_diff = (today - d).days
-            created_dt = (now - timedelta(days=days_diff)).replace(hour=6, minute=50, second=0, microsecond=0)
+            created_dt = (now - timedelta(days=days_diff)).replace(hour=0, minute=5, second=0, microsecond=0)
             action_dt = created_dt + timedelta(minutes=25) if reviewer_uid is not None else None
             lr = LeaveRequest(
                 leave_id=_leave_id(lr_idx),
@@ -989,7 +1001,7 @@ def _build_attendance(
         att_idx += 1
         assert child.class_id is not None
         days_diff = (today - rec_date).days
-        base_dt = (now - timedelta(days=days_diff)).replace(hour=7, minute=45, second=0, microsecond=0)
+        base_dt = (now - timedelta(days=days_diff)).replace(hour=0, minute=45, second=0, microsecond=0)
         records.append(
             AttendanceRecord(
                 record_id=_attendance_id(att_idx),
@@ -1109,9 +1121,6 @@ def _build_attendance(
         for c_pos, child in enumerate(children):
             if (child.child_id, d) in seen_att:
                 continue
-            # Giu nguyen kich ban live demo: Mam A hom nay chua diem danh
-            if d == today and child.class_id == CLASS_MAM_A:
-                continue
 
             matched_leave = approved_leave_by_child_date.get((child.child_id, d))
             if matched_leave is not None:
@@ -1220,13 +1229,10 @@ def _build_voice_and_broadcasts(
         if d < start_date or d > today:
             continue
         days_diff = (today - d).days
-        rec_dt = (now - timedelta(days=days_diff)).replace(hour=15, minute=45, second=0, microsecond=0)
-        sent_dt = (now - timedelta(days=days_diff)).replace(hour=16, minute=15, second=0, microsecond=0)
+        rec_dt = (now - timedelta(days=days_diff)).replace(hour=8, minute=45, second=0, microsecond=0)
+        sent_dt = (now - timedelta(days=days_diff)).replace(hour=9, minute=15, second=0, microsecond=0)
 
         for cls_idx, cls in enumerate(classes):
-            if d == today and cls.class_id == CLASS_MAM_A:
-                continue
-
             teacher_id = class_teacher[cls.class_id]
             cls_children = children_by_class[cls.class_id]
             attending = [c for c in cls_children if (c.child_id, d) not in absent_keys]
@@ -1575,8 +1581,8 @@ def _build_reports_and_responses(
         days_diff = (today - r_date).days
         base_dt = now - timedelta(days=days_diff)
         is_sent_or_read = status in (DailyReportStatus.SENT, DailyReportStatus.READ)
-        sent_dt = base_dt.replace(hour=16, minute=30, second=0, microsecond=0) if is_sent_or_read else None
-        read_dt = base_dt.replace(hour=18, minute=15, second=0, microsecond=0) if status == DailyReportStatus.READ else None
+        sent_dt = base_dt.replace(hour=9, minute=30, second=0, microsecond=0) if is_sent_or_read else None
+        read_dt = base_dt.replace(hour=11, minute=15, second=0, microsecond=0) if status == DailyReportStatus.READ else None
 
         rep = DailyReport(
             daily_report_id=rid,
@@ -1657,43 +1663,39 @@ def _build_reports_and_responses(
             extra_entry=None,
         )
 
-    # Bo sung bao cao hom nay cho cac be moi trong Mam B (100% SENT) va cac lop con lai (tru Mam A)
-    for c_pos, child in enumerate(children):
-        if (child.child_id, today) in seen_reports:
-            continue
-        if child.class_id == CLASS_MAM_A:
-            continue
-        if (child.child_id, today) in absent_keys:
-            continue
-
-        nick = child.nickname or child.full_name
-        if child.class_id == CLASS_MAM_B:
-            st = DailyReportStatus.SENT
-            summary = f"Bé {nick} hôm nay ăn hết suất cơm trưa, ngủ ngoan và chơi vui cùng lớp Mầm B."
-        elif child.class_id in (CLASS_CHOI_A, CLASS_CHOI_C, CLASS_LA_B):
-            st = DailyReportStatus.READ if c_pos % 3 == 0 else DailyReportStatus.SENT
-            summary = f"Bé {nick} tích cực tham gia giờ học buổi sáng, ăn ngủ đúng giờ và vui vẻ với bạn."
-        else:
-            mod = c_pos % 6
-            if mod < 4:
-                st = DailyReportStatus.SENT
-                summary = f"Bé {nick} hôm nay ngoan, hoàn thành tốt hoạt động tạo hình và vận động ngoài trời."
-            elif mod == 4:
-                st = DailyReportStatus.DRAFT
-                summary = f"Bản nháp: Bé {nick} ăn ngủ tốt, đang chờ giáo viên rà soát gửi phụ huynh."
-            else:
+    # Bo sung bao cao tren ngay ket thuc (neu la ngay di hoc trong tuan) cho toan bo 10 lop
+    if today.weekday() < 5:
+        for c_pos, child in enumerate(children):
+            if (child.child_id, today) in seen_reports:
+                continue
+            if (child.child_id, today) in absent_keys:
                 continue
 
-        _emit_report(
-            child=child,
-            r_date=today,
-            status=st,
-            summary=summary,
-            meal_desc="Ăn hết khẩu phần ăn trưa và sữa bữa xế theo thực đơn trường.",
-            nap_desc="Ngủ trưa ngoan từ 11h45 đến 13h50.",
-            learn_desc="Tham gia tích cực giờ học chủ đích và vui chơi góc cùng bạn.",
-            extra_entry=None,
-        )
+            nick = child.nickname or child.full_name
+            if child.class_id in (CLASS_MAM_A, CLASS_MAM_B):
+                st = DailyReportStatus.SENT
+                summary = f"Bé {nick} hôm nay ăn hết suất cơm trưa, ngủ ngoan và chơi vui cùng lớp."
+            elif child.class_id in (CLASS_CHOI_A, CLASS_CHOI_C, CLASS_LA_B):
+                st = DailyReportStatus.READ if c_pos % 3 == 0 else DailyReportStatus.SENT
+                summary = f"Bé {nick} tích cực tham gia giờ học buổi sáng, ăn ngủ đúng giờ và vui vẻ với bạn."
+            else:
+                st = DailyReportStatus.DRAFT if c_pos % 5 == 4 else DailyReportStatus.SENT
+                summary = (
+                    f"Bản nháp: Bé {nick} ăn ngủ tốt, đang chờ giáo viên rà soát gửi phụ huynh."
+                    if st == DailyReportStatus.DRAFT
+                    else f"Bé {nick} hôm nay ngoan, hoàn thành tốt hoạt động tạo hình và vận động ngoài trời."
+                )
+
+            _emit_report(
+                child=child,
+                r_date=today,
+                status=st,
+                summary=summary,
+                meal_desc="Ăn hết khẩu phần ăn trưa và sữa bữa xế theo thực đơn trường.",
+                nap_desc="Ngủ trưa ngoan từ 11h45 đến 13h50.",
+                learn_desc="Tham gia tích cực giờ học chủ đích và vui chơi góc cùng bạn.",
+                extra_entry=None,
+            )
 
     # Bo sung toan bo bao cao lich su tu start_date den today - 1
     meal_templates = [
@@ -1770,7 +1772,7 @@ def _build_reports_and_responses(
     for resp_idx, c_idx, days_ago, author_uid, role_str, content, is_read, is_resolved, hour in response_specs:
         child = child_by_idx[c_idx]
         rep_id = mam_a_report_by_key[(c_idx, days_ago)]
-        created = (now - timedelta(days=days_ago)).replace(hour=hour, minute=10, second=0, microsecond=0)
+        created = (now - timedelta(days=days_ago)).replace(hour=hour - 7, minute=10, second=0, microsecond=0)
         responses.append(
             ReportResponse(
                 response_id=_response_id(resp_idx),
@@ -1811,7 +1813,7 @@ def _build_reports_and_responses(
         p_uid = parent_user_by_parent_id[child.parent_id]
         t_uid = class_teacher_user[child.class_id]
         days_diff = (today - rep.report_date).days
-        p_created = (now - timedelta(days=days_diff)).replace(hour=18, minute=30, second=0, microsecond=0)
+        p_created = (now - timedelta(days=days_diff)).replace(hour=11, minute=30, second=0, microsecond=0)
         is_recent_unread = days_diff == 1 and child.class_id != CLASS_MAM_A and (idx_ref % 3 == 0)
 
         resp_idx += 1
@@ -1950,7 +1952,7 @@ def _build_health_exams(
             gender=child.gender,
         )
         days_diff = (today - exam_date).days
-        dt = (now - timedelta(days=days_diff)).replace(hour=9, minute=30, second=0, microsecond=0)
+        dt = (now - timedelta(days=days_diff)).replace(hour=2, minute=30, second=0, microsecond=0)
         exams.append(
             HealthExamination(
                 examination_id=_exam_id(exam_idx),
@@ -2089,7 +2091,7 @@ def _build_health_incidents(
         for k in range(32):
             d = past_days[min(k * step, len(past_days) - 1)]
             days_diff = (today - d).days
-            rep_at = (now - timedelta(days=days_diff)).replace(hour=10 + (k % 5), minute=15, second=0, microsecond=0)
+            rep_at = (now - timedelta(days=days_diff)).replace(hour=3 + (k % 5), minute=15, second=0, microsecond=0)
             mod = k % 4
             if mod == 0:
                 child = children[(k * 19) % len(children)]
@@ -2437,11 +2439,11 @@ def build_dataset(
     now: datetime | None = None,
 ) -> SeedDataset:
     """Tao toan bo bo du lieu chuan trong bo nho (100% deterministic, khong random)."""
-    ref_today = today or get_today()
+    ref_today = today or get_default_end_date()
     ref_start = start_date or DEFAULT_START_DATE
     if ref_start > ref_today:
-        raise ValueError(f"start_date ({ref_start}) khong duoc lon hon today ({ref_today})")
-    ref_now = now or datetime.now(timezone.utc)
+        raise ValueError(f"start_date ({ref_start}) khong duoc lon hon end_date ({ref_today})")
+    ref_now = now or _anchor_now_for_date(ref_today)
 
     schools = [
         School(
@@ -2711,8 +2713,8 @@ def build_dataset(
 
 
 def validate_dataset(ds: SeedDataset, today: date | None = None) -> None:
-    """Kiem tra toan bo rang buoc khoa ngoai, duy nhat, si so lop, ty le anh em va lich phong hoc."""
-    ref_today = today or get_today()
+    """Kiem tra toan bo rang buoc khoa ngoai, duy nhat, si so lop, ty le anh em va moc ngay ket thuc."""
+    ref_today = today or get_default_end_date()
 
     def _assert_unique(items: list[Any], key_fn: Any, label: str) -> None:
         seen: set[Any] = set()
@@ -2834,20 +2836,46 @@ def validate_dataset(ds: SeedDataset, today: date | None = None) -> None:
         if hist.bug_report_id not in bug_ids:
             raise ValueError(f"BugReportHistory.bug_report_id khong hop le: {hist.bug_report_id}")
 
-    # Kiem tra dieu kien live demo cho lop Mam A hom nay
-    mam_a_child_ids = {c.child_id for c in ds.children if c.class_id == CLASS_MAM_A}
-    mam_a_today_reports = [r for r in ds.daily_reports if r.child_id in mam_a_child_ids and r.report_date == ref_today]
-    mam_a_today_att = [a for a in ds.attendance_records if a.class_id == CLASS_MAM_A and a.date == ref_today]
-    mam_a_today_pending_leaves = [
-        lr for lr in ds.leave_requests
-        if lr.class_id == CLASS_MAM_A and lr.from_date == ref_today and lr.status == LeaveStatus.PENDING
-    ]
-    if mam_a_today_reports:
-        raise ValueError("Lop Mam A hom nay phai co 0 DailyReport de demo live AI Voice")
-    if mam_a_today_att:
-        raise ValueError("Lop Mam A hom nay phai co 0 AttendanceRecord de demo live diem danh")
-    if len(mam_a_today_pending_leaves) != 2:
-        raise ValueError(f"Lop Mam A hom nay phai co dung 2 don PENDING, hien co {len(mam_a_today_pending_leaves)}")
+    # Kiem tra nghiem ngat moc ngay ket thuc: khong co ban ghi nao vuot qua ref_today (ke ca theo gio VN UTC+7)
+    def _vn_date(dt: datetime) -> date:
+        if dt.tzinfo is None:
+            return dt.replace(tzinfo=timezone.utc).astimezone(VN_TZ).date()
+        return dt.astimezone(VN_TZ).date()
+
+    for a in ds.attendance_records:
+        if a.date > ref_today or _vn_date(a.created_at) > ref_today:
+            raise ValueError(f"AttendanceRecord vuot qua end_date {ref_today}: {a.record_id} ({a.date})")
+    for r in ds.daily_reports:
+        if r.report_date > ref_today or _vn_date(r.created_at) > ref_today:
+            raise ValueError(f"DailyReport vuot qua end_date {ref_today}: {r.daily_report_id} ({r.report_date})")
+        if r.sent_at is not None and _vn_date(r.sent_at) > ref_today:
+            raise ValueError(f"DailyReport.sent_at vuot qua end_date {ref_today}: {r.daily_report_id}")
+        if r.read_at is not None and _vn_date(r.read_at) > ref_today:
+            raise ValueError(f"DailyReport.read_at vuot qua end_date {ref_today}: {r.daily_report_id}")
+    for b in ds.class_broadcast_reports:
+        if b.report_date > ref_today or _vn_date(b.created_at) > ref_today:
+            raise ValueError(f"ClassBroadcastReport vuot qua end_date {ref_today}: {b.broadcast_report_id}")
+    for vs in ds.voice_recording_sessions:
+        if vs.recorded_at > ref_today or _vn_date(vs.created_at) > ref_today:
+            raise ValueError(f"VoiceRecordingSession vuot qua end_date {ref_today}: {vs.session_id}")
+    for vr in ds.voice_records:
+        if vr.recorded_at > ref_today or _vn_date(vr.created_at) > ref_today:
+            raise ValueError(f"VoiceRecord vuot qua end_date {ref_today}: {vr.voice_record_id}")
+    for lr in ds.leave_requests:
+        if lr.from_date > ref_today or lr.to_date > ref_today or _vn_date(lr.created_at) > ref_today:
+            raise ValueError(f"LeaveRequest vuot qua end_date {ref_today}: {lr.leave_id} ({lr.from_date}..{lr.to_date})")
+    for ex in ds.health_examinations:
+        if ex.examination_date > ref_today or _vn_date(ex.created_at) > ref_today:
+            raise ValueError(f"HealthExamination vuot qua end_date {ref_today}: {ex.examination_id}")
+    for hi in ds.health_incidents:
+        if _vn_date(hi.reported_at) > ref_today or _vn_date(hi.updated_at) > ref_today:
+            raise ValueError(f"HealthIncident vuot qua end_date {ref_today}: {hi.incident_id}")
+    for bg in ds.bug_reports:
+        if _vn_date(bg.created_at) > ref_today or _vn_date(bg.updated_at) > ref_today:
+            raise ValueError(f"BugReport vuot qua end_date {ref_today}: {bg.bug_report_id}")
+    for rr in ds.report_responses:
+        if _vn_date(rr.created_at) > ref_today:
+            raise ValueError(f"ReportResponse vuot qua end_date {ref_today}: {rr.response_id}")
 
     # Kiem tra nhat quan Diem danh <-> Bao cao hang ngay:
     # 1) Khong co bat ky bao cao nao cho be vang mat trong ngay
@@ -2860,11 +2888,11 @@ def validate_dataset(ds: SeedDataset, today: date | None = None) -> None:
         if (r.child_id, r.report_date) in absent_keys:
             raise ValueError(f"Khong duoc tao DailyReport cho be vang mat: child_id={r.child_id}, date={r.report_date}")
 
-    # 2) Moi ngay di hoc qua khu (< today), so bao cao moi lop bang dung (si so - so vang)
+    # 2) Moi ngay di hoc trong khoang <= ref_today, so bao cao moi lop bang dung (si so - so vang)
     child_class_map = {c.child_id: c.class_id for c in ds.children}
     past_school_days = sorted({
         a.date for a in ds.attendance_records
-        if a.date < ref_today and a.date.weekday() < 5
+        if a.date <= ref_today and a.date.weekday() < 5
     })
     reports_per_class_day: dict[tuple[uuid.UUID | None, date], int] = {}
     for r in ds.daily_reports:
@@ -3352,7 +3380,7 @@ def format_summary(ds: SeedDataset, *, start_date: date | None = None, today: da
         lines.append(f"  Range               : {start_date.isoformat()} -> {today.isoformat()}")
         past_rep_counts: dict[date, int] = {}
         for r in ds.daily_reports:
-            if start_date <= r.report_date < today and r.report_date.weekday() < 5:
+            if start_date <= r.report_date <= today and r.report_date.weekday() < 5:
                 past_rep_counts[r.report_date] = past_rep_counts.get(r.report_date, 0) + 1
         if past_rep_counts:
             lines.append(
@@ -3373,7 +3401,7 @@ def _parse_iso_date(raw: str) -> date:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Nap / Reset bo du lieu demo chuan (10 lop, 10 co, 240 be, tu 01/09 den hien tai) cho KinderLog",
+        description="Nap / Reset bo du lieu demo chuan (10 lop, 10 co, 240 be, tu 01/09 den ngay hom kia) cho KinderLog",
     )
     parser.add_argument(
         "--start-date",
@@ -3385,7 +3413,7 @@ def main(argv: list[str] | None = None) -> int:
         "--end-date",
         type=_parse_iso_date,
         default=None,
-        help="Ngay ket thuc (YYYY-MM-DD, mac dinh: hom nay theo gio Viet Nam)",
+        help="Ngay ket thuc (YYYY-MM-DD, mac dinh: ngay hom kia = hom nay - 2 ngay theo gio VN)",
     )
     parser.add_argument(
         "--reset",
@@ -3404,11 +3432,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    today = args.end_date or get_today()
-    now = datetime.now(timezone.utc)
-    ds = build_dataset(start_date=args.start_date, today=today, now=now)
-    validate_dataset(ds, today=today)
-    print(format_summary(ds, start_date=args.start_date, today=today))
+    end_date = args.end_date or get_default_end_date()
+    now = _anchor_now_for_date(end_date)
+    ds = build_dataset(start_date=args.start_date, today=end_date, now=now)
+    validate_dataset(ds, today=end_date)
+    print(format_summary(ds, start_date=args.start_date, today=end_date))
 
     if args.dry_run:
         print("\n[dry-run] Du lieu hop le 100%, khong ghi vao database.")
