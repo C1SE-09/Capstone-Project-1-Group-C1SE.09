@@ -454,7 +454,7 @@ export default function SchoolAdminClassesPage() {
                           >
                             {c.name.charAt(0).toUpperCase()}
                           </div>
-                          <div className="font-bold text-ink group-hover:underline">{formatClassName(c.name, lang)}</div>
+                          <div className="font-semibold text-slate-800 text-sm group-hover:underline">{formatClassName(c.name, lang)}</div>
                         </a>
                       </td>
                       <td className="px-4 py-3">

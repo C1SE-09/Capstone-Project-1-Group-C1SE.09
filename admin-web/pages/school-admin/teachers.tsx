@@ -1036,10 +1036,10 @@ export default function SchoolAdminTeachersPage() {
                               {isEditingTable ? (
                                 <input
                                   type="text"
-                                  className={`${editInputBase} font-bold ${
+                                  className={`w-full bg-white border border-slate-300 rounded px-2 py-1 text-sm font-semibold transition-colors focus:border-[#16665a] focus:ring-1 focus:ring-[#16665a]/30 focus:outline-none ${
                                     isTeacherCellDirty(t, rowEdit, "full_name")
                                       ? "bg-amber-50 border-amber-400 text-amber-950"
-                                      : ""
+                                      : "text-slate-800"
                                   }`}
                                   value={rowData.full_name}
                                   onChange={(e) =>
@@ -1048,7 +1048,7 @@ export default function SchoolAdminTeachersPage() {
                                   placeholder="Họ và tên giáo viên..."
                                 />
                               ) : (
-                                <div className="w-full px-2 py-1 border border-transparent rounded font-bold text-sm text-ink truncate">
+                                <div className="w-full px-2 py-1 border border-transparent rounded font-semibold text-sm text-slate-800 truncate">
                                   {formatTeacherName(t.full_name, lang)}
                                 </div>
                               )}
