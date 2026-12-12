@@ -15,6 +15,10 @@ export interface SchoolClass {
   room_number: string;
   capacity?: number | null;
   student_count?: number;
+  teacher_count?: number;
+  max_teachers?: number;
+  min_capacity?: number | null;
+  max_capacity?: number | null;
 }
 
 export interface ClassPayload {

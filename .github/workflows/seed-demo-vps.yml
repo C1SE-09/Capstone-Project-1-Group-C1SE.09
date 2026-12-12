@@ -165,25 +165,46 @@ jobs:
                 ORDER BY table_name;
               "'
 
-              echo "🏫 Kiểm tra sĩ số từng lớp (mục tiêu 20..25 bé/lớp):"
+              echo "🏫 Kiểm tra sĩ số & số giáo viên từng lớp (Mầm 25–28, Chồi 30–33, Lá 35–38, mỗi lớp 2 cô):"
               docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "
-                SELECT c.name AS class_name, c.grade_label, c.capacity, count(ch.child_id) AS enrolled_children
+                WITH teacher_links AS (
+                  SELECT t.teacher_id, t.class_id
+                  FROM teacher t
+                  WHERE t.class_id IS NOT NULL AND upper(t.status::text) <> '\''INACTIVE'\''
+                  UNION
+                  SELECT tc.teacher_id, tc.class_id
+                  FROM teacher_class tc
+                  JOIN teacher t ON t.teacher_id = tc.teacher_id
+                  WHERE upper(t.status::text) <> '\''INACTIVE'\''
+                )
+                SELECT
+                  c.name AS class_name,
+                  c.grade_label,
+                  c.capacity,
+                  count(DISTINCT ch.child_id) FILTER (WHERE ch.status = '\''ENROLLED'\'') AS enrolled_children,
+                  count(DISTINCT tl.teacher_id) AS teacher_count
                 FROM class c
-                LEFT JOIN child ch ON ch.class_id = c.class_id AND ch.status = '\''ENROLLED'\''
+                LEFT JOIN child ch ON ch.class_id = c.class_id
+                LEFT JOIN teacher_links tl ON tl.class_id = c.class_id
+                WHERE c.is_active = true
                 GROUP BY c.class_id, c.name, c.grade_label, c.capacity
                 ORDER BY c.name;
               "'
 
-              echo "👨‍👩‍👧‍👦 Kiểm tra tỷ lệ bé chung phụ huynh & khoảng ngày dữ liệu:"
+              echo "👶 Kiểm tra độ tuổi học sinh (bắt buộc 2–6 tuổi) & tỷ lệ chung phụ huynh:"
               docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "
                 WITH multi_parent AS (
                   SELECT parent_id, count(*) AS child_cnt
                   FROM parent_child
                   GROUP BY parent_id
                   HAVING count(*) >= 2
+                ),
+                vn_today AS (
+                  SELECT (NOW() AT TIME ZONE '\''Asia/Ho_Chi_Minh'\'')::date AS d
                 )
                 SELECT
                   (SELECT count(*) FROM child) AS total_children,
+                  (SELECT count(*) FROM child, vn_today WHERE date_of_birth IS NULL OR date_of_birth > (vn_today.d - INTERVAL '\''2 years'\'')::date OR date_of_birth < (vn_today.d - INTERVAL '\''6 years'\'')::date) AS out_of_age_children,
                   COALESCE((SELECT sum(child_cnt) FROM multi_parent), 0) AS shared_parent_children,
                   ROUND(
                     COALESCE((SELECT sum(child_cnt) FROM multi_parent), 0)::numeric * 100.0
@@ -199,6 +220,41 @@ jobs:
                   (SELECT count(*) FROM daily_report WHERE report_date >= ((NOW() AT TIME ZONE '\''Asia/Ho_Chi_Minh'\'')::date - 1)) AS last2days_reports,
                   (SELECT count(*) FROM leave_request WHERE from_date >= ((NOW() AT TIME ZONE '\''Asia/Ho_Chi_Minh'\'')::date - 1) OR to_date >= ((NOW() AT TIME ZONE '\''Asia/Ho_Chi_Minh'\'')::date - 1)) AS last2days_leaves;
               "'
+
+              VALIDATION_VIOLATIONS=$(docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -t -A -c "
+                WITH teacher_links AS (
+                  SELECT t.teacher_id, t.class_id
+                  FROM teacher t
+                  WHERE t.class_id IS NOT NULL AND upper(t.status::text) <> '\''INACTIVE'\''
+                  UNION
+                  SELECT tc.teacher_id, tc.class_id
+                  FROM teacher_class tc
+                  JOIN teacher t ON t.teacher_id = tc.teacher_id
+                  WHERE upper(t.status::text) <> '\''INACTIVE'\''
+                ),
+                class_stats AS (
+                  SELECT
+                    c.class_id,
+                    c.grade_label,
+                    count(DISTINCT ch.child_id) FILTER (WHERE ch.status = '\''ENROLLED'\'') AS enrolled_cnt,
+                    count(DISTINCT tl.teacher_id) AS teacher_cnt
+                  FROM class c
+                  LEFT JOIN child ch ON ch.class_id = c.class_id
+                  LEFT JOIN teacher_links tl ON tl.class_id = c.class_id
+                  WHERE c.is_active = true
+                  GROUP BY c.class_id, c.grade_label
+                )
+                SELECT count(*) FROM class_stats
+                WHERE teacher_cnt <> 2
+                   OR (grade_label = '\''Mầm'\'' AND (enrolled_cnt < 25 OR enrolled_cnt > 28))
+                   OR (grade_label = '\''Chồi'\'' AND (enrolled_cnt < 30 OR enrolled_cnt > 33))
+                   OR (grade_label = '\''Lá'\'' AND (enrolled_cnt < 35 OR enrolled_cnt > 38));
+              "' | tr -d '[:space:]')
+              if [ "$VALIDATION_VIOLATIONS" != "0" ]; then
+                echo "❌ Phát hiện $VALIDATION_VIOLATIONS lớp chưa đạt chuẩn sĩ số (Mầm 25–28, Chồi 30–33, Lá 35–38) hoặc chưa đủ 2 cô/lớp!"
+                exit 1
+              fi
+              echo "✅ Toàn bộ các lớp đã đạt chuẩn sĩ số theo khối và đủ 2 cô/lớp!"
             fi
 
             echo "✅ Hoàn tất nạp dữ liệu demo trên VPS!"

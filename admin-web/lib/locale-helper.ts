@@ -72,12 +72,13 @@ export function formatClassName(
 
 /**
  * Định dạng tên giáo viên theo ngôn ngữ.
- * Ví dụ: "Nguyễn Thị Mai" -> VI: "Cô Nguyễn Thị Mai", EN: "Teacher Nguyen Thi Mai"
+ * Luôn trả về thuần họ và tên (bỏ các tiền tố danh xưng như "Cô ", "Thầy ", "Teacher " nếu có).
+ * Ví dụ: "Cô Nguyễn Thị Mai" -> "Nguyễn Thị Mai"
  */
 export function formatTeacherName(
   rawName?: string | null,
   lang: Language = "vi",
-  gender?: string | null
+  _gender?: string | null
 ): string {
   if (!rawName || !rawName.trim()) {
     return lang === "en" ? "Teacher" : "Giáo viên";
@@ -93,12 +94,7 @@ export function formatTeacherName(
     return lang === "en" ? "Teacher" : "Giáo viên";
   }
 
-  if (lang === "en") {
-    return `Teacher ${clean}`;
-  }
-
-  const prefix = gender && gender.toLowerCase().includes("nam") ? "Thầy" : "Cô";
-  return `${prefix} ${clean}`;
+  return clean;
 }
 
 /**

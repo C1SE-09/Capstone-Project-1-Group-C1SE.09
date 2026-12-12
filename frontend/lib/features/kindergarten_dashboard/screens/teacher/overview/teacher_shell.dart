@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:adark_frontend/core/localization/locale_controller.dart';
+import 'package:adark_frontend/core/notifications/chat_notification_monitor.dart';
 import 'package:adark_frontend/core/notifications/push_notification_service.dart';
 import 'package:adark_frontend/data/repositories/http_attendance_repository.dart';
 import 'package:adark_frontend/data/repositories/http_dashboard_repository.dart';
@@ -40,6 +41,9 @@ class TeacherShell extends StatefulWidget {
       this.leaveRequestRepository,
       this.attendanceRepository,
       this.initialAttendanceDate,
+      this.initialReportId,
+      this.initialChildId,
+      this.initialOpenChat = false,
       this.notificationId});
   final VoidCallback onLogout;
   final String? classId;
@@ -48,6 +52,9 @@ class TeacherShell extends StatefulWidget {
   final HttpLeaveRequestRepository? leaveRequestRepository;
   final HttpAttendanceRepository? attendanceRepository;
   final String? initialAttendanceDate;
+  final String? initialReportId;
+  final String? initialChildId;
+  final bool initialOpenChat;
   final String? notificationId;
 
   @override
@@ -78,7 +85,18 @@ class _TeacherShellState extends State<TeacherShell> {
   void initState() {
     super.initState();
     _activeClassId = widget.classId;
+    if (widget.repository == null) {
+      ChatNotificationMonitor.instance.start();
+    }
     _initData();
+  }
+
+  @override
+  void dispose() {
+    if (widget.repository == null) {
+      ChatNotificationMonitor.instance.stop();
+    }
+    super.dispose();
   }
 
   @override
@@ -86,6 +104,9 @@ class _TeacherShellState extends State<TeacherShell> {
     super.didUpdateWidget(oldWidget);
     if (widget.classId != oldWidget.classId ||
         widget.initialAttendanceDate != oldWidget.initialAttendanceDate ||
+        widget.initialReportId != oldWidget.initialReportId ||
+        widget.initialChildId != oldWidget.initialChildId ||
+        widget.initialOpenChat != oldWidget.initialOpenChat ||
         widget.notificationId != oldWidget.notificationId) {
       _activeClassId = widget.classId;
       _pages.clear();
@@ -124,6 +145,67 @@ class _TeacherShellState extends State<TeacherShell> {
     }
   }
 
+  Future<void> _openInitialChat() async {
+    final reportId = widget.initialReportId;
+    final childId = widget.initialChildId;
+    if (_notificationOpened ||
+        !widget.initialOpenChat ||
+        reportId == null ||
+        reportId.isEmpty ||
+        childId == null ||
+        childId.isEmpty) {
+      return;
+    }
+    final loading = _initFuture;
+    try {
+      await loading;
+      if (!mounted || _initFuture != loading || _hasNoClass) return;
+      final children = await childrenFuture;
+      final reports = await repository.getRecentReports(
+        childId,
+        limit: 30,
+        includeDraft: true,
+      );
+      if (!mounted || _initFuture != loading) return;
+      DailyReport? targetReport;
+      for (final r in reports) {
+        if (r.dailyReportId == reportId) {
+          targetReport = r;
+          break;
+        }
+      }
+      if (targetReport == null) return;
+      Child? targetChild;
+      for (final c in children) {
+        if (c.id == childId) {
+          targetChild = c;
+          break;
+        }
+      }
+      targetChild ??= Child(
+        id: childId,
+        name: LocaleController.instance.isEnglish ? 'Student' : 'Học sinh',
+        status: ReportStatus.submitted,
+        present: true,
+        time: '',
+        severity: Severity.none,
+      );
+      final resolvedChild = targetChild;
+      final resolvedReport = targetReport;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted &&
+            _initFuture == loading &&
+            ModalRoute.of(context)?.isCurrent == true) {
+          _notificationOpened = true;
+          openReport(resolvedChild, resolvedReport, true);
+          PushNotificationService.instance
+              .completePendingNotification(widget.notificationId);
+        }
+      });
+      WidgetsBinding.instance.ensureVisualUpdate();
+    } catch (_) {}
+  }
+
   void _initData() {
     _initFuture = _resolveClassId().then((_) async {
       if (_hasNoClass || _activeClassId == null || _activeClassId!.isEmpty) {
@@ -139,6 +221,7 @@ class _TeacherShellState extends State<TeacherShell> {
       ]);
     });
     _openInitialAttendance();
+    _openInitialChat();
   }
 
   Future<void> _refreshPendingLeaveCount() async {
@@ -261,7 +344,11 @@ class _TeacherShellState extends State<TeacherShell> {
     );
   }
 
-  void openReport(Child child, [DailyReport? report]) {
+  void openReport(
+    Child child, [
+    DailyReport? report,
+    bool initialOpenChat = false,
+  ]) {
     final reportStatus = report != null
         ? uiReportStatusFromBackend(report.status.name)
         : child.status;
@@ -278,6 +365,7 @@ class _TeacherShellState extends State<TeacherShell> {
         child: child,
         initialReport: report,
         readOnly: readOnly,
+        initialOpenChat: initialOpenChat,
         onSent: () {
           Navigator.of(context).pop();
           ScaffoldMessenger.of(context).showSnackBar(

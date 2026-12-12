@@ -159,7 +159,7 @@ export default function SchoolAdminDailyReportsPage() {
       "Giáo viên",
       "Trạng thái",
       "Giờ gửi",
-      "Tóm tắt",
+      "Ghi chú",
       "Hoạt động chi tiết",
     ];
     const rows = data.items.map((item) => {
@@ -378,7 +378,7 @@ export default function SchoolAdminDailyReportsPage() {
                     <th className="py-3 px-4">{lang === "en" ? "Class" : "Lớp"}</th>
                     <th className="py-3 px-4">{lang === "en" ? "Teacher" : "Giáo viên"}</th>
                     <th className="py-3 px-4">{lang === "en" ? "Status" : "Trạng thái"}</th>
-                    <th className="py-3 px-4">{lang === "en" ? "Summary" : "Tóm tắt"}</th>
+                    <th className="py-3 px-4">{lang === "en" ? "Notes" : "Ghi chú"}</th>
                     <th className="py-3 px-4 text-right">{lang === "en" ? "Action" : "Chi tiết"}</th>
                   </tr>
                 </thead>
@@ -493,7 +493,7 @@ export default function SchoolAdminDailyReportsPage() {
               {selected.summary_text && (
                 <div className="p-4 rounded-[16px] bg-[#E6F3EB]/60 border border-[#087F70]/15">
                   <div className="text-xs font-bold uppercase tracking-wider text-[#087F70] mb-1">
-                    {lang === "en" ? "Daily Summary" : "Tóm tắt trong ngày"}
+                    {lang === "en" ? "Daily Notes" : "Ghi chú trong ngày"}
                   </div>
                   <p className="text-sm text-[#102737] leading-relaxed whitespace-pre-line">
                     {selected.summary_text}

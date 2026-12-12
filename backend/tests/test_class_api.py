@@ -301,8 +301,9 @@ def test_update_class_keep_own_room_ok(admin_client, mock_db):
 
 
 def test_update_class_can_clear_capacity(admin_client, mock_db):
-    """Bỏ trống sĩ số tối đa -> phải xóa được (set NULL), không phải giữ giá trị cũ."""
+    """Bỏ trống sĩ số tối đa (lớp không thuộc khối Mầm/Chồi/Lá) -> phải xóa được (set NULL)."""
     c = _make_class()
+    c.grade_label = None
 
     def _query(model, *args, **kwargs):
         q = MagicMock()
@@ -444,3 +445,143 @@ def test_batch_delete_keeps_classes_with_students(admin_client, mock_db):
     assert len(body["blocked"]) == 1
     assert full.is_active is True
     assert empty.is_active is False
+
+
+# ── Định mức sĩ số theo khối (min + 0..3) & tối đa 2 cô/lớp ──────────────
+
+@pytest.mark.parametrize(
+    ("grade", "expected_default"),
+    [("Mầm", 28), ("Chồi", 33), ("Lá", 38)],
+)
+def test_create_class_auto_fills_grade_capacity_default(admin_client, mock_db, grade, expected_default):
+    school = School(school_id=SCHOOL_ID, name="Trường Mầm Non", code="MN01")
+
+    def _query(model, *args, **kwargs):
+        q = MagicMock()
+        if model is School:
+            q.first.return_value = school
+        else:
+            q.filter.return_value.first.return_value = None
+        return q
+
+    mock_db.query.side_effect = _query
+    resp = admin_client.post(
+        "/api/admin/classes",
+        json={"name": f"Lớp {grade} Mới", "grade_label": grade},
+    )
+    assert resp.status_code == 201, resp.text
+    created_cls = mock_db.add.call_args[0][0]
+    assert created_cls.capacity == expected_default
+
+
+@pytest.mark.parametrize(
+    ("grade", "bad_cap"),
+    [("Mầm", 24), ("Mầm", 29), ("Chồi", 29), ("Chồi", 34), ("Lá", 34), ("Lá", 39)],
+)
+def test_create_class_out_of_grade_range_rejected(admin_client, mock_db, grade, bad_cap):
+    school = School(school_id=SCHOOL_ID, name="Trường Mầm Non", code="MN01")
+
+    def _query(model, *args, **kwargs):
+        q = MagicMock()
+        if model is School:
+            q.first.return_value = school
+        else:
+            q.filter.return_value.first.return_value = None
+        return q
+
+    mock_db.query.side_effect = _query
+    resp = admin_client.post(
+        "/api/admin/classes",
+        json={"name": f"Lớp {grade} Lỗi", "grade_label": grade, "capacity": bad_cap},
+    )
+    assert resp.status_code == 400, resp.text
+    assert not mock_db.add.called
+
+
+@pytest.mark.parametrize(
+    ("grade", "valid_cap"),
+    [("Mầm", 25), ("Mầm", 28), ("Chồi", 30), ("Chồi", 33), ("Lá", 35), ("Lá", 38)],
+)
+def test_create_class_valid_grade_range_accepted(admin_client, mock_db, grade, valid_cap):
+    school = School(school_id=SCHOOL_ID, name="Trường Mầm Non", code="MN01")
+
+    def _query(model, *args, **kwargs):
+        q = MagicMock()
+        if model is School:
+            q.first.return_value = school
+        else:
+            q.filter.return_value.first.return_value = None
+        return q
+
+    mock_db.query.side_effect = _query
+    resp = admin_client.post(
+        "/api/admin/classes",
+        json={"name": f"Lớp {grade} OK", "grade_label": grade, "capacity": valid_cap},
+    )
+    assert resp.status_code == 201, resp.text
+
+
+def test_create_teacher_blocked_when_class_already_has_two_teachers(admin_client, mock_db):
+    school = School(school_id=SCHOOL_ID, name="Trường Mầm Non", code="MN01")
+    classroom = _make_class("Lớp Mầm A")
+    t1 = Teacher(teacher_id=uuid.uuid4(), school_id=SCHOOL_ID, class_id=CLASS_ID, full_name="Cô 1", email="c1@gmail.com")
+    t2 = Teacher(teacher_id=uuid.uuid4(), school_id=SCHOOL_ID, class_id=CLASS_ID, full_name="Cô 2", email="c2@gmail.com")
+
+    def _query(model, *args, **kwargs):
+        q = MagicMock()
+        if model is School:
+            q.first.return_value = school
+        elif model is Class_:
+            q.filter.return_value.first.return_value = classroom
+        elif model is Teacher:
+            q.filter.return_value.first.return_value = None
+            q.filter.return_value.all.return_value = [t1, t2]
+        else:
+            q.filter.return_value.first.return_value = None
+        return q
+
+    mock_db.query.side_effect = _query
+    resp = admin_client.post(
+        "/api/admin/teachers",
+        json={
+            "full_name": "Nguyễn Thị Ba",
+            "email": "co3@gmail.com",
+            "phone": "0901234567",
+            "class_ids": [str(CLASS_ID)],
+        },
+    )
+    assert resp.status_code == 400, resp.text
+    assert "đủ 2 giáo viên" in resp.json()["detail"]
+    assert not mock_db.add.called
+
+
+def test_create_teacher_allowed_when_class_has_one_teacher(admin_client, mock_db):
+    school = School(school_id=SCHOOL_ID, name="Trường Mầm Non", code="MN01")
+    classroom = _make_class("Lớp Mầm A")
+    t1 = Teacher(teacher_id=uuid.uuid4(), school_id=SCHOOL_ID, class_id=CLASS_ID, full_name="Cô 1", email="c1@gmail.com")
+
+    def _query(model, *args, **kwargs):
+        q = MagicMock()
+        if model is School:
+            q.first.return_value = school
+        elif model is Class_:
+            q.filter.return_value.first.return_value = classroom
+        elif model is Teacher:
+            q.filter.return_value.first.return_value = None
+            q.filter.return_value.all.return_value = [t1]
+        else:
+            q.filter.return_value.first.return_value = None
+        return q
+
+    mock_db.query.side_effect = _query
+    resp = admin_client.post(
+        "/api/admin/teachers",
+        json={
+            "full_name": "Nguyễn Thị Hai",
+            "email": "co2@gmail.com",
+            "phone": "0901234568",
+            "class_ids": [str(CLASS_ID)],
+        },
+    )
+    assert resp.status_code == 201, resp.text
+    assert mock_db.add.called

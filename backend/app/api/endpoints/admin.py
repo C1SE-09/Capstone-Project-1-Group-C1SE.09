@@ -2,6 +2,7 @@ import re
 import uuid
 from datetime import UTC, date, datetime
 
+from app.core.child_validation import validate_child_dob
 from app.core.database import get_db
 from app.core.security import hash_password, require_role
 from app.models.child import Child, ChildStatus, Parent, ParentChild, ParentStatus
@@ -187,6 +188,157 @@ class ClassUpdate(BaseModel):
     capacity: int | None = None
 
 
+GRADE_CAPACITY_RULES: dict[str, tuple[int, int]] = {
+    "mầm": (25, 28),
+    "chồi": (30, 33),
+    "lá": (35, 38),
+}
+MAX_TEACHERS_PER_CLASS = 2
+
+
+def _get_grade_capacity_bounds(grade_label: str | None) -> tuple[int, int] | None:
+    if not grade_label:
+        return None
+    return GRADE_CAPACITY_RULES.get(grade_label.strip().lower())
+
+
+def _resolve_and_validate_class_capacity(
+    grade_label: str | None,
+    capacity: int | None,
+) -> int | None:
+    """Validate và tự gán sĩ số tối đa theo định mức khối (min + chênh lệch 0–3 bé)."""
+    if capacity is not None and capacity <= 0:
+        raise HTTPException(status_code=400, detail="Sĩ số tối đa phải là số dương.")
+
+    bounds = _get_grade_capacity_bounds(grade_label)
+    if bounds is not None:
+        min_cap, max_cap = bounds
+        if capacity is None:
+            return max_cap
+        if capacity < min_cap or capacity > max_cap:
+            display_grade = (grade_label or "").strip()
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Sĩ số tối đa của khối {display_grade} phải từ {min_cap} đến {max_cap} "
+                    f"học sinh (tối thiểu {min_cap}, chênh lệch 0–3 bé)."
+                ),
+            )
+    return capacity
+
+
+def _count_class_teachers(
+    db: Session,
+    class_id: uuid.UUID,
+    *,
+    excluding_teacher_id: uuid.UUID | None = None,
+) -> int:
+    """Đếm số giáo viên đang hoạt động phụ trách một lớp (hợp teacher.class_id và teacher_class)."""
+    direct_teachers = (
+        db.query(Teacher)
+        .filter(
+            Teacher.class_id == class_id,
+            Teacher.status != TeacherStatus.INACTIVE,
+        )
+        .all()
+    )
+    teacher_ids: set[uuid.UUID] = {
+        t.teacher_id
+        for t in direct_teachers
+        if getattr(t, "teacher_id", None) is not None
+    }
+
+    try:
+        tc_rows = db.execute(
+            text("SELECT teacher_id FROM teacher_class WHERE class_id = :cid"),
+            {"cid": class_id},
+        ).fetchall()
+        tc_ids = [
+            row[0]
+            for row in tc_rows
+            if row and row[0] is not None and row[0] not in teacher_ids
+        ]
+        if tc_ids:
+            extra_active = (
+                db.query(Teacher)
+                .filter(
+                    Teacher.teacher_id.in_(tc_ids),
+                    Teacher.status != TeacherStatus.INACTIVE,
+                )
+                .all()
+            )
+            for t in extra_active:
+                if getattr(t, "teacher_id", None) is not None:
+                    teacher_ids.add(t.teacher_id)
+    except Exception:
+        pass
+
+    if excluding_teacher_id is not None:
+        teacher_ids.discard(excluding_teacher_id)
+
+    return len(teacher_ids)
+
+
+def _assert_classes_accept_teacher(
+    db: Session,
+    class_ids: list[uuid.UUID],
+    *,
+    excluding_teacher_id: uuid.UUID | None = None,
+    teacher_status: TeacherStatus | str = TeacherStatus.ACTIVE,
+) -> None:
+    """Chặn gán giáo viên thứ 3 vào cùng một lớp (mỗi lớp tối đa 2 cô)."""
+    status_val = (
+        teacher_status.value
+        if isinstance(teacher_status, TeacherStatus)
+        else str(teacher_status).lower()
+    )
+    if status_val == TeacherStatus.INACTIVE.value:
+        return
+
+    unique_ids: list[uuid.UUID] = []
+    for cid in class_ids:
+        if cid not in unique_ids:
+            unique_ids.append(cid)
+
+    for cid in unique_ids:
+        classroom = (
+            db.query(Class_)
+            .filter(Class_.class_id == cid, Class_.is_active.is_(True))
+            .first()
+        )
+        if not classroom:
+            raise HTTPException(status_code=404, detail="Không tìm thấy lớp học.")
+        current_count = _count_class_teachers(
+            db, cid, excluding_teacher_id=excluding_teacher_id
+        )
+        if current_count >= MAX_TEACHERS_PER_CLASS:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Lớp '{classroom.name}' đã đủ {MAX_TEACHERS_PER_CLASS} giáo viên "
+                    f"({current_count}/{MAX_TEACHERS_PER_CLASS}). Vui lòng chọn lớp khác "
+                    f"hoặc gỡ bớt giáo viên khỏi lớp trước."
+                ),
+            )
+
+
+def _get_teacher_assigned_class_ids(db: Session, teacher: Teacher) -> list[uuid.UUID]:
+    ids: list[uuid.UUID] = []
+    if teacher.class_id is not None:
+        ids.append(teacher.class_id)
+    try:
+        rows = db.execute(
+            text("SELECT class_id FROM teacher_class WHERE teacher_id = :tid"),
+            {"tid": teacher.teacher_id},
+        ).fetchall()
+        for row in rows:
+            if row and row[0] is not None and row[0] not in ids:
+                ids.append(row[0])
+    except Exception:
+        pass
+    return ids
+
+
 def _get_school_id(db: Session):
     school = db.query(School).first()
     return school.school_id if school else uuid.uuid4()
@@ -194,6 +346,8 @@ def _get_school_id(db: Session):
 
 def _serialize_class(db: Session, c: Class_):
     student_count = db.query(Child).filter(Child.class_id == c.class_id).count()
+    teacher_count = _count_class_teachers(db, c.class_id)
+    bounds = _get_grade_capacity_bounds(c.grade_label)
     return {
         "id": str(c.class_id),
         "name": c.name,
@@ -201,6 +355,10 @@ def _serialize_class(db: Session, c: Class_):
         "room_number": c.room_number or "",
         "capacity": c.capacity,
         "student_count": student_count,
+        "teacher_count": teacher_count,
+        "max_teachers": MAX_TEACHERS_PER_CLASS,
+        "min_capacity": bounds[0] if bounds else None,
+        "max_capacity": bounds[1] if bounds else None,
     }
 
 
@@ -229,7 +387,17 @@ def _assert_class_accepts_student(
     if not classroom:
         raise HTTPException(status_code=404, detail="Không tìm thấy lớp học.")
 
-    if classroom.capacity is None:
+    bounds = _get_grade_capacity_bounds(classroom.grade_label)
+    effective_capacity = classroom.capacity
+    if bounds is not None:
+        _, grade_max = bounds
+        effective_capacity = (
+            min(classroom.capacity, grade_max)
+            if classroom.capacity is not None
+            else grade_max
+        )
+
+    if effective_capacity is None:
         return classroom  # Không giới hạn sĩ số.
 
     conditions = [Child.class_id == class_id]
@@ -238,12 +406,12 @@ def _assert_class_accepts_student(
         conditions.append(Child.child_id != excluding_child_id)
     current_count = db.query(Child).filter(*conditions).count()
 
-    if current_count >= classroom.capacity:
+    if current_count >= effective_capacity:
         raise HTTPException(
             status_code=400,
             detail=(
                 f"Lớp '{classroom.name}' đã đầy sĩ số "
-                f"({current_count}/{classroom.capacity}). Vui lòng chuyển bé sang lớp khác "
+                f"({current_count}/{effective_capacity}). Vui lòng chuyển bé sang lớp khác "
                 f"hoặc tăng sĩ số tối đa của lớp."
             ),
         )
@@ -405,7 +573,13 @@ def create_teacher(data: TeacherCreate, db: Session = Depends(get_db)):
     school_id = school.school_id if school else uuid.uuid4()
 
     c_ids = data.class_ids or ([data.class_id] if data.class_id else [])
-    c_uuids = [uuid.UUID(c) for c in c_ids if c.strip()]
+    c_uuids = _parse_uuid_list(c_ids, "lớp")
+    teacher_status = (
+        TeacherStatus(data.status)
+        if data.status in ["active", "inactive", "on_leave"]
+        else TeacherStatus.ACTIVE
+    )
+    _assert_classes_accept_teacher(db, c_uuids, teacher_status=teacher_status)
     primary_class_id = c_uuids[0] if c_uuids else None
 
     teacher = Teacher(
@@ -415,7 +589,7 @@ def create_teacher(data: TeacherCreate, db: Session = Depends(get_db)):
         full_name=data.full_name.strip(),
         email=data.email.strip(),
         phone=data.phone.strip(),
-        status=TeacherStatus.ACTIVE,
+        status=teacher_status,
         is_verified=True,
     )
     db.add(teacher)
@@ -473,11 +647,36 @@ def update_teacher(teacher_id: str, data: TeacherUpdate, db: Session = Depends(g
         if existing_phone:
             raise HTTPException(status_code=400, detail="Số điện thoại này đã được đăng ký cho giáo viên khác.")
         t.phone = data.phone.strip()
-    if data.status is not None:
-        t.status = TeacherStatus(data.status) if data.status in ["active", "inactive", "on_leave"] else t.status
+    new_status = (
+        TeacherStatus(data.status)
+        if data.status in ["active", "inactive", "on_leave"]
+        else t.status
+    )
 
     if data.class_ids is not None:
-        c_uuids = [uuid.UUID(c) for c in data.class_ids if c.strip()]
+        target_class_ids = _parse_uuid_list(data.class_ids, "lớp")
+    elif data.class_id is not None:
+        parsed_single = _parse_class_id(data.class_id)
+        target_class_ids = [parsed_single] if parsed_single is not None else []
+    else:
+        target_class_ids = _get_teacher_assigned_class_ids(db, t)
+
+    if target_class_ids and (
+        data.class_ids is not None
+        or data.class_id is not None
+        or (t.status == TeacherStatus.INACTIVE and new_status != TeacherStatus.INACTIVE)
+    ):
+        _assert_classes_accept_teacher(
+            db,
+            target_class_ids,
+            excluding_teacher_id=t.teacher_id,
+            teacher_status=new_status,
+        )
+
+    t.status = new_status
+
+    if data.class_ids is not None:
+        c_uuids = target_class_ids
         t.class_id = c_uuids[0] if c_uuids else None
         db.execute(text("DELETE FROM teacher_class WHERE teacher_id = :tid"), {"tid": t.teacher_id})
         for cid in c_uuids:
@@ -486,7 +685,7 @@ def update_teacher(teacher_id: str, data: TeacherUpdate, db: Session = Depends(g
                 {"tid": t.teacher_id, "cid": cid}
             )
     elif data.class_id is not None:
-        cid = uuid.UUID(data.class_id) if data.class_id.strip() else None
+        cid = target_class_ids[0] if target_class_ids else None
         t.class_id = cid
         db.execute(text("DELETE FROM teacher_class WHERE teacher_id = :tid"), {"tid": t.teacher_id})
         if cid:
@@ -607,8 +806,7 @@ def create_class(data: ClassCreate, db: Session = Depends(get_db)):
     if room_number and len(room_number) > 20:
         raise HTTPException(status_code=400, detail="Số phòng tối đa 20 ký tự.")
     grade_label = (data.grade_label or "").strip() or None
-    if data.capacity is not None and data.capacity <= 0:
-        raise HTTPException(status_code=400, detail="Sĩ số tối đa phải là số dương.")
+    resolved_capacity = _resolve_and_validate_class_capacity(grade_label, data.capacity)
 
     existing = (
         db.query(Class_)
@@ -626,7 +824,7 @@ def create_class(data: ClassCreate, db: Session = Depends(get_db)):
         name=name,
         grade_label=grade_label,
         room_number=room_number,
-        capacity=data.capacity,
+        capacity=resolved_capacity,
         is_active=True,
     )
     db.add(new_class)
@@ -673,19 +871,25 @@ def update_class(class_id: str, data: ClassUpdate, db: Session = Depends(get_db)
             raise HTTPException(status_code=400, detail="Số phòng tối đa 20 ký tự.")
         _assert_room_available(db, c.school_id, room_number, exclude_class_id=c.class_id)
         c.room_number = room_number
-    if "capacity" in data.model_fields_set:
-        if data.capacity is not None:
-            if data.capacity <= 0:
-                raise HTTPException(
-                    status_code=400, detail="Sĩ số tối đa phải là số dương."
-                )
+    if "capacity" in data.model_fields_set or "grade_label" in data.model_fields_set:
+        raw_capacity = data.capacity if "capacity" in data.model_fields_set else c.capacity
+        bounds = _get_grade_capacity_bounds(c.grade_label)
+        # Nếu chỉ đổi khối mà sĩ số cũ nằm ngoài định mức khối mới, tự điều chỉnh về trần của khối mới.
+        if (
+            "capacity" not in data.model_fields_set
+            and bounds is not None
+            and (raw_capacity is None or raw_capacity < bounds[0] or raw_capacity > bounds[1])
+        ):
+            raw_capacity = bounds[1]
+        resolved_capacity = _resolve_and_validate_class_capacity(c.grade_label, raw_capacity)
+        if resolved_capacity is not None:
             student_count = db.query(Child).filter(Child.class_id == c.class_id).count()
-            if data.capacity < student_count:
+            if resolved_capacity < student_count:
                 raise HTTPException(
                     status_code=400,
-                    detail=f"Sĩ số tối đa ({data.capacity}) không thể nhỏ hơn số học sinh hiện tại ({student_count}).",
+                    detail=f"Sĩ số tối đa ({resolved_capacity}) không thể nhỏ hơn số học sinh hiện tại ({student_count}).",
                 )
-        c.capacity = data.capacity
+        c.capacity = resolved_capacity
 
     db.commit()
     return {"message": "Cập nhật lớp thành công"}
@@ -1334,16 +1538,12 @@ def create_child(
     if data.date_of_birth and data.date_of_birth.strip():
         try:
             parsed_dob = date.fromisoformat(data.date_of_birth.strip())
-            if parsed_dob > date.today():
-                raise HTTPException(
-                    status_code=400,
-                    detail="Ngày sinh của học sinh không thể là ngày trong tương lai.",
-                )
         except ValueError:
             raise HTTPException(
                 status_code=400,
                 detail="Định dạng ngày sinh không hợp lệ (YYYY-MM-DD).",
             )
+    parsed_dob = validate_child_dob(parsed_dob, required=True)
 
     child = Child(
         child_id=uuid.uuid4(),
@@ -1496,23 +1696,18 @@ def update_child(
             c.health_update_source = "admin"
             c.health_version = (c.health_version or 1) + 1
 
-    if data.date_of_birth is not None:
-        if data.date_of_birth.strip():
+    if "date_of_birth" in data.model_fields_set:
+        if data.date_of_birth and data.date_of_birth.strip():
             try:
                 dob_val = date.fromisoformat(data.date_of_birth.strip())
-                if dob_val > date.today():
-                    raise HTTPException(
-                        status_code=400,
-                        detail="Ngày sinh của học sinh không thể là ngày trong tương lai.",
-                    )
-                c.date_of_birth = dob_val
             except ValueError:
                 raise HTTPException(
                     status_code=400,
                     detail="Định dạng ngày sinh không hợp lệ (YYYY-MM-DD).",
                 )
+            c.date_of_birth = validate_child_dob(dob_val, required=True)
         else:
-            c.date_of_birth = None
+            validate_child_dob(None, required=True)
 
     # Đồng bộ liên kết N-N trong parent_child
     if data.parent_items is not None:
