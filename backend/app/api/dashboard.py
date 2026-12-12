@@ -19,11 +19,18 @@ from datetime import UTC, date, datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy.engine import Engine
+from sqlalchemy import text
+from sqlalchemy.engine import Engine, Row
 from sqlalchemy.orm import Session, selectinload
 
 from app.config import get_today
-from app.core.access import resolve_child_for_actor, role_of, teacher_owns_class
+from app.core.access import (
+    format_class_teacher_names,
+    get_class_teachers,
+    resolve_child_for_actor,
+    role_of,
+    teacher_owns_class,
+)
 from app.core.database import get_db
 from app.core.security import require_any_role
 from app.models.child import Child, ChildStatus, Parent
@@ -77,6 +84,20 @@ def _teacher_dict(teacher: Teacher) -> dict[str, Any]:
         "avatar_url": teacher.avatar_url,
         "is_verified": teacher.is_verified,
     }
+
+
+def _class_teacher_payload(teachers: list[Teacher]) -> list[dict[str, Any]]:
+    """Payload danh sách giáo viên phụ trách lớp (đầy đủ thông tin liên hệ)."""
+    return [
+        {
+            "teacher_id": str(t.teacher_id),
+            "full_name": t.full_name,
+            "phone": t.phone,
+            "email": t.email,
+            "avatar_url": t.avatar_url,
+        }
+        for t in teachers
+    ]
 
 
 def _child_dict(child: Child) -> dict[str, Any]:
@@ -264,11 +285,20 @@ def get_teacher_classes(
     if not teacher:
         raise HTTPException(status_code=404, detail="Teacher not found")
 
-    # Lớp chủ nhiệm (class_id) — MVP 1 giáo viên 1 lớp.
-    # Nếu class_id NULL thì trả rỗng.
+    # Lớp phụ trách (teacher.class_id + bảng M2M teacher_class).
     class_ids: list[Any] = []
     if teacher.class_id is not None:
         class_ids.append(teacher.class_id)
+    try:
+        rows = db.execute(
+            text("SELECT class_id FROM teacher_class WHERE teacher_id = :tid"),
+            {"tid": teacher.teacher_id},
+        ).fetchall()
+        for row in rows or []:
+            if isinstance(row, (tuple, Row)) and row[0] is not None and row[0] not in class_ids:
+                class_ids.append(row[0])
+    except Exception:
+        pass
 
     result: list[dict[str, Any]] = []
     for cid in class_ids:
@@ -321,10 +351,15 @@ def get_teacher_classes(
         )
         missing = total - completed - draft
 
+        cls_teachers = get_class_teachers(db, cid) or [teacher]
+        teacher_names, joined_teachers = format_class_teacher_names(cls_teachers)
+
         result.append(
             {
                 "class_info": _class_info_dict(class_),
-                "teacher_name": teacher.full_name,
+                "teacher_name": joined_teachers or teacher.full_name,
+                "teacher_names": teacher_names,
+                "teachers": _class_teacher_payload(cls_teachers),
                 "total_children": total,
                 "completed_count": completed,
                 "draft_count": draft,
@@ -426,13 +461,15 @@ def get_class_dashboard(
 
     missing = total - completed - draft
 
-    # Tên giáo viên chủ nhiệm (nếu có)
-    teacher = db.query(Teacher).filter(Teacher.class_id == class_id).first()
-    teacher_name = teacher.full_name if teacher else ""
+    # Danh sách giáo viên phụ trách lớp (đầy đủ cả 2 cô nếu có)
+    cls_teachers = get_class_teachers(db, class_id)
+    teacher_names, teacher_name = format_class_teacher_names(cls_teachers)
 
     return {
         "class_info": _class_info_dict(class_),
         "teacher_name": teacher_name,
+        "teacher_names": teacher_names,
+        "teachers": _class_teacher_payload(cls_teachers),
         "total_children": total,
         "completed_count": completed,
         "draft_count": draft,
@@ -595,6 +632,8 @@ def get_parent(
 def _build_child_overview(db: Session, child: Child) -> dict:
     class_name = ""
     teacher_name = ""
+    teacher_names: list[str] = []
+    teachers_payload: list[dict[str, Any]] = []
     teacher_id = None
     teacher_phone = None
     room_number = None
@@ -603,18 +642,19 @@ def _build_child_overview(db: Session, child: Child) -> dict:
         if class_:
             class_name = class_.name
             room_number = class_.room_number
-            teacher = (
-                db.query(Teacher).filter(Teacher.class_id == class_.class_id).first()
-            )
-            if teacher:
-                teacher_name = teacher.full_name
-                teacher_id = str(teacher.teacher_id)
-                teacher_phone = teacher.phone
+            cls_teachers = get_class_teachers(db, class_.class_id)
+            if cls_teachers:
+                teacher_names, teacher_name = format_class_teacher_names(cls_teachers)
+                teachers_payload = _class_teacher_payload(cls_teachers)
+                teacher_id = str(cls_teachers[0].teacher_id)
+                teacher_phone = next((t.phone for t in cls_teachers if t.phone), None)
 
     return {
         "child": _child_dict(child),
         "class_name": class_name,
         "teacher_name": teacher_name,
+        "teacher_names": teacher_names,
+        "teachers": teachers_payload,
         "teacher_id": teacher_id,
         "teacher_phone": teacher_phone,
         "room_number": room_number,
@@ -675,6 +715,8 @@ def get_parent_primary_child(
         class_cache[child.class_id] = {
             "class_name": overview["class_name"],
             "teacher_name": overview["teacher_name"],
+            "teacher_names": list(overview["teacher_names"]),
+            "teachers": list(overview["teachers"]),
             "teacher_id": overview["teacher_id"],
             "teacher_phone": overview["teacher_phone"],
             "room_number": overview["room_number"],
@@ -691,6 +733,8 @@ def get_parent_primary_child(
                     "child": _child_dict(c),
                     "class_name": cached["class_name"],
                     "teacher_name": cached["teacher_name"],
+                    "teacher_names": list(cached["teacher_names"]),
+                    "teachers": list(cached["teachers"]),
                     "teacher_id": cached["teacher_id"],
                     "teacher_phone": cached["teacher_phone"],
                     "room_number": cached["room_number"],
@@ -701,6 +745,8 @@ def get_parent_primary_child(
                     class_cache[c.class_id] = {
                         "class_name": c_overview["class_name"],
                         "teacher_name": c_overview["teacher_name"],
+                        "teacher_names": list(c_overview["teacher_names"]),
+                        "teachers": list(c_overview["teachers"]),
                         "teacher_id": c_overview["teacher_id"],
                         "teacher_phone": c_overview["teacher_phone"],
                         "room_number": c_overview["room_number"],

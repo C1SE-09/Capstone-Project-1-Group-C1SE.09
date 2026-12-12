@@ -320,7 +320,7 @@ class _ParentAccountState extends State<ParentAccount> {
                   children: [
                     Expanded(
                       child: Text(
-                        '${widget.overview.teacherName} · ${kDateLabel(latestReport.reportDate)}',
+                        '${widget.overview.formattedTeacherNames(isEn: LocaleController.instance.isEnglish).isNotEmpty ? widget.overview.formattedTeacherNames(isEn: LocaleController.instance.isEnglish) : widget.overview.teacherName} · ${kDateLabel(latestReport.reportDate)}',
                         style:
                             TextStyle(fontSize: 12, color: context.k.inkFaint),
                       ),
@@ -433,7 +433,17 @@ class _ParentAccountState extends State<ParentAccount> {
               KInfoRow(label: context.l10n?.commonClass ?? 'Lớp', value: widget.overview.className),
               KInfoRow(
                   label: context.l10n?.entityHeadTeacher ?? 'Giáo viên chủ nhiệm',
-                  value: widget.overview.teacherName),
+                  value: widget.overview
+                          .formattedTeacherNameList(
+                            isEn: LocaleController.instance.isEnglish,
+                          )
+                          .isNotEmpty
+                      ? widget.overview
+                          .formattedTeacherNameList(
+                            isEn: LocaleController.instance.isEnglish,
+                          )
+                          .join('\n')
+                      : widget.overview.teacherName),
               if (child.allergy != null)
                 KInfoRow(
                   label: context.l10n?.parentAllergyTitle ?? 'Dị ứng',

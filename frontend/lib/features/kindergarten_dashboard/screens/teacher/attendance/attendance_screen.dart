@@ -357,7 +357,12 @@ class _AttendanceScreenState extends State<AttendanceScreen> {
                 children: [
                   GardenVoiceClassHeader(
                     className: widget.className,
-                    subtitle: widget.teacherName ?? '',
+                    subtitle: (widget.teacherName?.trim().isNotEmpty ?? false)
+                        ? LocaleController.formatTeacherName(
+                            widget.teacherName!,
+                            isEn: LocaleController.instance.isEnglish,
+                          )
+                        : '',
                     selectedTab: GardenVoiceClassTab.attendance,
                     notificationCount: widget.notificationCount,
                     pendingLeaveCount: widget.pendingLeaveCount,

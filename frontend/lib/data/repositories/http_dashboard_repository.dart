@@ -93,9 +93,14 @@ class HttpDashboardRepository implements DashboardRepository {
           final classInfo = ClassInfo.fromJson(
             _asMap(m['class_info']),
           );
+          final teacherNames = _parseTeacherNames(m['teacher_names']);
+          final rawTeacherName = m['teacher_name'] as String? ?? '';
           return ClassReportOverview(
             classInfo: classInfo,
-            teacherName: m['teacher_name'] as String? ?? '',
+            teacherName: rawTeacherName.isNotEmpty
+                ? rawTeacherName
+                : teacherNames.join(', '),
+            teacherNames: teacherNames,
             totalChildren: m['total_children'] as int? ?? 0,
             completedCount: m['completed_count'] as int? ?? 0,
             draftCount: m['draft_count'] as int? ?? 0,
@@ -182,10 +187,20 @@ class HttpDashboardRepository implements DashboardRepository {
       for (final item in rawChildren) {
         if (item is Map) {
           final m = _asMap(item);
+          final childTeachers = _parseTeacherContacts(m['teachers']);
+          final childTeacherNames = _parseTeacherNames(m['teacher_names']);
+          final rawChildTeacherName = m['teacher_name'] as String? ?? '';
+          final resolvedName = rawChildTeacherName.isNotEmpty
+              ? rawChildTeacherName
+              : (childTeacherNames.isNotEmpty
+                  ? childTeacherNames.join(', ')
+                  : childTeachers.map((t) => t.fullName).join(', '));
           allChildren.add(ChildOverview(
             child: Child.fromJson(_asMap(m['child'])),
             className: m['class_name'] as String? ?? '',
-            teacherName: m['teacher_name'] as String? ?? '',
+            teacherName: resolvedName,
+            teacherNames: childTeacherNames,
+            teachers: childTeachers,
             teacherId: m['teacher_id'] as String?,
             teacherPhone: m['teacher_phone'] as String?,
             roomNumber: m['room_number'] as String?,
@@ -196,7 +211,14 @@ class HttpDashboardRepository implements DashboardRepository {
 
     final mainChild = Child.fromJson(_asMap(data['child']));
     final className = data['class_name'] as String? ?? '';
-    final teacherName = data['teacher_name'] as String? ?? '';
+    final mainTeachers = _parseTeacherContacts(data['teachers']);
+    final mainTeacherNames = _parseTeacherNames(data['teacher_names']);
+    final rawTeacherName = data['teacher_name'] as String? ?? '';
+    final teacherName = rawTeacherName.isNotEmpty
+        ? rawTeacherName
+        : (mainTeacherNames.isNotEmpty
+            ? mainTeacherNames.join(', ')
+            : mainTeachers.map((t) => t.fullName).join(', '));
     final teacherId = data['teacher_id'] as String?;
     final teacherPhone = data['teacher_phone'] as String?;
     final roomNumber = data['room_number'] as String?;
@@ -205,6 +227,8 @@ class HttpDashboardRepository implements DashboardRepository {
       child: mainChild,
       className: className,
       teacherName: teacherName,
+      teacherNames: mainTeacherNames,
+      teachers: mainTeachers,
       teacherId: teacherId,
       teacherPhone: teacherPhone,
       roomNumber: roomNumber,
@@ -215,6 +239,8 @@ class HttpDashboardRepository implements DashboardRepository {
                 child: mainChild,
                 className: className,
                 teacherName: teacherName,
+                teacherNames: mainTeacherNames,
+                teachers: mainTeachers,
                 teacherId: teacherId,
                 teacherPhone: teacherPhone,
                 roomNumber: roomNumber,
@@ -396,15 +422,44 @@ class HttpDashboardRepository implements DashboardRepository {
     }
     pending.sort(_comparePendingChildrenByStatus);
 
+    final dashTeachers = _parseTeacherContacts(data['teachers']);
+    final dashTeacherNames = _parseTeacherNames(data['teacher_names']);
+    final rawDashTeacherName = data['teacher_name'] as String? ?? '';
+    final resolvedDashTeacherName = rawDashTeacherName.isNotEmpty
+        ? rawDashTeacherName
+        : (dashTeacherNames.isNotEmpty
+            ? dashTeacherNames.join(', ')
+            : dashTeachers.map((t) => t.fullName).join(', '));
+
     return ClassDashboardSummary(
       classInfo: classInfo,
-      teacherName: data['teacher_name'] as String? ?? '',
+      teacherName: resolvedDashTeacherName,
+      teacherNames: dashTeacherNames,
+      teachers: dashTeachers,
       totalChildren: data['total_children'] as int? ?? 0,
       completedCount: data['completed_count'] as int? ?? 0,
       draftCount: data['draft_count'] as int? ?? 0,
       missingCount: data['missing_count'] as int? ?? 0,
       pendingChildren: pending,
     );
+  }
+
+  List<String> _parseTeacherNames(dynamic raw) {
+    if (raw is! List) return const [];
+    return raw
+        .whereType<String>()
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList(growable: false);
+  }
+
+  List<ClassTeacherContact> _parseTeacherContacts(dynamic raw) {
+    if (raw is! List) return const [];
+    return raw
+        .whereType<Map>()
+        .map((item) => ClassTeacherContact.fromJson(_asMap(item)))
+        .where((c) => c.fullName.isNotEmpty)
+        .toList(growable: false);
   }
 
   int _comparePendingChildrenByStatus(ChildReportItem a, ChildReportItem b) {

@@ -276,7 +276,12 @@ class _TimetableScreenState extends State<TimetableScreen> {
             children: [
               GardenVoiceClassHeader(
                 className: _currentClassName,
-                subtitle: widget.teacherName ?? '',
+                subtitle: (widget.teacherName?.trim().isNotEmpty ?? false)
+                    ? LocaleController.formatTeacherName(
+                        widget.teacherName!,
+                        isEn: LocaleController.instance.isEnglish,
+                      )
+                    : '',
                 selectedTab: GardenVoiceClassTab.timetable,
                 notificationCount: widget.notificationCount,
                 pendingLeaveCount: widget.pendingLeaveCount,

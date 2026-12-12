@@ -4,11 +4,16 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app.api.dashboard import _child_dict
-from app.core.access import parent_has_child_in_class, role_of, teacher_owns_class
+from app.core.access import (
+    get_class_teachers,
+    parent_has_child_in_class,
+    role_of,
+    teacher_owns_class,
+)
 from app.core.database import get_db
 from app.core.security import require_any_role
 from app.models.child import Child, ChildStatus
-from app.models.user import Class_, Teacher, User
+from app.models.user import Class_, User
 
 router = APIRouter(prefix="/api/class", tags=["class"])
 
@@ -130,12 +135,7 @@ def get_teacher(
     if not class_data:
         raise HTTPException(status_code=404, detail="Class not found")
 
-    teachers = (
-        db.query(Teacher)
-        .filter(Teacher.class_id == class_uuid)
-        .order_by(Teacher.full_name)
-        .all()
-    )
+    teachers = get_class_teachers(db, class_uuid)
 
     return {
         "class_id": str(class_uuid),
@@ -144,6 +144,8 @@ def get_teacher(
                 "teacher_id": str(teacher.teacher_id),
                 "full_name": teacher.full_name,
                 "email": teacher.email,
+                "phone": teacher.phone,
+                "avatar_url": teacher.avatar_url,
             }
             for teacher in teachers
         ],

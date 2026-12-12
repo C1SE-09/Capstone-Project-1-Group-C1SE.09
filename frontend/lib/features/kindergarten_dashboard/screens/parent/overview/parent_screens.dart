@@ -285,7 +285,15 @@ class _ParentFlowState extends State<ParentFlow> {
       context,
       report: report,
       childName: targetChildOverview.child.fullNameWithNickname,
-      teacherName: targetChildOverview.teacherName,
+      teacherName: targetChildOverview
+              .formattedTeacherNames(
+                isEn: LocaleController.instance.isEnglish,
+              )
+              .isNotEmpty
+          ? targetChildOverview.formattedTeacherNames(
+              isEn: LocaleController.instance.isEnglish,
+            )
+          : targetChildOverview.teacherName,
       repository: repository,
       initialOpenChat: openChat,
       onReportRead: (updated) {
@@ -472,7 +480,15 @@ class _ParentFlowState extends State<ParentFlow> {
               child: ParentRequestsScreen(
                 child: data.overview.child,
                 className: data.overview.className,
-                teacherName: data.overview.teacherName,
+                teacherName: data.overview
+                        .formattedTeacherNames(
+                          isEn: LocaleController.instance.isEnglish,
+                        )
+                        .isNotEmpty
+                    ? data.overview.formattedTeacherNames(
+                        isEn: LocaleController.instance.isEnglish,
+                      )
+                    : data.overview.teacherName,
                 repository: widget.leaveRequestRepository,
               ),
             )));
@@ -648,7 +664,15 @@ class _ParentFlowState extends State<ParentFlow> {
                   reports: data.notificationReports,
                   children: data.overview.allChildren,
                   childName: data.overview.child.fullNameWithNickname,
-                  teacherName: data.overview.teacherName,
+                  teacherName: data.overview
+                          .formattedTeacherNames(
+                            isEn: LocaleController.instance.isEnglish,
+                          )
+                          .isNotEmpty
+                      ? data.overview.formattedTeacherNames(
+                          isEn: LocaleController.instance.isEnglish,
+                        )
+                      : data.overview.teacherName,
                   onOpenReport: (report) => _openReport(data, report),
                   onMarkAllRead: () => _markAllNotificationsRead(data),
                 )

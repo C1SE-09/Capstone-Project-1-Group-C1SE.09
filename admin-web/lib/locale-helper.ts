@@ -73,6 +73,7 @@ export function formatClassName(
 /**
  * Định dạng tên giáo viên theo ngôn ngữ.
  * Luôn trả về thuần họ và tên (bỏ các tiền tố danh xưng như "Cô ", "Thầy ", "Teacher " nếu có).
+ * Nếu chuỗi chứa nhiều tên ngăn cách bởi dấu phẩy, format từng tên và nối lại bằng ", ".
  * Ví dụ: "Cô Nguyễn Thị Mai" -> "Nguyễn Thị Mai"
  */
 export function formatTeacherName(
@@ -84,17 +85,45 @@ export function formatTeacherName(
     return lang === "en" ? "Teacher" : "Giáo viên";
   }
 
-  const clean = rawName
-    .replace(/^Cô\s+/i, "")
-    .replace(/^Thầy\s+/i, "")
-    .replace(/^Teacher\s+/i, "")
-    .trim();
+  const parts = rawName
+    .split(",")
+    .map((part) =>
+      part
+        .replace(/^\s*(Cô|Thầy|Teacher)\s+/i, "")
+        .trim()
+    )
+    .filter(Boolean);
 
-  if (!clean) {
+  if (parts.length === 0) {
     return lang === "en" ? "Teacher" : "Giáo viên";
   }
 
-  return clean;
+  return parts.join(", ");
+}
+
+/**
+ * Định dạng danh sách tên giáo viên thành chuỗi hiển thị chuẩn (vd: "Nguyễn Thị Mai, Trần Ngọc An").
+ */
+export function formatTeacherNames(
+  names?: (string | null | undefined)[] | null,
+  lang: Language = "vi"
+): string {
+  if (!names || names.length === 0) return "—";
+  const seen = new Set<string>();
+  const formatted: string[] = [];
+  for (const raw of names) {
+    if (!raw || !raw.trim()) continue;
+    for (const part of raw.split(",")) {
+      const clean = part.replace(/^\s*(Cô|Thầy|Teacher)\s+/i, "").trim();
+      if (!clean) continue;
+      const key = clean.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        formatted.push(formatTeacherName(clean, lang));
+      }
+    }
+  }
+  return formatted.length > 0 ? formatted.join(", ") : "—";
 }
 
 /**

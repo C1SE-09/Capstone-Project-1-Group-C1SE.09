@@ -5,6 +5,7 @@ import uuid
 from datetime import UTC, date, datetime
 from typing import Annotated
 
+from app.core.access import get_class_teachers, get_teachers_by_class_map
 from app.core.child_validation import validate_child_dob
 from app.core.database import get_db
 from app.core.security import get_redis_client, hash_password, require_role
@@ -407,9 +408,19 @@ def _get_school_id(db: Session):
     return school.school_id if school else uuid.uuid4()
 
 
-def _serialize_class(db: Session, c: Class_):
+def _serialize_class(
+    db: Session,
+    c: Class_,
+    *,
+    class_teachers: list[Teacher] | None = None,
+):
     student_count = db.query(Child).filter(Child.class_id == c.class_id).count()
-    teacher_count = _count_class_teachers(db, c.class_id)
+    teachers = (
+        class_teachers
+        if class_teachers is not None
+        else get_class_teachers(db, c.class_id)
+    )
+    teacher_count = len(teachers)
     bounds = _get_grade_capacity_bounds(c.grade_label)
     return {
         "id": str(c.class_id),
@@ -420,6 +431,16 @@ def _serialize_class(db: Session, c: Class_):
         "student_count": student_count,
         "teacher_count": teacher_count,
         "max_teachers": MAX_TEACHERS_PER_CLASS,
+        "teacher_names": [t.full_name for t in teachers],
+        "teachers": [
+            {
+                "id": str(t.teacher_id),
+                "full_name": t.full_name,
+                "phone": t.phone or "",
+                "email": t.email or "",
+            }
+            for t in teachers
+        ],
         "min_capacity": bounds[0] if bounds else None,
         "max_capacity": bounds[1] if bounds else None,
     }
@@ -839,6 +860,11 @@ def list_classes(db: Session = Depends(get_db)):
         return cached
 
     classes = db.query(Class_).filter(Class_.is_active.is_(True)).order_by(Class_.name.asc()).all()
+    teachers_map = get_teachers_by_class_map(db, [c.class_id for c in classes])
+    return [
+        _serialize_class(db, c, class_teachers=teachers_map.get(c.class_id, []))
+        for c in classes
+    ]
     if not isinstance(getattr(db, "bind", None), Engine):
         return [_serialize_class(db, c) for c in classes]
 

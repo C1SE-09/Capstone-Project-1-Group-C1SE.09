@@ -347,7 +347,15 @@ class _GardenVoiceParentOverviewState extends State<GardenVoiceParentOverview> {
               if ((report?.summaryText ?? '').trim().isNotEmpty) ...[
                 const SizedBox(height: 14),
                 _TeacherNote(
-                  teacherName: overview.teacherName,
+                  teacherName: overview
+                          .formattedTeacherNames(
+                            isEn: LocaleController.instance.isEnglish,
+                          )
+                          .isNotEmpty
+                      ? overview.formattedTeacherNames(
+                          isEn: LocaleController.instance.isEnglish,
+                        )
+                      : overview.teacherName,
                   message: report!.summaryText!.trim(),
                 ),
               ],
@@ -440,9 +448,11 @@ class _ChildOverviewCard extends StatelessWidget {
     final classLabel = rawClassName.isEmpty
         ? (isEn ? 'CLASS' : 'LỚP HỌC')
         : LocaleController.formatClassName(rawClassName, isEn: isEn).toUpperCase();
+    final teacherLines = overview.formattedTeacherNameList(isEn: isEn);
+    final teacherDisplay = teacherLines.join('\n');
     return Container(
       key: const ValueKey('garden-voice-parent-child-card'),
-      height: 160,
+      constraints: const BoxConstraints(minHeight: 160),
       decoration: BoxDecoration(
         color: k.brandTint,
         borderRadius: BorderRadius.circular(24),
@@ -450,78 +460,6 @@ class _ChildOverviewCard extends StatelessWidget {
       child: Stack(
         clipBehavior: Clip.none,
         children: [
-          Positioned(
-            left: 16,
-            top: 14,
-            width: 185,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Flexible(
-                      child: Text(
-                        classLabel,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 11,
-                          height: 1.28,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: .66,
-                          color: k.brandStrong,
-                        ),
-                      ),
-                    ),
-                    if (overview.allChildren.length > 1) ...[
-                      const SizedBox(width: 6),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 6, vertical: 1.5),
-                        decoration: BoxDecoration(
-                          color: k.brand,
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Text(
-                          '${overview.allChildren.length} bé',
-                          style: TextStyle(
-                            fontSize: 10,
-                            fontWeight: FontWeight.w700,
-                            color: k.surface,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ],
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  overview.child.fullNameWithNickname,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 21,
-                    height: 1.28,
-                    fontWeight: FontWeight.w800,
-                    color: k.ink,
-                  ),
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  overview.teacherName,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 13,
-                    height: 1.28,
-                    fontWeight: FontWeight.w600,
-                    color: k.inkSoft,
-                  ),
-                ),
-              ],
-            ),
-          ),
           Positioned(
             right: 6,
             top: -12,
@@ -533,31 +471,109 @@ class _ChildOverviewCard extends StatelessWidget {
               excludeFromSemantics: true,
             ),
           ),
-          Positioned(
-            left: 14,
-            right: 14,
-            bottom: 11,
-            child: Container(
-              height: 33,
-              alignment: Alignment.centerLeft,
-              padding: const EdgeInsets.symmetric(horizontal: 11),
-              decoration: BoxDecoration(
-                color: allergy == null ? k.surface : k.badTint,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Text(
-                allergy == null
-                    ? (l10n?.parentNoAttendanceToday ?? 'Chưa có cập nhật điểm danh hôm nay')
-                    : (l10n?.parentAllergyPrefix(allergy) ?? 'Dị ứng: $allergy'),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 13,
-                  height: 1.28,
-                  fontWeight: FontWeight.w600,
-                  color: allergy == null ? k.inkSoft : k.bad,
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 14, 11),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(right: 132),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Flexible(
+                            child: Text(
+                              classLabel,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11,
+                                height: 1.28,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: .66,
+                                color: k.brandStrong,
+                              ),
+                            ),
+                          ),
+                          if (overview.allChildren.length > 1) ...[
+                            const SizedBox(width: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 6, vertical: 1.5),
+                              decoration: BoxDecoration(
+                                color: k.brand,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Text(
+                                '${overview.allChildren.length} bé',
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w700,
+                                  color: k.surface,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        overview.child.fullNameWithNickname,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 21,
+                          height: 1.28,
+                          fontWeight: FontWeight.w800,
+                          color: k.ink,
+                        ),
+                      ),
+                      if (teacherDisplay.isNotEmpty) ...[
+                        const SizedBox(height: 3),
+                        Text(
+                          teacherDisplay,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13,
+                            height: 1.28,
+                            fontWeight: FontWeight.w600,
+                            color: k.inkSoft,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
                 ),
-              ),
+                const SizedBox(height: 10),
+                Container(
+                  constraints: const BoxConstraints(minHeight: 33),
+                  alignment: Alignment.centerLeft,
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 11, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: allergy == null ? k.surface : k.badTint,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(
+                    allergy == null
+                        ? (l10n?.parentNoAttendanceToday ?? 'Chưa có cập nhật điểm danh hôm nay')
+                        : (l10n?.parentAllergyPrefix(allergy) ?? 'Dị ứng: $allergy'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13,
+                      height: 1.28,
+                      fontWeight: FontWeight.w600,
+                      color: allergy == null ? k.inkSoft : k.bad,
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
         ],

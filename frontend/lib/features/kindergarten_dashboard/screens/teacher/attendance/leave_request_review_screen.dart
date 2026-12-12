@@ -350,7 +350,12 @@ class _LeaveRequestReviewScreenState extends State<LeaveRequestReviewScreen>
               GardenVoiceClassHeader(
                 className: widget.className ??
                     (LocaleController.instance.isEnglish ? 'Classroom' : 'Lớp học'),
-                subtitle: widget.teacherName ?? '',
+                subtitle: (widget.teacherName?.trim().isNotEmpty ?? false)
+                    ? LocaleController.formatTeacherName(
+                        widget.teacherName!,
+                        isEn: LocaleController.instance.isEnglish,
+                      )
+                    : '',
                 selectedTab: GardenVoiceClassTab.leaveRequests,
                 notificationCount: widget.notificationCount,
                 pendingLeaveCount: _pendingCount,

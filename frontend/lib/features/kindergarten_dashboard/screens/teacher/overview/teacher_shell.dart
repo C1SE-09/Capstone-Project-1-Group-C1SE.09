@@ -76,7 +76,15 @@ class _TeacherShellState extends State<TeacherShell> {
   late Future<List<Child>> childrenFuture;
   late Future<void> _initFuture;
   String? _activeClassId;
-  String? _teacherName;
+  List<String> _rawTeacherNames = const [];
+  String? get _teacherName {
+    if (_rawTeacherNames.isEmpty) return null;
+    final formatted = LocaleController.formatTeacherNames(
+      _rawTeacherNames,
+      isEn: LocaleController.instance.isEnglish,
+    );
+    return formatted.isEmpty ? null : formatted;
+  }
   int? _pendingLeaveCount;
   bool _hasNoClass = false;
   bool _notificationOpened = false;
@@ -286,15 +294,9 @@ class _TeacherShellState extends State<TeacherShell> {
     ]);
     final roster = values[0] as List<domain_child.Child>;
     final dashboard = values[1] as ClassDashboardSummary;
-    final rawTeacher = dashboard.teacherName.trim();
-    if (rawTeacher.isNotEmpty) {
-      final isEn = LocaleController.instance.isEnglish;
-      _teacherName =
-          rawTeacher.startsWith('Cô ') || rawTeacher.startsWith('Thầy ')
-              ? (isEn
-                  ? rawTeacher.replaceFirst(RegExp(r'^(Cô|Thầy)\s+'), 'Teacher ')
-                  : rawTeacher)
-              : (isEn ? 'Teacher $rawTeacher' : 'Cô $rawTeacher');
+    final resolvedTeachers = dashboard.resolvedTeacherNames;
+    if (resolvedTeachers.isNotEmpty) {
+      _rawTeacherNames = resolvedTeachers;
     }
     final statuses = {
       for (final item in dashboard.pendingChildren) item.child.childId: item
