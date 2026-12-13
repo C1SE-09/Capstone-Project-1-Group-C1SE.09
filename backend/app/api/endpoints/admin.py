@@ -20,7 +20,7 @@ from app.services.schedule_service import (
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 from sqlalchemy import func, text
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 router = APIRouter(
     prefix="/admin",
@@ -563,7 +563,28 @@ def delete_teacher(teacher_id: str, db: Session = Depends(get_db)):
 @router.get("/classes")
 def list_classes(db: Session = Depends(get_db)):
     classes = db.query(Class_).filter(Class_.is_active.is_(True)).order_by(Class_.name.asc()).all()
-    return [_serialize_class(db, c) for c in classes]
+    class_ids = [c.class_id for c in classes]
+    counts_by_class: dict[uuid.UUID, int] = {}
+    if class_ids:
+        count_rows = (
+            db.query(Child.class_id, func.count(Child.child_id))
+            .filter(Child.class_id.in_(class_ids))
+            .group_by(Child.class_id)
+            .all()
+        )
+        counts_by_class = {cid: cnt for cid, cnt in count_rows if cid is not None}
+
+    return [
+        {
+            "id": str(c.class_id),
+            "name": c.name,
+            "grade_label": c.grade_label or "",
+            "room_number": c.room_number or "",
+            "capacity": c.capacity,
+            "student_count": counts_by_class.get(c.class_id, 0),
+        }
+        for c in classes
+    ]
 
 
 def _assert_room_available(
@@ -1186,7 +1207,11 @@ def list_children(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_role("admin")),
 ):
-    query = db.query(Child)
+    query = db.query(Child).options(
+        joinedload(Child.class_),
+        selectinload(Child.parent_links).joinedload(ParentChild.parent),
+        joinedload(Child.parent),
+    )
     try:
         children = query.order_by(Child.created_at.desc()).all()
         if not list(children) and hasattr(query, "all"):
