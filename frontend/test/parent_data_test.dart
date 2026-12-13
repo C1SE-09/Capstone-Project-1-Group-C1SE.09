@@ -6,6 +6,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:adark_frontend/core/localization/locale_controller.dart';
 import 'package:adark_frontend/data/repositories/http_class_data_repository.dart';
 import 'package:adark_frontend/data/repositories/http_dashboard_repository.dart';
 import 'package:adark_frontend/domain/entities/auth/parent.dart';
@@ -144,6 +145,65 @@ void main() {
 
       expect(overview.teacherPhone, isNull);
       expect(overview.roomNumber, isNull);
+    });
+
+    test('parse đủ cả 2 giáo viên lớp trong ChildOverview và ClassDashboardSummary', () async {
+      final (repo, _) = _repo({
+        'child': {'child_id': 'child-1', 'full_name': 'Trần Gia Bảo'},
+        'class_name': 'Mầm A',
+        'teacher_name': 'Cô Nguyễn Thị Mai, Cô Trần Ngọc An',
+        'teacher_names': ['Nguyễn Thị Mai', 'Trần Ngọc An'],
+        'teachers': [
+          {
+            'teacher_id': 't1',
+            'full_name': 'Nguyễn Thị Mai',
+            'phone': '0987654321',
+          },
+          {
+            'teacher_id': 't2',
+            'full_name': 'Trần Ngọc An',
+            'phone': '0987000111',
+          },
+        ],
+      });
+
+      final overview = await repo.getPrimaryChildOverview('parent-1');
+      expect(overview.resolvedTeacherNames, ['Nguyễn Thị Mai', 'Trần Ngọc An']);
+      expect(overview.resolvedTeachers.length, 2);
+      expect(overview.resolvedTeachers[1].phone, '0987000111');
+      expect(
+        overview.formattedTeacherNames(isEn: false),
+        'Cô Nguyễn Thị Mai, Cô Trần Ngọc An',
+      );
+      expect(
+        overview.formattedTeacherNames(isEn: true),
+        'Teacher Nguyễn Thị Mai, Teacher Trần Ngọc An',
+      );
+
+      final (dashRepo, _) = _repo({
+        'class_info': {
+          'class_id': 'class-1',
+          'school_id': 'school-1',
+          'name': 'Mầm A',
+        },
+        'teacher_name': 'Nguyễn Thị Mai, Trần Ngọc An',
+        'teacher_names': ['Nguyễn Thị Mai', 'Trần Ngọc An'],
+        'total_children': 20,
+        'completed_count': 10,
+        'draft_count': 5,
+        'missing_count': 5,
+        'pending_children': [],
+      });
+      final summary = await dashRepo.getClassDashboard('class-1', DateTime(2026, 9, 15));
+      expect(summary.resolvedTeacherNames, ['Nguyễn Thị Mai', 'Trần Ngọc An']);
+      expect(
+        summary.formattedTeacherNames(isEn: false),
+        'Cô Nguyễn Thị Mai, Cô Trần Ngọc An',
+      );
+      expect(
+        LocaleController.formatTeacherName('Cô Mai, Trần Ngọc An', isEn: true),
+        'Teacher Mai, Teacher Trần Ngọc An',
+      );
     });
   });
 

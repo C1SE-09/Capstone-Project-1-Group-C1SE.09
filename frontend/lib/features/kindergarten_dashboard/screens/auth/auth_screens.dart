@@ -235,22 +235,12 @@ class _LoginScreenState extends State<LoginScreen> {
                         Row(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
-                            Container(
-                              width: 40,
-                              height: 40,
-                              alignment: Alignment.center,
-                              decoration: BoxDecoration(
-                                color: k.brand,
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: Text(
-                                'K',
-                                style: TextStyle(
-                                  color: k.canvas,
-                                  fontSize: 19,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
+                            Image.asset(
+                              'assets/garden_voice/kinderlog_mark.png',
+                              width: 48,
+                              height: 48,
+                              fit: BoxFit.contain,
+                              excludeFromSemantics: true,
                             ),
                             const SizedBox(width: 10),
                             Flexible(

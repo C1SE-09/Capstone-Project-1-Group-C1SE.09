@@ -873,3 +873,41 @@ def test_resolved_message_can_still_be_unsent_and_unsent_cannot_be_resolved(env)
         json={"resolved": True},
     )
     assert resolve_after.status_code == 409
+
+
+def test_unread_summary_for_teacher_and_parent(env):
+    # Phụ huynh gửi 1 tin nhắn -> teacher thấy 1 unread, parent thấy 0 unread
+    as_user(env, env.parents[0])
+    msg = env.client.post(
+        f"/api/report-responses/reports/{env.report.daily_report_id}",
+        json={"content": "Cô nhớ cho bé uống sữa nhé"},
+    )
+    assert msg.status_code == 201
+
+    as_user(env, env.teacher)
+    t_summary = env.client.get("/api/report-responses/unread-summary")
+    assert t_summary.status_code == 200, t_summary.text
+    t_body = t_summary.json()
+    assert t_body["total_unread"] == 1
+    assert t_body["latest"][0]["sender_name"] == "Mẹ An"
+    assert t_body["latest"][0]["preview"] == "Cô nhớ cho bé uống sữa nhé"
+
+    as_user(env, env.parents[0])
+    p_summary = env.client.get("/api/report-responses/unread-summary")
+    assert p_summary.status_code == 200
+    assert p_summary.json()["total_unread"] == 0
+
+    # Giáo viên trả lời -> parent thấy 1 unread từ giáo viên
+    as_user(env, env.teacher)
+    reply = env.client.post(
+        f"/api/report-responses/reports/{env.report.daily_report_id}/reply",
+        json={"content": "Dạ cô đã cho bé uống rồi ạ"},
+    )
+    assert reply.status_code == 201
+
+    as_user(env, env.parents[0])
+    p_summary_after = env.client.get("/api/report-responses/unread-summary")
+    assert p_summary_after.status_code == 200
+    assert p_summary_after.json()["total_unread"] == 1
+    assert p_summary_after.json()["latest"][0]["sender_name"] == "Cô Mai"
+    assert p_summary_after.json()["latest"][0]["preview"] == "Dạ cô đã cho bé uống rồi ạ"

@@ -28,6 +28,7 @@ class ReportEditorScreen extends StatefulWidget {
     this.initialExtraction,
     this.transcript,
     this.voiceId,
+    this.initialOpenChat = false,
   });
   final Child child;
   final DailyReport? initialReport;
@@ -39,6 +40,7 @@ class ReportEditorScreen extends StatefulWidget {
   final ExtractionData? initialExtraction;
   final String? transcript;
   final String? voiceId;
+  final bool initialOpenChat;
 
   @override
   State<ReportEditorScreen> createState() => _ReportEditorScreenState();
@@ -362,6 +364,7 @@ class _ReportEditorScreenState extends State<ReportEditorScreen> {
                           ? teacherName
                           : (l10n?.teacherTitle ?? 'Cô giáo'),
                       isTeacher: true,
+                      initialOpen: widget.initialOpenChat,
                       unreadCount:
                           widget.initialReport?.unreadResponseCount ?? 0,
                       child: ListView(

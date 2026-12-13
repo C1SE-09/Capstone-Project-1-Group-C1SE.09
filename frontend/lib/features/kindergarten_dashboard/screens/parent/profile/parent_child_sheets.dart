@@ -97,8 +97,8 @@ class ParentChildInfoSheetState extends State<ParentChildInfoSheet> {
         _ => 'Chưa khai báo dị ứng',
       };
 
-  Future<void> _callTeacher(BuildContext context) async {
-    final phone = phoneCallUri(widget.overview.teacherPhone ?? '');
+  Future<void> _callTeacherPhone(BuildContext context, String rawPhone) async {
+    final phone = phoneCallUri(rawPhone);
     if (phone == null) return;
     try {
       if (await launchUrl(phone, mode: LaunchMode.externalApplication)) return;
@@ -116,16 +116,17 @@ class ParentChildInfoSheetState extends State<ParentChildInfoSheet> {
   Widget build(BuildContext context) {
     final child = _child;
     final overview = widget.overview;
-    final phoneAvailable = phoneCallUri(overview.teacherPhone ?? '') != null;
+    final callableTeachers = overview.resolvedTeachers
+        .where((t) => phoneCallUri(t.phone ?? '') != null)
+        .toList(growable: false);
     final dateOfBirth = child.dateOfBirth;
     final className = overview.className.trim();
     final isEn = LocaleController.instance.isEnglish;
     final classDisplay = className.isEmpty
         ? ''
         : LocaleController.formatClassName(className, isEn: isEn);
-    final teacherDisplay = overview.teacherName.trim().isEmpty
-        ? ''
-        : LocaleController.formatTeacherName(overview.teacherName, isEn: isEn);
+    final teacherList = overview.formattedTeacherNameList(isEn: isEn);
+    final teacherDisplay = teacherList.join('\n');
 
     return ConstrainedBox(
       constraints:
@@ -310,12 +311,33 @@ class ParentChildInfoSheetState extends State<ParentChildInfoSheet> {
                       ],
                     ),
                   ),
-                  if (phoneAvailable) ...[
+                  if (callableTeachers.length == 1) ...[
                     const SizedBox(height: 12),
                     KButton(
                       label: context.l10n?.callHeadTeacher ?? 'Gọi giáo viên chủ nhiệm',
-                      onPressed: () => _callTeacher(context),
+                      onPressed: () => _callTeacherPhone(
+                        context,
+                        callableTeachers.first.phone!,
+                      ),
                     ),
+                  ] else if (callableTeachers.length > 1) ...[
+                    const SizedBox(height: 12),
+                    for (var i = 0; i < callableTeachers.length; i++) ...[
+                      if (i > 0) const SizedBox(height: 8),
+                      KButton(
+                        label: context.l10n?.callTeacherAction(
+                              LocaleController.formatTeacherName(
+                                callableTeachers[i].fullName,
+                                isEn: isEn,
+                              ),
+                            ) ??
+                            'Gọi cho ${LocaleController.formatTeacherName(callableTeachers[i].fullName, isEn: isEn)}',
+                        onPressed: () => _callTeacherPhone(
+                          context,
+                          callableTeachers[i].phone!,
+                        ),
+                      ),
+                    ],
                   ],
                 ],
               ),
@@ -880,9 +902,7 @@ class ParentChildSelectionSheet extends StatelessWidget {
                 final classDisplay = className.isEmpty
                     ? ''
                     : LocaleController.formatClassName(className, isEn: isEn);
-                final teacherDisplay = item.teacherName.trim().isEmpty
-                    ? ''
-                    : LocaleController.formatTeacherName(item.teacherName, isEn: isEn);
+                final teacherDisplay = item.formattedTeacherNames(isEn: isEn);
 
                 return Material(
                   color: isCurrent
@@ -977,46 +997,55 @@ class ParentChildSelectionSheet extends StatelessWidget {
                                   ),
                                 ),
                                 const SizedBox(height: 5),
-                                Row(
-                                  children: [
-                                    if (teacherDisplay.isNotEmpty) ...[
-                                      Icon(Icons.person_outline,
-                                          size: 14, color: k.inkFaint),
-                                      const SizedBox(width: 3),
-                                      Text(
-                                        teacherDisplay,
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          color: k.inkFaint,
+                                if (teacherDisplay.isNotEmpty) ...[
+                                  Row(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Padding(
+                                        padding: const EdgeInsets.only(top: 2),
+                                        child: Icon(Icons.person_outline,
+                                            size: 14, color: k.inkFaint),
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Expanded(
+                                        child: Text(
+                                          teacherDisplay,
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            height: 1.3,
+                                            color: k.inkFaint,
+                                          ),
                                         ),
                                       ),
-                                      const SizedBox(width: 10),
                                     ],
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 6, vertical: 2),
-                                      decoration: BoxDecoration(
-                                        color: child.allergyStatus == 'present'
-                                            ? k.badTint
-                                            : k.okTint,
-                                        borderRadius:
-                                            BorderRadius.circular(8),
-                                      ),
-                                      child: Text(
-                                        child.allergyStatus == 'present'
-                                            ? (context.l10n?.healthAllergyYes ?? 'Có dị ứng')
-                                            : (context.l10n?.healthGood ?? 'Sức khỏe tốt'),
-                                        style: TextStyle(
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.w600,
-                                          color:
-                                              child.allergyStatus == 'present'
-                                                  ? k.badText
-                                                  : k.ok,
-                                        ),
-                                      ),
+                                  ),
+                                  const SizedBox(height: 5),
+                                ],
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 6, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: child.allergyStatus == 'present'
+                                        ? k.badTint
+                                        : k.okTint,
+                                    borderRadius:
+                                        BorderRadius.circular(8),
+                                  ),
+                                  child: Text(
+                                    child.allergyStatus == 'present'
+                                        ? (context.l10n?.healthAllergyYes ?? 'Có dị ứng')
+                                        : (context.l10n?.healthGood ?? 'Sức khỏe tốt'),
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w600,
+                                      color:
+                                          child.allergyStatus == 'present'
+                                              ? k.badText
+                                              : k.ok,
                                     ),
-                                  ],
+                                  ),
                                 ),
                               ],
                             ),

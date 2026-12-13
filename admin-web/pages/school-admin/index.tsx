@@ -12,7 +12,7 @@ import { ProgressBar, Spinner } from "@/components/ui-school";
 import { ApiError, getStoredSchoolAdmin, getToken } from "@/lib/api";
 import { apiFetch } from "@/lib/api";
 import { useLanguage } from "@/lib/language-context";
-import { formatSchoolName, formatClassName, formatTeacherName, localizeGradeLabel } from "@/lib/locale-helper";
+import { formatSchoolName, formatClassName, formatTeacherName, formatTeacherNames, localizeGradeLabel } from "@/lib/locale-helper";
 
 interface OverviewStats {
   total_schools: number;
@@ -31,6 +31,7 @@ interface ClassProgress {
   class_name: string;
   grade_label: string;
   teacher_name: string;
+  teacher_names?: string[];
   total_children: number;
   reported_children: number;
   pending_children: number;
@@ -222,6 +223,12 @@ export default function SchoolAdminOverviewPage() {
                   <div className="divide-y divide-[#E5E8EB] max-h-[360px] overflow-y-auto">
                     {classesProgress.map((c) => {
                       const tone = toneFromRate(c.completion_rate);
+                      const teacherList = c.teacher_names?.length
+                        ? c.teacher_names
+                        : c.teacher_name
+                        ? c.teacher_name.split(",").map((s) => s.trim()).filter(Boolean)
+                        : [];
+                      const teacherDisplay = formatTeacherNames(teacherList, lang);
                       return (
                         <div key={c.class_id} className="py-3 px-1">
                           <div className="flex items-center justify-between gap-3">
@@ -230,7 +237,8 @@ export default function SchoolAdminOverviewPage() {
                                 {formatClassName(c.class_name, lang)}
                               </div>
                               <div className="text-xs text-[#65727D]">
-                                {lang === "en" ? "Teacher: " : "GV: "}{c.teacher_name ? formatTeacherName(c.teacher_name, lang) : "—"} · {localizeGradeLabel(c.grade_label, lang)}
+                                {lang === "en" ? (teacherList.length > 1 ? "Teachers: " : "Teacher: ") : "GV: "}
+                                {teacherDisplay} · {localizeGradeLabel(c.grade_label, lang)}
                               </div>
                             </div>
                             <div className="text-right">

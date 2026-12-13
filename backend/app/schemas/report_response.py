@@ -127,3 +127,24 @@ class ReportResponseUnsendResponse(BaseModel):
 
     response: ReportResponseOut = Field(..., description="Phản hồi sau khi gỡ")
     message: str = Field(..., description="Thông báo kết quả")
+
+
+class UnreadChatItemOut(BaseModel):
+    """Tóm tắt một tin nhắn chat chưa đọc phục vụ thông báo kiểu Messenger."""
+
+    response_id: uuid.UUID
+    report_id: uuid.UUID
+    child_id: uuid.UUID | None = None
+    class_id: uuid.UUID | None = None
+    child_name: str
+    sender_name: str
+    preview: str
+    message_type: str = "text"
+    created_at: datetime | None = None
+
+
+class UnreadChatSummaryResponse(BaseModel):
+    """Tổng hợp tin nhắn chưa đọc cho phụ huynh hoặc giáo viên."""
+
+    total_unread: int = 0
+    latest: list[UnreadChatItemOut] = Field(default_factory=list)

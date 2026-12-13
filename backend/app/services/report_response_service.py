@@ -68,6 +68,25 @@ def _author_name(response: ReportResponse) -> str:
     return author.username
 
 
+def format_chat_preview(response: ReportResponse, *, max_length: int = 100) -> tuple[str, str]:
+    """Trả về ``(message_type, preview)`` kiểu Messenger cho tin nhắn phản hồi."""
+    text = (response.content or "").strip()
+    if getattr(response, "audio_url", None):
+        duration = getattr(response, "audio_duration", None)
+        preview = f"🎤 Tin nhắn thoại ({duration}s)" if duration else "🎤 Tin nhắn thoại"
+        return "audio", preview
+    if getattr(response, "image_url", None):
+        if text:
+            short = f"{text[: max_length - 3]}..." if len(text) > max_length else text
+            return "image", f"📷 {short}"
+        return "image", "📷 Đã gửi một hình ảnh"
+    if not text:
+        return "text", "Đã gửi tin nhắn mới"
+    if len(text) > max_length:
+        return "text", f"{text[: max_length - 3]}..."
+    return "text", text
+
+
 def _author_avatar(response: ReportResponse) -> str | None:
     """Ảnh đại diện của người viết phản hồi (nếu có)."""
     author = response.author

@@ -28,7 +28,10 @@ class ClassProgressStat(BaseModel):
     class_id: uuid.UUID = Field(..., description="ID của lớp học")
     class_name: str = Field(..., description="Tên lớp học")
     grade_label: str | None = Field(None, description="Khối lớp")
-    teacher_name: str | None = Field(None, description="Tên giáo viên chủ nhiệm")
+    teacher_name: str | None = Field(None, description="Tên các giáo viên phụ trách lớp")
+    teacher_names: list[str] = Field(
+        default_factory=list, description="Danh sách tên giáo viên phụ trách lớp"
+    )
     total_children: int = Field(..., description="Tổng số học sinh trong lớp")
     reported_children: int = Field(..., description="Số học sinh đã có báo cáo gửi/đã đọc")
     pending_children: int = Field(..., description="Số học sinh chưa có báo cáo hoặc còn nháp")
@@ -100,6 +103,9 @@ class AdminDailyReportItem(BaseModel):
     class_id: str | None = None
     class_name: str = ""
     teacher_name: str | None = None
+    class_teacher_names: list[str] = Field(
+        default_factory=list, description="Danh sách giáo viên phụ trách lớp"
+    )
     report_id: str | None = None
     report_date: str
     status: str = Field(..., description="sent | read | draft | missing")

@@ -81,7 +81,7 @@ class GardenVoiceClassHeader extends StatelessWidget {
                       if (subtitle.trim().isNotEmpty)
                         Text(
                           subtitle.trim(),
-                          maxLines: 1,
+                          maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             fontSize: 14,

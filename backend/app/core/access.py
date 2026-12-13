@@ -13,7 +13,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.models.child import Child, ParentChild
-from app.models.user import User
+from app.models.user import Teacher, TeacherStatus, User
 
 
 def role_of(user: User) -> str:
@@ -51,6 +51,142 @@ def teacher_owns_class(
     if db is not None and teacher_id is not None:
         return teacher_id_owns_class(db, teacher_id, class_id)
     return False
+
+
+def _is_valid_teacher(teacher: object, *, include_inactive: bool = False) -> bool:
+    if teacher is None:
+        return False
+    if getattr(teacher, "teacher_id", None) is None:
+        return False
+    if not isinstance(getattr(teacher, "full_name", None), str):
+        return False
+    if not include_inactive and getattr(teacher, "status", None) == TeacherStatus.INACTIVE:
+        return False
+    return True
+
+
+def _teacher_sort_key(teacher: Teacher) -> tuple[str, str]:
+    return ((teacher.full_name or "").strip().lower(), str(teacher.teacher_id))
+
+
+def get_class_teachers(
+    db: Session,
+    class_id: uuid.UUID,
+    *,
+    include_inactive: bool = False,
+) -> list[Teacher]:
+    """Lấy toàn bộ giáo viên phụ trách lớp (hợp Teacher.class_id và bảng M2M teacher_class)."""
+    conditions = [Teacher.class_id == class_id]
+    if not include_inactive:
+        conditions.append(Teacher.status != TeacherStatus.INACTIVE)
+    direct_teachers = db.query(Teacher).filter(*conditions).all() or []
+
+    by_id: dict[uuid.UUID, Teacher] = {}
+    for t in direct_teachers:
+        if _is_valid_teacher(t, include_inactive=include_inactive):
+            by_id[t.teacher_id] = t
+
+    try:
+        rows = db.execute(
+            text("SELECT teacher_id FROM teacher_class WHERE class_id = :cid"),
+            {"cid": class_id},
+        ).fetchall()
+        extra_ids = [
+            row[0]
+            for row in (rows or [])
+            if isinstance(row, (tuple, Row)) and row[0] is not None and row[0] not in by_id
+        ]
+        if extra_ids:
+            extra_conditions = [Teacher.teacher_id.in_(extra_ids)]
+            if not include_inactive:
+                extra_conditions.append(Teacher.status != TeacherStatus.INACTIVE)
+            for t in db.query(Teacher).filter(*extra_conditions).all() or []:
+                if _is_valid_teacher(t, include_inactive=include_inactive):
+                    by_id[t.teacher_id] = t
+    except Exception:
+        pass
+
+    return sorted(by_id.values(), key=_teacher_sort_key)
+
+
+def get_teachers_by_class_map(
+    db: Session,
+    class_ids: list[uuid.UUID] | None = None,
+    *,
+    include_inactive: bool = False,
+) -> dict[uuid.UUID, list[Teacher]]:
+    """Batch load giáo viên theo từng lớp (hợp Teacher.class_id và teacher_class)."""
+    if class_ids is not None and len(class_ids) == 0:
+        return {}
+
+    target_set = set(class_ids) if class_ids is not None else None
+
+    conditions = [
+        Teacher.class_id.in_(list(target_set))
+        if target_set is not None
+        else Teacher.class_id.isnot(None)
+    ]
+    if not include_inactive:
+        conditions.append(Teacher.status != TeacherStatus.INACTIVE)
+
+    teacher_by_id: dict[uuid.UUID, Teacher] = {}
+    grouped: dict[uuid.UUID, dict[uuid.UUID, Teacher]] = {}
+
+    for t in db.query(Teacher).filter(*conditions).all() or []:
+        if not _is_valid_teacher(t, include_inactive=include_inactive):
+            continue
+        teacher_by_id[t.teacher_id] = t
+        cid = getattr(t, "class_id", None)
+        if cid is not None and (target_set is None or cid in target_set):
+            grouped.setdefault(cid, {})[t.teacher_id] = t
+
+    try:
+        tc_rows = db.execute(
+            text("SELECT teacher_id, class_id FROM teacher_class")
+        ).fetchall()
+        pairs: list[tuple[uuid.UUID, uuid.UUID]] = []
+        missing_ids: list[uuid.UUID] = []
+        for row in tc_rows or []:
+            if not isinstance(row, (tuple, Row)) or len(row) < 2:
+                continue
+            tid, cid = row[0], row[1]
+            if tid is None or cid is None:
+                continue
+            if target_set is not None and cid not in target_set:
+                continue
+            pairs.append((tid, cid))
+            if tid not in teacher_by_id and tid not in missing_ids:
+                missing_ids.append(tid)
+
+        if missing_ids:
+            extra_conditions = [Teacher.teacher_id.in_(missing_ids)]
+            if not include_inactive:
+                extra_conditions.append(Teacher.status != TeacherStatus.INACTIVE)
+            for t in db.query(Teacher).filter(*extra_conditions).all() or []:
+                if _is_valid_teacher(t, include_inactive=include_inactive):
+                    teacher_by_id[t.teacher_id] = t
+
+        for tid, cid in pairs:
+            t = teacher_by_id.get(tid)
+            if t is not None and _is_valid_teacher(t, include_inactive=include_inactive):
+                grouped.setdefault(cid, {})[tid] = t
+    except Exception:
+        pass
+
+    return {
+        cid: sorted(t_map.values(), key=_teacher_sort_key)
+        for cid, t_map in grouped.items()
+    }
+
+
+def format_class_teacher_names(teachers: list[Teacher]) -> tuple[list[str], str]:
+    """Trả về (danh sách tên, chuỗi ghép ', ') cho các giáo viên của lớp."""
+    names = [
+        t.full_name.strip()
+        for t in teachers
+        if isinstance(getattr(t, "full_name", None), str) and t.full_name.strip()
+    ]
+    return names, ", ".join(names)
 
 
 def parent_has_child_in_class(

@@ -32,7 +32,7 @@ import {
 } from "@/components/ui-school";
 import { clearToken, getErrorMessage, getErrorStatus, getStoredSchoolAdmin, getToken, refreshAccessToken } from "@/lib/api";
 import { useLanguage } from "@/lib/language-context";
-import { formatClassName, localizeGender } from "@/lib/locale-helper";
+import { formatClassName, formatTeacherName, localizeGender } from "@/lib/locale-helper";
 import {
   ExcelSheetData,
   exportMultiSheetToExcel,
@@ -57,6 +57,51 @@ import {
   getTeachers,
   updateChild,
 } from "@/lib/admin-api";
+
+const MIN_CHILD_AGE_YEARS = 2;
+const MAX_CHILD_AGE_YEARS = 6;
+
+function subtractYearsIso(refIso: string, years: number): string {
+  const [yStr, mStr, dStr] = refIso.split("-");
+  const y = Number(yStr) - years;
+  const m = Number(mStr);
+  const d = Number(dStr);
+  const candidate = new Date(y, m - 1, d);
+  if (candidate.getMonth() !== m - 1) {
+    return `${y}-02-28`;
+  }
+  return `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+}
+
+function getChildDobBounds(): { minIso: string; maxIso: string; todayIso: string } {
+  const todayIso = todayIsoStr();
+  return {
+    todayIso,
+    minIso: subtractYearsIso(todayIso, MAX_CHILD_AGE_YEARS),
+    maxIso: subtractYearsIso(todayIso, MIN_CHILD_AGE_YEARS),
+  };
+}
+
+function validateChildDobIso(iso: string | null | undefined, lang: string): string | null {
+  const clean = (iso || "").trim();
+  if (!clean) {
+    return lang === "en"
+      ? "Date of birth is required (student age must be 2–6 years)."
+      : "Vui lòng nhập ngày sinh (độ tuổi bắt buộc từ 2 đến 6 tuổi).";
+  }
+  const { minIso, maxIso, todayIso } = getChildDobBounds();
+  if (clean > todayIso) {
+    return lang === "en"
+      ? `Date of birth cannot be in the future (max ${formatDateToDmy(todayIso)}).`
+      : `Ngày sinh không thể là ngày trong tương lai (tối đa ${formatDateToDmy(todayIso)}).`;
+  }
+  if (clean < minIso || clean > maxIso) {
+    return lang === "en"
+      ? `Student age must be between 2 and 6 years old (${formatDateToDmy(minIso)} – ${formatDateToDmy(maxIso)}).`
+      : `Độ tuổi học sinh bắt buộc từ 2 đến 6 tuổi (${formatDateToDmy(minIso)} – ${formatDateToDmy(maxIso)}).`;
+  }
+  return null;
+}
 
 interface FormState {
   full_name: string;
@@ -478,9 +523,10 @@ export default function SchoolAdminStudentsPage() {
     if (!selectedClassId) return [];
     return teachers.filter(
       (teacher) =>
-        teacher.class_id === selectedClassId ||
-        (teacher.class_ids && teacher.class_ids.includes(selectedClassId)) ||
-        (teacher.classes && teacher.classes.some((cl) => cl.id === selectedClassId)),
+        teacher.status !== "inactive" &&
+        (teacher.class_id === selectedClassId ||
+          (teacher.class_ids && teacher.class_ids.includes(selectedClassId)) ||
+          (teacher.classes && teacher.classes.some((cl) => cl.id === selectedClassId))),
     );
   }, [teachers, selectedClassId]);
 
@@ -679,23 +725,26 @@ export default function SchoolAdminStudentsPage() {
       }
 
       let isoDob: string | null = null;
-      if (dob) {
-        isoDob = parseDateToIso(dob);
-        if (!isoDob) {
-          failed++;
-          errors.push(
-            `Dòng ${i + 1} (${fullName}): Ngày sinh ("${dob}") không đúng định dạng DD/MM/YYYY.`,
-          );
-          continue;
-        }
-        const today = new Date().toISOString().split("T")[0];
-        if (isoDob > today) {
-          failed++;
-          errors.push(
-            `Dòng ${i + 1} (${fullName}): Ngày sinh (${dob}) không thể là ngày trong tương lai.`,
-          );
-          continue;
-        }
+      if (!dob) {
+        failed++;
+        errors.push(
+          `Dòng ${i + 1} (${fullName}): Thiếu ngày sinh (độ tuổi bắt buộc từ 2 đến 6 tuổi).`,
+        );
+        continue;
+      }
+      isoDob = parseDateToIso(dob);
+      if (!isoDob) {
+        failed++;
+        errors.push(
+          `Dòng ${i + 1} (${fullName}): Ngày sinh ("${dob}") không đúng định dạng DD/MM/YYYY.`,
+        );
+        continue;
+      }
+      const dobErr = validateChildDobIso(isoDob, lang);
+      if (dobErr) {
+        failed++;
+        errors.push(`Dòng ${i + 1} (${fullName}): ${dobErr}`);
+        continue;
       }
 
       let matchedClassId: string | null = null;
@@ -1007,6 +1056,11 @@ export default function SchoolAdminStudentsPage() {
         setToast({ msg: "Họ tên học sinh không được để trống", tone: "bad" });
         return;
       }
+      const dobErr = validateChildDobIso(edit.date_of_birth, lang);
+      if (dobErr) {
+        setToast({ msg: `${edit.full_name.trim()}: ${dobErr}`, tone: "bad" });
+        return;
+      }
     }
 
     setSavingTable(true);
@@ -1076,15 +1130,10 @@ export default function SchoolAdminStudentsPage() {
       setToast({ msg: "Vui lòng nhập họ tên học sinh", tone: "bad" });
       return;
     }
-    if (form.date_of_birth) {
-      const today = todayIsoStr();
-      if (form.date_of_birth > today) {
-        setToast({
-          msg: `Ngày sinh không thể là ngày trong tương lai (tối đa ${formatDateToDmy(today)})`,
-          tone: "bad",
-        });
-        return;
-      }
+    const dobErr = validateChildDobIso(form.date_of_birth, lang);
+    if (dobErr) {
+      setToast({ msg: dobErr, tone: "bad" });
+      return;
     }
     if (form.allergy_status === "present" && !form.medical_allergies.trim()) {
       setToast({ msg: "Vui lòng nhập mô tả dị ứng của bé", tone: "bad" });
@@ -1450,7 +1499,13 @@ export default function SchoolAdminStudentsPage() {
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <span className="font-semibold text-[#16665a] flex items-center gap-1">
               <span>👩‍🏫</span>
-              <span>{lang === "en" ? "Class Teacher:" : "Giáo viên quản lý:"}</span>
+              <span>
+                {lang === "en"
+                  ? classTeachers.length > 1
+                    ? "Class Teachers:"
+                    : "Class Teacher:"
+                  : "Giáo viên quản lý:"}
+              </span>
             </span>
             {classTeachers.length > 0 ? (
               <div className="flex flex-wrap items-center gap-1.5">
@@ -1460,7 +1515,7 @@ export default function SchoolAdminStudentsPage() {
                     className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white border border-[#CFE8E2] text-ink font-semibold"
                     title={teacher.email || teacher.phone || teacher.full_name}
                   >
-                    <span>{teacher.full_name}</span>
+                    <span>{formatTeacherName(teacher.full_name, lang)}</span>
                     {teacher.phone && (
                       <span className="text-[11px] font-normal text-ink-soft">
                         ({teacher.phone})
@@ -1952,6 +2007,8 @@ export default function SchoolAdminStudentsPage() {
                             <div className="flex flex-col gap-0.5">
                               <input
                                 type="date"
+                                min={getChildDobBounds().minIso}
+                                max={getChildDobBounds().maxIso}
                                 className={`w-full bg-white border rounded px-2 py-0.5 text-xs text-slate-700 transition-colors focus:border-[#4B6F8C] focus:ring-1 focus:ring-[#4B6F8C]/30 focus:outline-none ${
                                   isCellDirty(c, "date_of_birth")
                                     ? "bg-amber-50 border-amber-400 text-amber-950 font-medium"
@@ -1959,7 +2016,7 @@ export default function SchoolAdminStudentsPage() {
                                 }`}
                                 value={rowData.date_of_birth}
                                 onChange={(e) => updateCell(c, "date_of_birth", e.target.value)}
-                                title={lang === "en" ? "Date of birth (DD/MM/YYYY)" : "Ngày sinh (DD/MM/YYYY)"}
+                                title={lang === "en" ? "Date of birth (2–6 years)" : "Ngày sinh (2–6 tuổi)"}
                               />
                               <select
                                 className={`w-full bg-white border rounded px-2 py-0.5 text-xs text-slate-700 transition-colors focus:border-[#4B6F8C] focus:ring-1 focus:ring-[#4B6F8C]/30 focus:outline-none ${
@@ -2122,21 +2179,32 @@ export default function SchoolAdminStudentsPage() {
               : `Lớp đã đầy sĩ số (${selectedClassCount}/${selectedClassCapacity}). Hệ thống sẽ chặn khi lưu — vui lòng chọn lớp khác hoặc tăng sĩ số ở trang Quản lý lớp.`}
           </div>
         )}
-        <FormField
-          label={lang === "en" ? "Date of Birth" : "Ngày sinh"}
-          hint={
-            form.date_of_birth
-              ? (lang === "en" ? `Selected: ${formatDateToDmy(form.date_of_birth)}` : `Đã chọn: ${formatDateToDmy(form.date_of_birth)}`)
-              : (lang === "en" ? "Format: dd/mm/yyyy" : "Nhập theo định dạng dd/mm/yyyy")
-          }
-        >
-          <DateInput
-            value={form.date_of_birth}
-            max={todayIsoStr()}
-            onChange={(val) => setForm({ ...form, date_of_birth: val })}
-            onInvalid={(msg) => setToast({ msg, tone: "bad" })}
-          />
-        </FormField>
+        {(() => {
+          const { minIso, maxIso } = getChildDobBounds();
+          return (
+            <FormField
+              label={lang === "en" ? "Date of Birth" : "Ngày sinh"}
+              required
+              hint={
+                form.date_of_birth
+                  ? (lang === "en"
+                      ? `Selected: ${formatDateToDmy(form.date_of_birth)} · Age 2–6`
+                      : `Đã chọn: ${formatDateToDmy(form.date_of_birth)} · Từ 2–6 tuổi`)
+                  : (lang === "en"
+                      ? `Required · 2–6 years (${formatDateToDmy(minIso)} – ${formatDateToDmy(maxIso)})`
+                      : `Bắt buộc · Độ tuổi 2–6 (${formatDateToDmy(minIso)} – ${formatDateToDmy(maxIso)})`)
+              }
+            >
+              <DateInput
+                value={form.date_of_birth}
+                min={minIso}
+                max={maxIso}
+                onChange={(val) => setForm({ ...form, date_of_birth: val })}
+                onInvalid={(msg) => setToast({ msg, tone: "bad" })}
+              />
+            </FormField>
+          );
+        })()}
         <FormField label={lang === "en" ? "Gender" : "Giới tính"}>
           <div className="flex gap-2">
             {[
@@ -2535,7 +2603,7 @@ export default function SchoolAdminStudentsPage() {
           "Nguyễn Bảo An",
           "Bống",
           classes[0]?.name || "Mầm A",
-          "15/05/2021",
+          formatDateToDmy(subtractYearsIso(todayIsoStr(), 4)),
           lang === "en" ? "Female" : "Nữ",
           "0912345678",
           lang === "en" ? "Seafood allergy" : "Dị ứng hải sản",

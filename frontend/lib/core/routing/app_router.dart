@@ -13,7 +13,7 @@ import 'package:adark_frontend/features/kindergarten_dashboard/screens/teacher/t
 import 'package:adark_frontend/features/kindergarten_dashboard/theme.dart';
 import 'package:adark_frontend/features/kindergarten_dashboard/ui_types.dart';
 
-final GlobalKey<NavigatorState> _rootNavigatorKey =
+final GlobalKey<NavigatorState> rootNavigatorKey =
     GlobalKey<NavigatorState>(debugLabel: 'root');
 
 /// Màn hình mở đầu khi app khởi động (AC1): máy còn phiên thì vào thẳng đúng
@@ -48,7 +48,7 @@ String? guardRedirectFor(String path, AppSession? session) {
 }
 
 final GoRouter appRouter = GoRouter(
-  navigatorKey: _rootNavigatorKey,
+  navigatorKey: rootNavigatorKey,
   redirect: (context, state) => guardRedirectFor(
     state.uri.path,
     SessionManagementService.instance.currentSession,
@@ -76,6 +76,9 @@ final GoRouter appRouter = GoRouter(
                 classId: state.uri.queryParameters['classId'] ?? '',
                 initialAttendanceDate:
                     state.uri.queryParameters['attendanceDate'],
+                initialReportId: state.uri.queryParameters['reportId'],
+                initialChildId: state.uri.queryParameters['childId'],
+                initialOpenChat: state.uri.queryParameters['openChat'] == 'true',
                 notificationId: state.uri.queryParameters['notification'],
               ),
             )),
@@ -97,6 +100,7 @@ final GoRouter appRouter = GoRouter(
           onLogout: _goLogin,
           initialOpenReport: state.uri.queryParameters['report'] == 'today',
           initialOpenRequests: state.uri.queryParameters['requests'] == 'true',
+          initialOpenChat: state.uri.queryParameters['openChat'] == 'true',
           initialReportId: state.uri.queryParameters['reportId'],
           childId: state.uri.queryParameters['childId'],
           initialAttendanceDate: state.uri.queryParameters['attendanceDate'],

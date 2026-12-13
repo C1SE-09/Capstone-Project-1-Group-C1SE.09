@@ -60,14 +60,50 @@ class LocaleController extends ValueNotifier<Locale> {
   /// Truy cập AppLocalizations bất kỳ đâu mà không cần BuildContext (cho Repositories, Utils, v.v.)
   AppLocalizations get currentL10n => lookupAppLocalizations(value);
 
+  static String _formatSingleTeacherName(String rawName, {required bool isEn}) {
+    final trimmed = rawName.trim();
+    if (trimmed.isEmpty) return '';
+    final clean = trimmed.replaceFirst(RegExp(r'^(Cô|Thầy|cô|thầy|Teacher)\s+', caseSensitive: false), '');
+    if (clean.isEmpty) return isEn ? 'Teacher' : 'Giáo viên';
+    return isEn ? 'Teacher $clean' : 'Cô $clean';
+  }
+
   /// Định dạng tên giáo viên song ngữ (tự động gắn danh xưng tĩnh 'Cô' / 'Teacher').
+  /// Hỗ trợ chuỗi nhiều tên ngăn cách bởi dấu phẩy.
   static String formatTeacherName(String rawName, {bool? isEn}) {
     final effectiveIsEn = isEn ?? instance.isEnglish;
     final trimmed = rawName.trim();
     if (trimmed.isEmpty) return effectiveIsEn ? 'Teacher' : 'Giáo viên';
-    final clean = trimmed.replaceFirst(RegExp(r'^(Cô|Thầy|cô|thầy|Teacher)\s+', caseSensitive: false), '');
-    if (clean.isEmpty) return effectiveIsEn ? 'Teacher' : 'Giáo viên';
-    return effectiveIsEn ? 'Teacher $clean' : 'Cô $clean';
+    if (!trimmed.contains(',')) {
+      final formatted = _formatSingleTeacherName(trimmed, isEn: effectiveIsEn);
+      return formatted.isEmpty ? (effectiveIsEn ? 'Teacher' : 'Giáo viên') : formatted;
+    }
+    final list = formatTeacherNameList([trimmed], isEn: effectiveIsEn);
+    if (list.isEmpty) return effectiveIsEn ? 'Teacher' : 'Giáo viên';
+    return list.join(', ');
+  }
+
+  /// Trả về danh sách tên giáo viên đã định dạng (tách theo dấu phẩy, khử trùng lặp).
+  static List<String> formatTeacherNameList(Iterable<String> rawNames, {bool? isEn}) {
+    final effectiveIsEn = isEn ?? instance.isEnglish;
+    final seen = <String>{};
+    final result = <String>[];
+    for (final raw in rawNames) {
+      for (final part in raw.split(',')) {
+        final formatted = _formatSingleTeacherName(part, isEn: effectiveIsEn);
+        if (formatted.isEmpty) continue;
+        final key = formatted.toLowerCase();
+        if (seen.add(key)) {
+          result.add(formatted);
+        }
+      }
+    }
+    return result;
+  }
+
+  /// Định dạng danh sách tên giáo viên thành chuỗi nối bởi ', '.
+  static String formatTeacherNames(Iterable<String> rawNames, {bool? isEn}) {
+    return formatTeacherNameList(rawNames, isEn: isEn).join(', ');
   }
 
   /// Định dạng tên trường học song ngữ (tự động gắn danh xưng tĩnh 'Trường Mầm Non' / 'Kindergarten').

@@ -6,6 +6,62 @@ import 'package:adark_frontend/core/errors/app_exception.dart';
 import 'package:adark_frontend/core/network/api_client.dart';
 import 'package:adark_frontend/domain/entities/report/report_response.dart';
 
+class UnreadChatItem {
+  const UnreadChatItem({
+    required this.responseId,
+    required this.reportId,
+    required this.childId,
+    required this.classId,
+    required this.childName,
+    required this.senderName,
+    required this.preview,
+    required this.messageType,
+  });
+
+  factory UnreadChatItem.fromJson(Map<String, dynamic> json) {
+    return UnreadChatItem(
+      responseId: (json['response_id'] ?? '').toString(),
+      reportId: (json['report_id'] ?? '').toString(),
+      childId: (json['child_id'] ?? '').toString(),
+      classId: (json['class_id'] ?? '').toString(),
+      childName: (json['child_name'] ?? '').toString(),
+      senderName: (json['sender_name'] ?? '').toString(),
+      preview: (json['preview'] ?? '').toString(),
+      messageType: (json['message_type'] ?? 'text').toString(),
+    );
+  }
+
+  final String responseId;
+  final String reportId;
+  final String childId;
+  final String classId;
+  final String childName;
+  final String senderName;
+  final String preview;
+  final String messageType;
+}
+
+class UnreadChatSummary {
+  const UnreadChatSummary({
+    required this.totalUnread,
+    required this.latest,
+  });
+
+  factory UnreadChatSummary.fromJson(Map<String, dynamic> json) {
+    final rawList = json['latest'] as List<dynamic>? ?? const [];
+    return UnreadChatSummary(
+      totalUnread: (json['total_unread'] as num?)?.toInt() ?? 0,
+      latest: rawList
+          .whereType<Map>()
+          .map((e) => UnreadChatItem.fromJson(Map<String, dynamic>.from(e)))
+          .toList(),
+    );
+  }
+
+  final int totalUnread;
+  final List<UnreadChatItem> latest;
+}
+
 class ReportResponseException implements AppException {
   const ReportResponseException(this.message, {this.statusCode});
   @override
@@ -214,6 +270,21 @@ class HttpReportResponseRepository {
         _audioCache[result.audioUrl!] = audioBytes;
       }
       return result;
+    } on DioException catch (e) {
+      throw ReportResponseException(
+        _formatDioError(e),
+        statusCode: e.response?.statusCode,
+      );
+    } catch (e) {
+      throw ReportResponseException(e.toString());
+    }
+  }
+
+  Future<UnreadChatSummary> getUnreadSummary() async {
+    try {
+      final response = await _dio.get('/api/report-responses/unread-summary');
+      final data = response.data as Map<String, dynamic>;
+      return UnreadChatSummary.fromJson(data);
     } on DioException catch (e) {
       throw ReportResponseException(
         _formatDioError(e),

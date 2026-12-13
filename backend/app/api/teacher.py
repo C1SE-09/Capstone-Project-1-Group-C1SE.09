@@ -1536,7 +1536,7 @@ def _assert_teacher_owns_class(
     description=(
         "Tạo draft DailyReport NGAY khi user bấm 'Duyệt' trên 1 item.\n\n"
         "3 loại item:\n"
-        "- **classwide**: Tạo N drafts (1 cho mỗi child trong lớp)\n"
+        "- **classwide**: Tạo drafts cho các bé đi học trong lớp (bỏ qua bé bị đánh vắng hôm nay)\n"
         "- **child**: Tạo/update 1 draft cho child cụ thể\n"
         "- **unmatched**: Không tạo draft (placeholder response)\n\n"
         "Content merge logic: child_override > class_wide_default.\n"
@@ -1611,6 +1611,13 @@ def approve_item(
                 )
             # Override class-wide content nếu user đã sửa
             final_class_wide = user_extraction if user_extraction else class_wide_extraction
+            # Nếu frontend gửi kèm nội dung hiện tại của từng bé (đã sửa tay,
+            # đã loại bé bị bỏ) thì dùng; không thì lấy từ extraction gốc.
+            final_child_overrides = (
+                payload.child_overrides
+                if payload.child_overrides is not None
+                else child_extractions
+            )
             # Pass child_overrides hiện có để merge khi tạo draft
             result = create_classwide_drafts(
                 db=db,
@@ -1618,13 +1625,22 @@ def approve_item(
                 voice_record_id=payload.voice_record_id,
                 teacher_id=teacher_id,
                 class_wide_extraction=final_class_wide,
-                child_overrides=child_extractions,
+                child_overrides=final_child_overrides,
+            )
+            skipped_count = result.get("skipped_absent_count", 0)
+            note = (
+                "Tất cả các bé trong lớp đều vắng mặt hôm nay nên không tạo báo cáo chung."
+                if result["count"] == 0 and skipped_count > 0
+                else None
             )
             return ApproveItemResponse(
                 kind="classwide",
                 draft_report_ids=result["draft_report_ids"],
                 count=result["count"],
                 child_id_to_report_id=result["child_id_to_report_id"],
+                skipped_absent_count=skipped_count,
+                skipped_absent_child_ids=result.get("skipped_absent_child_ids"),
+                note=note,
             )
 
         elif payload.kind == "child":
@@ -1644,7 +1660,11 @@ def approve_item(
                 child_id=payload.child_id,
                 voice_record_id=payload.voice_record_id,
                 teacher_id=teacher_id,
-                class_wide_extraction=class_wide_extraction,
+                class_wide_extraction=(
+                    payload.class_wide_extraction
+                    if payload.class_wide_extraction is not None
+                    else class_wide_extraction
+                ),
                 child_override=child_override,
             )
             return ApproveItemResponse(

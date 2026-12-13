@@ -14,6 +14,7 @@ import 'package:adark_frontend/domain/entities/report/daily_report.dart';
 import 'package:adark_frontend/domain/entities/report/report_status.dart';
 import 'package:adark_frontend/features/kindergarten_dashboard/screens/parent/overview/parent_screens.dart';
 import 'package:adark_frontend/features/kindergarten_dashboard/screens/parent/profile/parent_child_edit_screen.dart';
+import 'package:adark_frontend/features/kindergarten_dashboard/screens/parent/profile/parent_child_sheets.dart';
 import 'package:adark_frontend/features/kindergarten_dashboard/theme.dart';
 import 'package:adark_frontend/features/kindergarten_dashboard/widgets.dart';
 import 'package:flutter/material.dart';
@@ -741,6 +742,74 @@ void main() {
         find.byKey(const ValueKey('child-edit-scroll')), const Offset(0, -600));
     await tester.pumpAndSettle();
     expect(tester.widget<TextField>(nickname).controller!.text, 'Bảo');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('sheet thông tin bé và chọn bé hiển thị đủ cả 2 giáo viên lớp và nút gọi từng cô',
+      (tester) async {
+    const overview = ChildOverview(
+      child: Child(
+        childId: 'child-1',
+        classId: 'class-1',
+        fullName: 'Trần Gia Bảo',
+      ),
+      className: 'Mầm A',
+      teacherName: 'Nguyễn Thị Mai, Trần Ngọc An',
+      teacherNames: ['Nguyễn Thị Mai', 'Trần Ngọc An'],
+      teachers: [
+        ClassTeacherContact(
+          teacherId: 't1',
+          fullName: 'Nguyễn Thị Mai',
+          phone: '0987654321',
+        ),
+        ClassTeacherContact(
+          teacherId: 't2',
+          fullName: 'Trần Ngọc An',
+          phone: '0987000111',
+        ),
+      ],
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: kinderTheme(),
+        home: Scaffold(
+          body: GardenVoiceScope(
+            child: ParentChildInfoSheet(
+              overview: overview,
+              parentId: 'parent-1',
+              repository: _MockParentRepo(),
+              onChildUpdated: (_) {},
+              onHealthUpdated: (_) {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Cô Nguyễn Thị Mai\nCô Trần Ngọc An'), findsOneWidget);
+    expect(find.text('Gọi cho Cô Nguyễn Thị Mai'), findsOneWidget);
+    expect(find.text('Gọi cho Cô Trần Ngọc An'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: kinderTheme(),
+        home: Scaffold(
+          body: GardenVoiceScope(
+            child: ParentChildSelectionSheet(
+              children: const [overview],
+              currentChildId: 'child-1',
+              onSelectChild: (_) {},
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Cô Nguyễn Thị Mai, Cô Trần Ngọc An'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

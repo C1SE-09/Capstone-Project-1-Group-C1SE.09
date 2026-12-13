@@ -103,15 +103,15 @@ def env(monkeypatch):
 
     sent = []
 
-    def fake_send_push(*, token, title, body, data=None, channel_id=None):
-        sent.append({"token": token, "title": title, "body": body, "data": data})
+    def fake_send_push(*, token, title, body, data=None, channel_id=None, tag=None):
+        sent.append({"token": token, "title": title, "body": body, "data": data, "tag": tag})
         return "msg-id"
 
     monkeypatch.setattr(tasks, "send_push_notification", fake_send_push)
 
     state = SimpleNamespace(
         db=db, factory=factory, child=child, parent_user=parent_user,
-        teacher_user=teacher_user, report=report, sent=sent,
+        teacher_user=teacher_user, school=school, class_=class_, report=report, sent=sent,
     )
     yield state
     db.close()
@@ -141,10 +141,14 @@ def test_parent_response_notifies_teacher(env):
     assert result["sent"] == 1
     payload = env.sent[0]
     assert payload["token"] == "teacher-token"
+    assert payload["title"] == "Mẹ An · Bé Bé An"
+    assert payload["body"] == "Bé An sốt nhẹ"
+    assert payload["tag"] == f"chat_{env.report.daily_report_id}"
     assert payload["data"]["type"] == "report_response"
     assert payload["data"]["report_id"] == str(env.report.daily_report_id)
     assert payload["data"]["child_id"] == str(env.child.child_id)
-    assert "Mẹ An" in payload["body"]
+    assert payload["data"]["open_chat"] == "true"
+    assert payload["data"]["sender_name"] == "Mẹ An"
 
 
 def test_teacher_reply_notifies_parent(env):
@@ -153,8 +157,75 @@ def test_teacher_reply_notifies_parent(env):
     assert result["sent"] == 1
     payload = env.sent[0]
     assert payload["token"] == "parent-token"
+    assert payload["title"] == "Cô Mai · Bé Bé An"
+    assert payload["body"] == "Bé An sốt nhẹ"
+    assert payload["tag"] == f"chat_{env.report.daily_report_id}"
     assert payload["data"]["type"] == "report_response_reply"
-    assert "Cô Mai" in payload["body"]
+    assert payload["data"]["open_chat"] == "true"
+    assert payload["data"]["sender_name"] == "Cô Mai"
+
+
+def test_messenger_preview_formats_image_and_audio_and_notifies_two_teachers(env):
+    with env.factory() as db:
+        t2 = Teacher(
+            teacher_id=uuid.uuid4(),
+            full_name="Cô Lan",
+            school_id=env.school.school_id,
+            class_id=env.class_.class_id,
+            email="lan2@example.test",
+        )
+        db.add(t2)
+        db.flush()
+        u2 = User(
+            user_id=uuid.uuid4(),
+            username="teacher2",
+            password_hash="x",
+            role=UserRole.TEACHER,
+            teacher_id=t2.teacher_id,
+        )
+        db.add(u2)
+        db.flush()
+        db.add(
+            DeviceToken(
+                device_token_id=uuid.uuid4(),
+                user_id=u2.user_id,
+                token="teacher-2-token",
+                device_type="android",
+            )
+        )
+        img_resp = ReportResponse(
+            daily_report_id=env.report.daily_report_id,
+            child_id=env.child.child_id,
+            author_user_id=env.parent_user.user_id,
+            author_role="parent",
+            content="Hình bữa sáng của bé",
+            image_url="/api/report-responses/attachments/x/y",
+        )
+        audio_resp = ReportResponse(
+            daily_report_id=env.report.daily_report_id,
+            child_id=env.child.child_id,
+            author_user_id=env.parent_user.user_id,
+            author_role="parent",
+            content="Tin nhắn thoại",
+            audio_url="/api/report-responses/audio/x/z",
+            audio_duration=12,
+        )
+        db.add_all([img_resp, audio_resp])
+        db.commit()
+        img_id = str(img_resp.response_id)
+        audio_id = str(audio_resp.response_id)
+
+    res_img = tasks._deliver_response_to_teacher(env.db, img_id)
+    assert res_img["sent"] == 2
+    assert {item["token"] for item in env.sent} == {"teacher-token", "teacher-2-token"}
+    assert env.sent[0]["body"] == "📷 Hình bữa sáng của bé"
+    assert env.sent[0]["data"]["message_type"] == "image"
+
+    env.sent.clear()
+    res_audio = tasks._deliver_response_to_teacher(env.db, audio_id)
+    assert res_audio["sent"] == 2
+    assert env.sent[0]["body"] == "🎤 Tin nhắn thoại (12s)"
+    assert env.sent[0]["data"]["message_type"] == "audio"
 
 
 def test_invalid_response_id_is_handled(env):
@@ -186,7 +257,7 @@ def test_push_failure_does_not_break_other_tokens(env, monkeypatch):
     """1 token lỗi không được chặn token còn lại."""
     calls = []
 
-    def flaky_send(*, token, title, body, data=None, channel_id=None):
+    def flaky_send(*, token, title, body, data=None, channel_id=None, tag=None):
         calls.append(token)
         if token == "teacher-token":
             raise RuntimeError("FCM down")
@@ -204,7 +275,7 @@ def test_invalid_token_is_removed_from_db(env, monkeypatch):
     class UnregisteredError(Exception):
         pass
 
-    def fake_send(*, token, title, body, data=None, channel_id=None):
+    def fake_send(*, token, title, body, data=None, channel_id=None, tag=None):
         raise UnregisteredError("Requested entity was not found")
 
     monkeypatch.setattr(tasks, "send_push_notification", fake_send)

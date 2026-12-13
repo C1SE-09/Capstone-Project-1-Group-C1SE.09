@@ -11,7 +11,9 @@ Dùng cho flow Auto-detect (Task #57 extension):
   - "unmatched": không tạo draft (user phải gán cho child trước)
 
 Quy tắc merge content:
-  final_X = child_override.X ?? class_wide.X ?? None
+  - Mục trống ở bé → lấy của cả lớp bù vào.
+  - Cả lớp và bé đều có → cộng dồn nếu không mâu thuẫn; nếu mâu thuẫn thì
+    của bé (đứng sau) thắng và loại bỏ phần đối nghịch của cả lớp.
 
 Upsert logic:
   Dùng UniqueConstraint(child_id, report_date) để 1 bé chỉ có tối đa 1 draft / ngày.
@@ -19,18 +21,19 @@ Upsert logic:
 
 Quan trọng:
   - KHÔNG dùng ClassBroadcastReport (giữ tương thích nhưng không tạo mới)
-  - Class-wide content LUÔN là default template
-  - Child override REPLACE các field class-wide
+  - Class-wide content LUÔN là default template (đứng trước, không bao giờ đè bé)
+  - Child override cộng dồn khi bổ sung và REPLACE phần mâu thuẫn của class-wide
 """
 
 from __future__ import annotations
 
 import logging
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
-from app.models.child import Child
+from app.models.attendance import AttendanceRecord, AttendanceStatus
+from app.models.child import Child, ChildStatus
 from app.models.report import (
     ActivityCategory,
     ActivityEntry,
@@ -42,6 +45,7 @@ from app.models.user import Class_
 from sqlalchemy.orm import Session
 
 from app.config import get_today
+from app.services.conflict_resolution_service import merge_category_phrases
 
 logger = logging.getLogger(__name__)
 
@@ -70,10 +74,15 @@ def _merge_extraction(
     child_override: dict[str, str | None] | None,
 ) -> dict[str, str | None]:
     """
-    Merge class-wide default + child override.
+    Merge class-wide default + child override với xử lý mâu thuẫn.
 
     Logic:
-        final_X = child_override[X] ?? class_wide[X] ?? None
+        - Chỉ có 1 bên → lấy bên đó.
+        - Cả hai bên đều có → luôn đặt class_wide trước, child_override sau
+          rồi chạy merge_category_phrases:
+            + Không mâu thuẫn → cộng dồn (vd: "xếp hình" + "tô màu" -> "xếp hình, tô màu").
+            + Có mâu thuẫn → phần của bé thắng và đè phần đối nghịch của cả lớp
+              (class-wide không bao giờ đè lên bé).
 
     Args:
         class_wide: Content cho cả lớp (None nếu không có)
@@ -85,10 +94,19 @@ def _merge_extraction(
     class_wide = class_wide or {}
     child_override = child_override or {}
 
-    merged = {}
+    merged: dict[str, str | None] = {}
     for key, _, _ in FIELDS_MAPPING:
-        # Child override wins; fallback to class-wide
-        merged[key] = child_override.get(key) or class_wide.get(key)
+        cw_raw = class_wide.get(key)
+        ch_raw = child_override.get(key)
+        cw_val = str(cw_raw).strip() if cw_raw and str(cw_raw).strip() else None
+        ch_val = str(ch_raw).strip() if ch_raw and str(ch_raw).strip() else None
+
+        if cw_val and ch_val:
+            base_phrases = [p.strip() for p in cw_val.split(",") if p.strip()]
+            resolved = merge_category_phrases(base_phrases, ch_val, key)
+            merged[key] = ", ".join(resolved) if resolved else None
+        else:
+            merged[key] = ch_val or cw_val
     return merged
 
 
@@ -196,7 +214,11 @@ def create_classwide_drafts(
     report_date: datetime | None = None,
 ) -> dict[str, Any]:
     """
-    Tạo drafts cho TẤT CẢ children trong class.
+    Tạo drafts cho các bé đang theo học và KHÔNG bị đánh vắng hôm nay trong lớp.
+
+    Các bé có bản ghi ``AttendanceRecord`` trạng thái ``ABSENT`` hoặc
+    ``EXCUSED_ABSENT`` vào ``report_date`` (và bé không còn ``ENROLLED``)
+    sẽ bị bỏ qua, không tạo ``DailyReport`` chung.
 
     Args:
         db: SQLAlchemy session
@@ -206,13 +228,15 @@ def create_classwide_drafts(
         class_wide_extraction: Content mặc định cho cả lớp (None nếu không có)
         child_overrides: dict[child_id → override extraction]
                          Bé không có trong dict này → chỉ dùng class-wide default
-        report_date: Ngày của report (mặc định = hôm nay UTC)
+        report_date: Ngày của report (mặc định = hôm nay VN)
 
     Returns:
         {
             "draft_report_ids": [uuid, ...],
             "count": N,
-            "child_id_to_report_id": {child_id: report_id, ...}
+            "child_id_to_report_id": {child_id: report_id, ...},
+            "skipped_absent_count": M,
+            "skipped_absent_child_ids": [child_id, ...],
         }
 
     Raises:
@@ -223,8 +247,12 @@ def create_classwide_drafts(
     if not cls:
         raise ValueError(f"Class {class_id} not found")
 
-    # Get children trong lớp
-    children = db.query(Child).filter(Child.class_id == class_id).all()
+    # Get children đang theo học trong lớp
+    children = (
+        db.query(Child)
+        .filter(Child.class_id == class_id, Child.status == ChildStatus.ENROLLED)
+        .all()
+    )
     if not children:
         raise ValueError(f"Class {class_id} has no children")
 
@@ -238,14 +266,35 @@ def create_classwide_drafts(
         raise ValueError(f"VoiceRecord {voice_record_id} not found")
 
     report_date = report_date or _today_utc()
+    target_date: date = (
+        report_date.date() if isinstance(report_date, datetime) else report_date
+    )
     child_overrides = child_overrides or {}
+
+    # Loại bỏ các bé bị đánh vắng (không phép / có phép) trong ngày target_date
+    absent_rows = (
+        db.query(AttendanceRecord.child_id)
+        .filter(
+            AttendanceRecord.class_id == class_id,
+            AttendanceRecord.date == target_date,
+            AttendanceRecord.status.in_(
+                [AttendanceStatus.ABSENT, AttendanceStatus.EXCUSED_ABSENT]
+            ),
+        )
+        .all()
+    )
+    absent_child_ids = {row[0] for row in absent_rows}
+    eligible_children = [c for c in children if c.child_id not in absent_child_ids]
+    skipped_absent_child_ids = [
+        str(c.child_id) for c in children if c.child_id in absent_child_ids
+    ]
 
     draft_ids: list[uuid.UUID] = []
     child_id_to_report_id: dict[str, str] = {}
 
-    for child in children:
+    for child in eligible_children:
         child_id = str(child.child_id)
-        # Gán nội dung cả lớp cho toàn bộ các bé trong lớp theo mặc định.
+        # Gán nội dung cả lớp cho các bé đi học trong lớp theo mặc định.
         # Nếu giáo viên duyệt riêng từng bé sau đó, thẻ riêng sẽ override nội dung này.
 
         # Get or create draft
@@ -254,11 +303,23 @@ def create_classwide_drafts(
             child_id=child.child_id,
             teacher_id=teacher_id,
             voice_record_id=voice_record_id,
-            report_date=report_date,
+            report_date=target_date,
         )
 
         note_val = None
-        if class_wide_extraction:
+        child_override = child_overrides.get(child_id) or child_overrides.get(
+            child.full_name
+        )
+        # Ghép class-wide (đứng trước) + phần riêng của bé (đứng sau) để thứ tự
+        # duyệt nào cũng không làm mất nội dung riêng của bé.
+        merged = _merge_extraction(class_wide_extraction, child_override)
+        if child_override:
+            note_val = (
+                child_override.get("teacher_note")
+                or child_override.get("notes")
+                or child_override.get("note")
+            )
+        if not note_val and class_wide_extraction:
             note_val = (
                 class_wide_extraction.get("teacher_note")
                 or class_wide_extraction.get("notes")
@@ -266,23 +327,26 @@ def create_classwide_drafts(
             )
         report.summary_text = note_val.strip() if note_val else None
 
-        # Tạo ActivityEntry từ class-wide content
-        _populate_activities(db, report, class_wide_extraction or {})
+        # Tạo ActivityEntry từ nội dung đã merge
+        _populate_activities(db, report, merged)
 
         draft_ids.append(report.daily_report_id)
         child_id_to_report_id[child_id] = str(report.daily_report_id)
 
     db.commit()
     logger.info(
-        "[draft_report_service] create_classwide_drafts: class_id=%s count=%d",
+        "[draft_report_service] create_classwide_drafts: class_id=%s count=%d skipped_absent=%d",
         class_id,
         len(draft_ids),
+        len(skipped_absent_child_ids),
     )
 
     return {
         "draft_report_ids": draft_ids,
         "count": len(draft_ids),
         "child_id_to_report_id": child_id_to_report_id,
+        "skipped_absent_count": len(skipped_absent_child_ids),
+        "skipped_absent_child_ids": skipped_absent_child_ids,
     }
 
 

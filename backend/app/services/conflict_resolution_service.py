@@ -167,6 +167,35 @@ GENERIC_STOPWORDS = {
     "vào",
 }
 
+# Từ đệm thời gian / ngữ khí được bỏ qua khi so cực tính (KHÔNG bao gồm từ phủ định).
+# Mục đích: "ngủ trưa say" vẫn được nhận là "ngủ say", "ăn trưa ngon" là "ăn ngon".
+FILLER_WORDS = {
+    "trưa",
+    "sáng",
+    "chiều",
+    "tối",
+    "nay",
+    "hôm",
+    "buổi",
+    "giấc",
+    "lúc",
+    "đầu",
+    "cuối",
+    "ngày",
+    "rất",
+    "hơi",
+    "khá",
+    "quá",
+    "thì",
+    "lại",
+    "đã",
+    "vừa",
+    "cũng",
+    "vẫn",
+    "còn",
+    "được",
+}
+
 # Từ thừa/liên từ nối ở đầu hoặc cuối phrase do BIO tagger cắt dính
 LEAD_TRAIL_JUNK_PATTERNS = [
     r"^\s*(?:nhưng|rồi|lại|sau\s+đó|sau|thì|mà|và|còn)\s+",
@@ -189,18 +218,56 @@ def clean_phrase(phrase: str) -> str:
     return p
 
 
+def normalize_for_polarity(phrase: str) -> str:
+    """
+    Bỏ các từ đệm (thời gian, ngữ khí) để so cực tính linh hoạt hơn.
+    Ví dụ: "ngủ trưa say" -> "ngủ say", "ăn trưa ngon" -> "ăn ngon".
+    Không đụng tới từ phủ định ("không", "chưa"...).
+    """
+    words = [w for w in phrase.lower().split() if w not in FILLER_WORDS]
+    return " ".join(words)
+
+
+# Đảo cực khi có từ phủ định đứng NGAY TRƯỚC cụm được nhận diện
+# (VD: "không quấy khóc" -> "quấy khóc" là xấu nhưng bị phủ định -> tốt)
+# Lưu ý: chỉ xét phủ định nằm NGOÀI cụm (đứng trước), không đụng tới câu có sẵn
+# phủ định bên trong pattern như "ngủ không ngon".
+POLARITY_FLIP: dict[str, str] = {
+    "POS": "NEG",
+    "NEG": "POS",
+    "SELF": "ASSISTED",
+    "ASSISTED": "SELF",
+    "TOGETHER": "ALONE",
+    "ALONE": "TOGETHER",
+}
+
+
+def _has_negation_before(text: str, match_start: int) -> bool:
+    """Kiểm tra từ phủ định đứng ngay trước vị trí match trong text."""
+    before = text[:match_start].strip(" \t,.;:!?-–—")
+    if not before:
+        return False
+    last_word = before.split()[-1]
+    return last_word in NEG_PREFIXES or last_word in {"ko", "k", "hết"}
+
+
 def get_dimension_polarity(phrase: str, category: str) -> tuple[str | None, str | None]:
     """
     Xác định (khía_cạnh, cực_tính) của phrase trong category.
+    Nếu cụm được nhận diện bị một từ phủ định đứng trước, cực tính được đảo lại.
     Ví dụ: ("ăn ngon", "meals") -> ("eating_quality", "POS")
+           ("không quấy khóc", "sleeping") -> ("sleep_quality", "POS")
            ("ăn cháo", "meals") -> (None, None)  # Món ăn, additive
     """
-    p_lower = phrase.lower().strip()
+    p_lower = normalize_for_polarity(phrase).strip() or phrase.lower().strip()
     dims = CONFLICT_RULES.get(category, [])
     for dim_name, pol_dict in dims:
         for pol, patterns in pol_dict.items():
             for pat in patterns:
-                if re.search(pat, p_lower):
+                m = re.search(pat, p_lower)
+                if m:
+                    if _has_negation_before(p_lower, m.start()):
+                        return dim_name, POLARITY_FLIP.get(pol, pol)
                     return dim_name, pol
     return None, None
 

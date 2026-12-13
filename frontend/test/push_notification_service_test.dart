@@ -1,3 +1,4 @@
+import 'package:adark_frontend/core/notifications/chat_heads_up_banner.dart';
 import 'package:adark_frontend/core/notifications/push_notification_service.dart';
 import 'package:adark_frontend/core/routing/app_router.dart';
 import 'package:adark_frontend/core/services/session_management_service.dart';
@@ -8,6 +9,7 @@ import 'package:adark_frontend/features/kindergarten_dashboard/models.dart'
     as ui;
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -25,6 +27,7 @@ void main() {
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({});
     await SessionManagementService.instance.saveSession(_parentSession);
     appRouter.go('/parent');
   });
@@ -305,5 +308,85 @@ void main() {
     expect(flow.initialReportId, 'report-old');
     expect(find.text('Sheet thông báo cũ'), findsNothing);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('chat notification routes parent & teacher with openChat=true',
+      (tester) async {
+    await SessionManagementService.instance.clearSession();
+    push.handleNotificationTap(const RemoteMessage(data: {
+      'type': 'report_response_reply',
+      'report_id': 'rep-chat-1',
+      'child_id': 'child-1',
+    }));
+    await tester.pumpWidget(const MaterialApp(home: Scaffold()));
+    await tester.pump();
+    await SessionManagementService.instance.saveSession(_parentSession);
+    final parentLoc = Uri.parse(push.pendingLocationFor('parent')!);
+    expect(parentLoc.path, '/parent');
+    expect(parentLoc.queryParameters['reportId'], 'rep-chat-1');
+    expect(parentLoc.queryParameters['childId'], 'child-1');
+    expect(parentLoc.queryParameters['openChat'], 'true');
+    push.completePendingNotification(parentLoc.queryParameters['notification']);
+
+    await SessionManagementService.instance.clearSession();
+    push.handleNotificationTap(const RemoteMessage(data: {
+      'type': 'report_response',
+      'class_id': 'class-1',
+      'report_id': 'rep-chat-2',
+      'child_id': 'child-2',
+    }));
+    await tester.pump();
+    await SessionManagementService.instance.saveSession(const AppSession(
+      accessToken: 't-access',
+      refreshToken: 't-refresh',
+      sessionId: 'teacher-session',
+      role: 'teacher',
+    ));
+    final teacherLoc = Uri.parse(push.pendingLocationFor('teacher')!);
+    expect(teacherLoc.path, '/teacher');
+    expect(teacherLoc.queryParameters['classId'], 'class-1');
+    expect(teacherLoc.queryParameters['reportId'], 'rep-chat-2');
+    expect(teacherLoc.queryParameters['childId'], 'child-2');
+    expect(teacherLoc.queryParameters['openChat'], 'true');
+    push.completePendingNotification(teacherLoc.queryParameters['notification']);
+  });
+
+  testWidgets('ChatHeadsUpBanner hiển thị nội dung Messenger và xử lý chạm',
+      (tester) async {
+    var tapped = false;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () {
+                ChatHeadsUpBanner.show(
+                  Overlay.of(context),
+                  senderName: 'Mẹ An',
+                  childName: 'Trần Gia Bảo',
+                  preview: 'Cô ơi nhớ nhắc bé uống nước nhé',
+                  messageType: 'text',
+                  isForTeacher: true,
+                  onTap: () => tapped = true,
+                );
+              },
+              child: const Text('Hiện banner'),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Hiện banner'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Mẹ An'), findsOneWidget);
+    expect(find.text('Bé Trần Gia Bảo'), findsOneWidget);
+    expect(find.text('Cô ơi nhớ nhắc bé uống nước nhé'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('chat-heads-up-banner')));
+    await tester.pumpAndSettle();
+    expect(tapped, isTrue);
+    expect(find.byKey(const ValueKey('chat-heads-up-banner')), findsNothing);
   });
 }

@@ -21,6 +21,7 @@ Future<void> showParentReportSheet(
   required String teacherName,
   HttpDashboardRepository? repository,
   ValueChanged<DailyReport>? onReportRead,
+  bool initialOpenChat = false,
 }) {
   return showKSheet(
     context,
@@ -31,6 +32,7 @@ Future<void> showParentReportSheet(
         teacherName: teacherName,
         repository: repository,
         onReportRead: onReportRead,
+        initialOpenChat: initialOpenChat,
       ),
     ),
   );
@@ -43,6 +45,7 @@ class _ParentReportBody extends StatefulWidget {
     required this.teacherName,
     this.repository,
     this.onReportRead,
+    this.initialOpenChat = false,
   });
 
   final DailyReport? report;
@@ -50,6 +53,7 @@ class _ParentReportBody extends StatefulWidget {
   final String teacherName;
   final HttpDashboardRepository? repository;
   final ValueChanged<DailyReport>? onReportRead;
+  final bool initialOpenChat;
 
   @override
   State<_ParentReportBody> createState() => _ParentReportBodyState();
@@ -188,6 +192,7 @@ class _ParentReportBodyState extends State<_ParentReportBody> {
                 childName: widget.childName,
                 teacherName: widget.teacherName,
                 unreadCount: _currentReport?.unreadResponseCount ?? 0,
+                initialOpen: widget.initialOpenChat,
                 onDiscussionUpdated: () {
                   if (!mounted) return;
                   if (_currentReport != null &&

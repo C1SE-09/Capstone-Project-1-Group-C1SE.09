@@ -89,6 +89,9 @@ class _ReviewScreenState extends State<ReviewScreen> {
   /// True khi đang gọi send-batch.
   bool isSendingBatch = false;
 
+  /// Số bé vắng bị bỏ qua khi duyệt báo cáo cả lớp.
+  int classwideSkippedAbsentCount = 0;
+
   ExtractionData? currentExtraction;
   String? editedTranscript;
 
@@ -476,6 +479,50 @@ class _ReviewScreenState extends State<ReviewScreen> {
     }
   }
 
+  /// Gom nội dung HIỆN TẠI (đã sửa tay) của từng bé để gửi kèm khi duyệt cả lớp.
+  /// Chỉ gồm bé ĐÃ ĐƯỢC DUYỆT riêng → duyệt lớp không tự thêm phần riêng cho bé
+  /// chưa duyệt, và không "hồi sinh" nội dung của bé đã bị loại bỏ.
+  Map<String, Map<String, String?>> _currentChildOverrides() {
+    final result = <String, Map<String, String?>>{};
+    for (final item in items) {
+      if (item.kind == ObservationKind.classwide ||
+          item.kind == ObservationKind.unmatched) {
+        continue;
+      }
+      if (item.decision != ObservationDecision.approved) continue;
+      final childId = item.childId;
+      if (childId == null || childId.isEmpty) continue;
+      result[childId] = {
+        if (item.eating.isNotEmpty) 'meals': item.eating,
+        if (item.sleep.isNotEmpty) 'sleeping': item.sleep,
+        if (item.health.isNotEmpty) 'health': item.health,
+        if (item.activities.isNotEmpty) 'activities': item.activities,
+        if (item.mood.isNotEmpty) 'mood': item.mood,
+        if (item.note.isNotEmpty) 'teacher_note': item.note,
+      };
+    }
+    return result;
+  }
+
+  /// Nội dung HIỆN TẠI (đã sửa tay) của mục "Chung cả lớp", nếu có.
+  /// Dùng khi duyệt mục riêng của bé để merge với bản lớp mới nhất,
+  /// không phải bản gốc từ dữ liệu trích xuất.
+  Map<String, String?>? _currentClasswideExtraction() {
+    for (final item in items) {
+      if (item.kind != ObservationKind.classwide) continue;
+      final extraction = <String, String?>{
+        if (item.eating.isNotEmpty) 'meals': item.eating,
+        if (item.sleep.isNotEmpty) 'sleeping': item.sleep,
+        if (item.health.isNotEmpty) 'health': item.health,
+        if (item.activities.isNotEmpty) 'activities': item.activities,
+        if (item.mood.isNotEmpty) 'mood': item.mood,
+        if (item.note.isNotEmpty) 'teacher_note': item.note,
+      };
+      return extraction.isEmpty ? null : extraction;
+    }
+    return null;
+  }
+
   /// Approve 1 item (gọi POST /api/teacher/reports/approve-item).
   /// Item được approve sẽ được backend tạo draft NGAY và trả về list draft_report_ids.
   /// Lưu vào [approvedDraftIds] để gom lại gửi batch.
@@ -548,6 +595,12 @@ class _ReviewScreenState extends State<ReviewScreen> {
         childId: childId,
         classId: classId,
         extraction: extraction,
+        childOverrides: kind == 'classwide'
+            ? _currentChildOverrides()
+            : null,
+        classWideExtraction: kind == 'child'
+            ? _currentClasswideExtraction()
+            : null,
       );
 
       // Parse draft_report_ids từ response (List<dynamic> các UUID string)
@@ -571,8 +624,20 @@ class _ReviewScreenState extends State<ReviewScreen> {
         }
       }
 
+      final skippedAbsentCount =
+          (res['skipped_absent_count'] as num?)?.toInt() ?? 0;
+
       if (newDraftIds.isEmpty && kind == 'classwide') {
-        // Nếu API trả rỗng cho classwide, fallback manual để lấy draft ids
+        if (skippedAbsentCount > 0) {
+          if (mounted) {
+            _showError(
+              res['note']?.toString() ??
+                  'Tất cả các bé trong lớp đều vắng mặt hôm nay nên không tạo báo cáo chung.',
+            );
+          }
+          return;
+        }
+        // Nếu API trả rỗng cho classwide (mock/legacy), fallback manual để lấy draft ids
         await _approveItemManualFallback(item, teacherId);
         return;
       }
@@ -581,6 +646,9 @@ class _ReviewScreenState extends State<ReviewScreen> {
       setState(() {
         approvedDraftIds[item.id] = newDraftIds;
         item.decision = ObservationDecision.approved;
+        if (kind == 'classwide') {
+          classwideSkippedAbsentCount = skippedAbsentCount;
+        }
       });
 
       if (kind == 'classwide') {
@@ -671,6 +739,9 @@ class _ReviewScreenState extends State<ReviewScreen> {
     setState(() {
       item.decision = ObservationDecision.discarded;
       approvedDraftIds.remove(item.id);
+      if (item.kind == ObservationKind.classwide) {
+        classwideSkippedAbsentCount = 0;
+      }
     });
     if (draftIds.isNotEmpty) teacherRepository.deleteDraftReports(draftIds);
   }
@@ -682,6 +753,9 @@ class _ReviewScreenState extends State<ReviewScreen> {
     setState(() {
       item.decision = ObservationDecision.pending;
       approvedDraftIds.remove(item.id);
+      if (item.kind == ObservationKind.classwide) {
+        classwideSkippedAbsentCount = 0;
+      }
     });
     if (draftIds.isNotEmpty) teacherRepository.deleteDraftReports(draftIds);
   }
@@ -709,6 +783,9 @@ class _ReviewScreenState extends State<ReviewScreen> {
     setState(() {
       item.decision = ObservationDecision.pending;
       approvedDraftIds.remove(item.id);
+      if (item.kind == ObservationKind.classwide) {
+        classwideSkippedAbsentCount = 0;
+      }
     });
 
     // Kiểm tra xem mục "Chung cả lớp" có đang được duyệt hay không
@@ -809,6 +886,7 @@ class _ReviewScreenState extends State<ReviewScreen> {
         }
       }
       approvedDraftIds.clear();
+      classwideSkippedAbsentCount = 0;
     });
     if (allDraftIdsToDelete.isNotEmpty) {
       try {
@@ -847,10 +925,17 @@ class _ReviewScreenState extends State<ReviewScreen> {
     final approvedItemCount =
         items.where((i) => i.decision == ObservationDecision.approved).length;
 
+    final targetCount =
+        approvedDraftIds.values.expand((ids) => ids).toSet().length;
+
     final subtitle = hasApprovedClasswide
-        ? (isEn
-            ? 'Reports will be sent to parents of the entire $classLabel${roster.isNotEmpty ? ' (${roster.length} children)' : ''}.'
-            : 'Báo cáo sẽ được gửi tới phụ huynh cả $classLabel${roster.isNotEmpty ? ' (${roster.length} bé)' : ''}.')
+        ? (classwideSkippedAbsentCount > 0 && targetCount > 0
+            ? (isEn
+                ? 'Reports will be sent to $targetCount attending child(ren) in $classLabel ($classwideSkippedAbsentCount absent skipped).'
+                : 'Báo cáo sẽ được gửi tới phụ huynh của $targetCount bé đi học ở $classLabel (bỏ qua $classwideSkippedAbsentCount bé vắng).')
+            : (isEn
+                ? 'Reports will be sent to parents of the entire $classLabel${roster.isNotEmpty ? ' (${roster.length} children)' : ''}.'
+                : 'Báo cáo sẽ được gửi tới phụ huynh cả $classLabel${roster.isNotEmpty ? ' (${roster.length} bé)' : ''}.'))
         : (isEn
             ? 'Reports will be sent to $approvedItemCount parent(s) now.'
             : 'Báo cáo sẽ được gửi tới $approvedItemCount phụ huynh ngay bây giờ.');
@@ -1874,6 +1959,7 @@ class _ReviewScreenState extends State<ReviewScreen> {
           editedTranscript = newText;
           currentExtraction = newExtraction;
           approvedDraftIds.clear();
+          classwideSkippedAbsentCount = 0;
           items = _buildObservations(roster, newExtraction);
         });
 

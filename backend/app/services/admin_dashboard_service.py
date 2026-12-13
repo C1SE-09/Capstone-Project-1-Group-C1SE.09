@@ -9,6 +9,7 @@ from datetime import UTC, date, datetime, timedelta
 
 import redis
 from app.config import get_today, settings
+from app.core.access import format_class_teacher_names, get_teachers_by_class_map
 from app.models.child import Child, ChildStatus, Parent
 from app.models.report import (
     DailyReport,
@@ -16,7 +17,7 @@ from app.models.report import (
     VoiceRecord,
     VoiceRecordStatus,
 )
-from app.models.user import Class_, School, Teacher
+from app.models.user import Class_, School, Teacher, TeacherStatus
 from app.schemas.admin_dashboard import (
     AdminDailyReportItem,
     AdminDailyReportListResponse,
@@ -94,6 +95,7 @@ def get_classes_progress(db: Session, target_date: date | None = None) -> list[C
     """Lấy danh sách tiến độ nộp báo cáo theo từng lớp trong ngày."""
     today = target_date or get_today()
     classes = db.query(Class_).order_by(Class_.name).all()
+    teachers_map = get_teachers_by_class_map(db, [c.class_id for c in classes])
 
     results: list[ClassProgressStat] = []
 
@@ -118,14 +120,20 @@ def get_classes_progress(db: Session, target_date: date | None = None) -> list[C
             else 0.0
         )
 
-        teacher_name = c.teachers[0].full_name if c.teachers else None
+        cls_teachers = teachers_map.get(c.class_id) or [
+            t
+            for t in (c.teachers or [])
+            if getattr(t, "status", None) != TeacherStatus.INACTIVE
+        ]
+        teacher_names, joined_teachers = format_class_teacher_names(cls_teachers)
 
         results.append(
             ClassProgressStat(
                 class_id=c.class_id,
                 class_name=c.name,
                 grade_label=c.grade_label,
-                teacher_name=teacher_name,
+                teacher_name=joined_teachers or None,
+                teacher_names=teacher_names,
                 total_children=total_children,
                 reported_children=reported_count,
                 pending_children=pending_count,
@@ -256,11 +264,8 @@ def get_daily_reports_by_date(
             if rep.child_id is not None:
                 reports_by_child[rep.child_id] = rep
 
-    # Map giáo viên phụ trách theo lớp để hiển thị kể cả khi bé chưa có báo cáo
-    teacher_by_class: dict[uuid.UUID, str] = {}
-    for t in db.query(Teacher).filter(Teacher.class_id.isnot(None)).all():
-        if t.class_id is not None and t.class_id not in teacher_by_class:
-            teacher_by_class[t.class_id] = t.full_name
+    # Map toàn bộ giáo viên phụ trách theo lớp để hiển thị đủ kể cả khi bé chưa có báo cáo
+    teachers_map = get_teachers_by_class_map(db)
 
     all_items: list[AdminDailyReportItem] = []
     sent_count = 0
@@ -283,7 +288,8 @@ def get_daily_reports_by_date(
             draft_count += 1
 
         rep_teacher = rep.teacher.full_name if rep and rep.teacher else None
-        fallback_teacher = teacher_by_class.get(child.class_id) if child.class_id else None
+        cls_teachers = teachers_map.get(child.class_id, []) if child.class_id else []
+        class_teacher_names, joined_class_teachers = format_class_teacher_names(cls_teachers)
 
         activities = []
         if rep is not None:
@@ -303,7 +309,8 @@ def get_daily_reports_by_date(
                 nickname=child.nickname,
                 class_id=str(child.class_id) if child.class_id else None,
                 class_name=cls_name or "",
-                teacher_name=rep_teacher or fallback_teacher,
+                teacher_name=rep_teacher or (joined_class_teachers or None),
+                class_teacher_names=class_teacher_names,
                 report_id=str(rep.daily_report_id) if rep else None,
                 report_date=target_date.isoformat(),
                 status=norm_status,

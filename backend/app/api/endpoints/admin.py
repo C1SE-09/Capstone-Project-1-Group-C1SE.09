@@ -1,9 +1,16 @@
+import json
+import logging
 import re
+import threading
 import uuid
+from collections.abc import Callable
 from datetime import UTC, date, datetime
+from typing import Annotated
 
+from app.core.access import get_class_teachers, get_teachers_by_class_map
+from app.core.child_validation import validate_child_dob
 from app.core.database import get_db
-from app.core.security import hash_password, require_role
+from app.core.security import get_redis_client, hash_password, require_role
 from app.models.child import Child, ChildStatus, Parent, ParentChild, ParentStatus
 from app.models.schedule import ClassSchedule, Room, Subject, TimeSlot
 from app.models.user import Class_, School, Teacher, TeacherStatus, User, UserRole, UserStatus
@@ -17,10 +24,99 @@ from app.services.schedule_service import (
     resolve_schedule_time_selection,
     schedule_sort_key,
 )
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy import func, text
+from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, joinedload, selectinload
+
+logger = logging.getLogger(__name__)
+
+_ADMIN_CACHE_TTL = 30
+_CACHE_KEY_CLASSES = "admin:classes:list"
+_CACHE_KEY_TIME_SLOTS = "admin:time_slots:list"
+_CACHE_KEY_ROOMS = "admin:rooms:list"
+_CACHE_KEY_TEACHERS = "admin:teachers:list"
+_CACHE_KEY_PARENTS = "admin:parents:list"
+_CACHE_KEY_CHILDREN = "admin:children:list"
+_CACHE_KEY_SCHEDULES = "admin:schedules:list"
+_CACHE_LOCKS_GUARD = threading.Lock()
+_CACHE_LOCKS: dict[str, threading.Lock] = {}
+
+
+def _get_cache_lock(key: str) -> threading.Lock:
+    with _CACHE_LOCKS_GUARD:
+        lock = _CACHE_LOCKS.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _CACHE_LOCKS[key] = lock
+        return lock
+
+
+def _get_or_set_raw_cache(
+    db: Session, key: str, builder: Callable[[], list]
+) -> Response | list:
+    """Single-flight cache lookup để tránh Cache Stampede khi nhiều request miss cùng lúc."""
+    if not _is_postgres_session(db):
+        return builder()
+    cached_resp = _cache_get_raw_response(db, key)
+    if cached_resp is not None:
+        return cached_resp
+    with _get_cache_lock(key):
+        cached_resp = _cache_get_raw_response(db, key)
+        if cached_resp is not None:
+            return cached_resp
+        results = builder()
+        _cache_set_json(db, key, results)
+        return results
+
+
+def _is_postgres_session(db: Session) -> bool:
+    bind = getattr(db, "bind", None)
+    return isinstance(bind, Engine) and bind.dialect.name == "postgresql"
+
+
+def _cache_get_json(db: Session, key: str) -> list | None:
+    if not _is_postgres_session(db):
+        return None
+    try:
+        raw = get_redis_client().get(key)
+        if raw:
+            return json.loads(raw)
+    except Exception as exc:
+        logger.debug("Redis cache get skipped for %s: %s", key, exc)
+    return None
+
+
+def _cache_get_raw_response(db: Session, key: str) -> Response | None:
+    """Trả thẳng JSON string từ Redis để tránh json.loads + re-serialize trên payload lớn."""
+    if not _is_postgres_session(db):
+        return None
+    try:
+        raw = get_redis_client().get(key)
+        if raw:
+            return Response(content=raw, media_type="application/json")
+    except Exception as exc:
+        logger.debug("Redis raw cache get skipped for %s: %s", key, exc)
+    return None
+
+
+def _cache_set_json(db: Session, key: str, value: list, ttl: int = _ADMIN_CACHE_TTL) -> None:
+    if not _is_postgres_session(db):
+        return
+    try:
+        get_redis_client().setex(key, ttl, json.dumps(value, ensure_ascii=False))
+    except Exception as exc:
+        logger.debug("Redis cache set skipped for %s: %s", key, exc)
+
+
+def _cache_invalidate(db: Session, *keys: str) -> None:
+    if not keys or not _is_postgres_session(db):
+        return
+    try:
+        get_redis_client().delete(*keys)
+    except Exception as exc:
+        logger.debug("Redis cache invalidate skipped for %s: %s", keys, exc)
 
 router = APIRouter(
     prefix="/admin",
@@ -187,13 +283,176 @@ class ClassUpdate(BaseModel):
     capacity: int | None = None
 
 
+GRADE_CAPACITY_RULES: dict[str, tuple[int, int]] = {
+    "mầm": (25, 28),
+    "chồi": (30, 33),
+    "lá": (35, 38),
+}
+MAX_TEACHERS_PER_CLASS = 2
+
+
+def _get_grade_capacity_bounds(grade_label: str | None) -> tuple[int, int] | None:
+    if not grade_label:
+        return None
+    return GRADE_CAPACITY_RULES.get(grade_label.strip().lower())
+
+
+def _resolve_and_validate_class_capacity(
+    grade_label: str | None,
+    capacity: int | None,
+) -> int | None:
+    """Validate và tự gán sĩ số tối đa theo định mức khối (min + chênh lệch 0–3 bé)."""
+    if capacity is not None and capacity <= 0:
+        raise HTTPException(status_code=400, detail="Sĩ số tối đa phải là số dương.")
+
+    bounds = _get_grade_capacity_bounds(grade_label)
+    if bounds is not None:
+        min_cap, max_cap = bounds
+        if capacity is None:
+            return max_cap
+        if capacity < min_cap or capacity > max_cap:
+            display_grade = (grade_label or "").strip()
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Sĩ số tối đa của khối {display_grade} phải từ {min_cap} đến {max_cap} "
+                    f"học sinh (tối thiểu {min_cap}, chênh lệch 0–3 bé)."
+                ),
+            )
+    return capacity
+
+
+def _count_class_teachers(
+    db: Session,
+    class_id: uuid.UUID,
+    *,
+    excluding_teacher_id: uuid.UUID | None = None,
+) -> int:
+    """Đếm số giáo viên đang hoạt động phụ trách một lớp (hợp teacher.class_id và teacher_class)."""
+    direct_teachers = (
+        db.query(Teacher)
+        .filter(
+            Teacher.class_id == class_id,
+            Teacher.status != TeacherStatus.INACTIVE,
+        )
+        .all()
+    )
+    teacher_ids: set[uuid.UUID] = {
+        t.teacher_id
+        for t in direct_teachers
+        if getattr(t, "teacher_id", None) is not None
+    }
+
+    try:
+        tc_rows = db.execute(
+            text("SELECT teacher_id FROM teacher_class WHERE class_id = :cid"),
+            {"cid": class_id},
+        ).fetchall()
+        tc_ids = [
+            row[0]
+            for row in tc_rows
+            if row and row[0] is not None and row[0] not in teacher_ids
+        ]
+        if tc_ids:
+            extra_active = (
+                db.query(Teacher)
+                .filter(
+                    Teacher.teacher_id.in_(tc_ids),
+                    Teacher.status != TeacherStatus.INACTIVE,
+                )
+                .all()
+            )
+            for t in extra_active:
+                if getattr(t, "teacher_id", None) is not None:
+                    teacher_ids.add(t.teacher_id)
+    except Exception:
+        pass
+
+    if excluding_teacher_id is not None:
+        teacher_ids.discard(excluding_teacher_id)
+
+    return len(teacher_ids)
+
+
+def _assert_classes_accept_teacher(
+    db: Session,
+    class_ids: list[uuid.UUID],
+    *,
+    excluding_teacher_id: uuid.UUID | None = None,
+    teacher_status: TeacherStatus | str = TeacherStatus.ACTIVE,
+) -> None:
+    """Chặn gán giáo viên thứ 3 vào cùng một lớp (mỗi lớp tối đa 2 cô)."""
+    status_val = (
+        teacher_status.value
+        if isinstance(teacher_status, TeacherStatus)
+        else str(teacher_status).lower()
+    )
+    if status_val == TeacherStatus.INACTIVE.value:
+        return
+
+    unique_ids: list[uuid.UUID] = []
+    for cid in class_ids:
+        if cid not in unique_ids:
+            unique_ids.append(cid)
+
+    for cid in unique_ids:
+        classroom = (
+            db.query(Class_)
+            .filter(Class_.class_id == cid, Class_.is_active.is_(True))
+            .first()
+        )
+        if not classroom:
+            raise HTTPException(status_code=404, detail="Không tìm thấy lớp học.")
+        current_count = _count_class_teachers(
+            db, cid, excluding_teacher_id=excluding_teacher_id
+        )
+        if current_count >= MAX_TEACHERS_PER_CLASS:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Lớp '{classroom.name}' đã đủ {MAX_TEACHERS_PER_CLASS} giáo viên "
+                    f"({current_count}/{MAX_TEACHERS_PER_CLASS}). Vui lòng chọn lớp khác "
+                    f"hoặc gỡ bớt giáo viên khỏi lớp trước."
+                ),
+            )
+
+
+def _get_teacher_assigned_class_ids(db: Session, teacher: Teacher) -> list[uuid.UUID]:
+    ids: list[uuid.UUID] = []
+    if teacher.class_id is not None:
+        ids.append(teacher.class_id)
+    try:
+        rows = db.execute(
+            text("SELECT class_id FROM teacher_class WHERE teacher_id = :tid"),
+            {"tid": teacher.teacher_id},
+        ).fetchall()
+        for row in rows:
+            if row and row[0] is not None and row[0] not in ids:
+                ids.append(row[0])
+    except Exception:
+        pass
+    return ids
+
+
 def _get_school_id(db: Session):
     school = db.query(School).first()
     return school.school_id if school else uuid.uuid4()
 
 
-def _serialize_class(db: Session, c: Class_):
+def _serialize_class(
+    db: Session,
+    c: Class_,
+    *,
+    class_teachers: list[Teacher] | None = None,
+):
     student_count = db.query(Child).filter(Child.class_id == c.class_id).count()
+    teachers = (
+        class_teachers
+        if class_teachers is not None
+        else get_class_teachers(db, c.class_id)
+    )
+    teacher_count = len(teachers)
+    bounds = _get_grade_capacity_bounds(c.grade_label)
     return {
         "id": str(c.class_id),
         "name": c.name,
@@ -201,6 +460,20 @@ def _serialize_class(db: Session, c: Class_):
         "room_number": c.room_number or "",
         "capacity": c.capacity,
         "student_count": student_count,
+        "teacher_count": teacher_count,
+        "max_teachers": MAX_TEACHERS_PER_CLASS,
+        "teacher_names": [t.full_name for t in teachers],
+        "teachers": [
+            {
+                "id": str(t.teacher_id),
+                "full_name": t.full_name,
+                "phone": t.phone or "",
+                "email": t.email or "",
+            }
+            for t in teachers
+        ],
+        "min_capacity": bounds[0] if bounds else None,
+        "max_capacity": bounds[1] if bounds else None,
     }
 
 
@@ -229,7 +502,17 @@ def _assert_class_accepts_student(
     if not classroom:
         raise HTTPException(status_code=404, detail="Không tìm thấy lớp học.")
 
-    if classroom.capacity is None:
+    bounds = _get_grade_capacity_bounds(classroom.grade_label)
+    effective_capacity = classroom.capacity
+    if bounds is not None:
+        _, grade_max = bounds
+        effective_capacity = (
+            min(classroom.capacity, grade_max)
+            if classroom.capacity is not None
+            else grade_max
+        )
+
+    if effective_capacity is None:
         return classroom  # Không giới hạn sĩ số.
 
     conditions = [Child.class_id == class_id]
@@ -238,12 +521,12 @@ def _assert_class_accepts_student(
         conditions.append(Child.child_id != excluding_child_id)
     current_count = db.query(Child).filter(*conditions).count()
 
-    if current_count >= classroom.capacity:
+    if current_count >= effective_capacity:
         raise HTTPException(
             status_code=400,
             detail=(
                 f"Lớp '{classroom.name}' đã đầy sĩ số "
-                f"({current_count}/{classroom.capacity}). Vui lòng chuyển bé sang lớp khác "
+                f"({current_count}/{effective_capacity}). Vui lòng chuyển bé sang lớp khác "
                 f"hoặc tăng sĩ số tối đa của lớp."
             ),
         )
@@ -319,6 +602,10 @@ def _validate_child_identity(
 
 @router.get("/teachers")
 def list_teachers(db: Session = Depends(get_db)):
+    return _get_or_set_raw_cache(db, _CACHE_KEY_TEACHERS, lambda: _build_teachers_list(db))
+
+
+def _build_teachers_list(db: Session) -> list:
     teachers = db.query(Teacher).order_by(Teacher.created_at.desc()).all()
     if not teachers:
         return []
@@ -405,7 +692,13 @@ def create_teacher(data: TeacherCreate, db: Session = Depends(get_db)):
     school_id = school.school_id if school else uuid.uuid4()
 
     c_ids = data.class_ids or ([data.class_id] if data.class_id else [])
-    c_uuids = [uuid.UUID(c) for c in c_ids if c.strip()]
+    c_uuids = _parse_uuid_list(c_ids, "lớp")
+    teacher_status = (
+        TeacherStatus(data.status)
+        if data.status in ["active", "inactive", "on_leave"]
+        else TeacherStatus.ACTIVE
+    )
+    _assert_classes_accept_teacher(db, c_uuids, teacher_status=teacher_status)
     primary_class_id = c_uuids[0] if c_uuids else None
 
     teacher = Teacher(
@@ -415,7 +708,7 @@ def create_teacher(data: TeacherCreate, db: Session = Depends(get_db)):
         full_name=data.full_name.strip(),
         email=data.email.strip(),
         phone=data.phone.strip(),
-        status=TeacherStatus.ACTIVE,
+        status=teacher_status,
         is_verified=True,
     )
     db.add(teacher)
@@ -442,6 +735,7 @@ def create_teacher(data: TeacherCreate, db: Session = Depends(get_db)):
 
     db.commit()
     db.refresh(teacher)
+    _cache_invalidate(db, _CACHE_KEY_TEACHERS, _CACHE_KEY_CLASSES)
     return {"message": "Tạo giáo viên thành công", "id": str(teacher.teacher_id)}
 
 
@@ -473,11 +767,36 @@ def update_teacher(teacher_id: str, data: TeacherUpdate, db: Session = Depends(g
         if existing_phone:
             raise HTTPException(status_code=400, detail="Số điện thoại này đã được đăng ký cho giáo viên khác.")
         t.phone = data.phone.strip()
-    if data.status is not None:
-        t.status = TeacherStatus(data.status) if data.status in ["active", "inactive", "on_leave"] else t.status
+    new_status = (
+        TeacherStatus(data.status)
+        if data.status in ["active", "inactive", "on_leave"]
+        else t.status
+    )
 
     if data.class_ids is not None:
-        c_uuids = [uuid.UUID(c) for c in data.class_ids if c.strip()]
+        target_class_ids = _parse_uuid_list(data.class_ids, "lớp")
+    elif data.class_id is not None:
+        parsed_single = _parse_class_id(data.class_id)
+        target_class_ids = [parsed_single] if parsed_single is not None else []
+    else:
+        target_class_ids = _get_teacher_assigned_class_ids(db, t)
+
+    if target_class_ids and (
+        data.class_ids is not None
+        or data.class_id is not None
+        or (t.status == TeacherStatus.INACTIVE and new_status != TeacherStatus.INACTIVE)
+    ):
+        _assert_classes_accept_teacher(
+            db,
+            target_class_ids,
+            excluding_teacher_id=t.teacher_id,
+            teacher_status=new_status,
+        )
+
+    t.status = new_status
+
+    if data.class_ids is not None:
+        c_uuids = target_class_ids
         t.class_id = c_uuids[0] if c_uuids else None
         db.execute(text("DELETE FROM teacher_class WHERE teacher_id = :tid"), {"tid": t.teacher_id})
         for cid in c_uuids:
@@ -486,7 +805,7 @@ def update_teacher(teacher_id: str, data: TeacherUpdate, db: Session = Depends(g
                 {"tid": t.teacher_id, "cid": cid}
             )
     elif data.class_id is not None:
-        cid = uuid.UUID(data.class_id) if data.class_id.strip() else None
+        cid = target_class_ids[0] if target_class_ids else None
         t.class_id = cid
         db.execute(text("DELETE FROM teacher_class WHERE teacher_id = :tid"), {"tid": t.teacher_id})
         if cid:
@@ -523,6 +842,7 @@ def update_teacher(teacher_id: str, data: TeacherUpdate, db: Session = Depends(g
             db.add(new_user)
 
     db.commit()
+    _cache_invalidate(db, _CACHE_KEY_TEACHERS, _CACHE_KEY_CLASSES)
     return {"message": "Cập nhật giáo viên thành công"}
 
 
@@ -541,6 +861,7 @@ def batch_delete_teachers(payload: BatchDeleteRequest, db: Session = Depends(get
         db.delete(t)
         deleted_count += 1
     db.commit()
+    _cache_invalidate(db, _CACHE_KEY_TEACHERS, _CACHE_KEY_CLASSES)
     return {"message": f"Đã xóa thành công {deleted_count} giáo viên", "deleted_count": deleted_count}
 
 
@@ -552,6 +873,7 @@ def delete_teacher(teacher_id: str, db: Session = Depends(get_db)):
 
     db.delete(t)
     db.commit()
+    _cache_invalidate(db, _CACHE_KEY_TEACHERS, _CACHE_KEY_CLASSES)
     return {"message": "Đã xóa giáo viên thành công"}
 
 
@@ -562,29 +884,39 @@ def delete_teacher(teacher_id: str, db: Session = Depends(get_db)):
 
 @router.get("/classes")
 def list_classes(db: Session = Depends(get_db)):
-    classes = db.query(Class_).filter(Class_.is_active.is_(True)).order_by(Class_.name.asc()).all()
-    class_ids = [c.class_id for c in classes]
-    counts_by_class: dict[uuid.UUID, int] = {}
-    if class_ids:
-        count_rows = (
-            db.query(Child.class_id, func.count(Child.child_id))
-            .filter(Child.class_id.in_(class_ids))
-            .group_by(Child.class_id)
-            .all()
-        )
-        counts_by_class = {cid: cnt for cid, cnt in count_rows if cid is not None}
+    cached = _cache_get_json(db, _CACHE_KEY_CLASSES)
+    if cached is not None:
+        return cached
 
+    classes = db.query(Class_).filter(Class_.is_active.is_(True)).order_by(Class_.name.asc()).all()
+    teachers_map = get_teachers_by_class_map(db, [c.class_id for c in classes])
     return [
+        _serialize_class(db, c, class_teachers=teachers_map.get(c.class_id, []))
+        for c in classes
+    ]
+    if not isinstance(getattr(db, "bind", None), Engine):
+        return [_serialize_class(db, c) for c in classes]
+
+    counts_rows = (
+        db.query(Child.class_id, func.count(Child.child_id))
+        .filter(Child.class_id.isnot(None))
+        .group_by(Child.class_id)
+        .all()
+    )
+    student_counts = {cid: cnt for cid, cnt in counts_rows}
+    results = [
         {
             "id": str(c.class_id),
             "name": c.name,
             "grade_label": c.grade_label or "",
             "room_number": c.room_number or "",
             "capacity": c.capacity,
-            "student_count": counts_by_class.get(c.class_id, 0),
+            "student_count": student_counts.get(c.class_id, 0),
         }
         for c in classes
     ]
+    _cache_set_json(db, _CACHE_KEY_CLASSES, results)
+    return results
 
 
 def _assert_room_available(
@@ -628,8 +960,7 @@ def create_class(data: ClassCreate, db: Session = Depends(get_db)):
     if room_number and len(room_number) > 20:
         raise HTTPException(status_code=400, detail="Số phòng tối đa 20 ký tự.")
     grade_label = (data.grade_label or "").strip() or None
-    if data.capacity is not None and data.capacity <= 0:
-        raise HTTPException(status_code=400, detail="Sĩ số tối đa phải là số dương.")
+    resolved_capacity = _resolve_and_validate_class_capacity(grade_label, data.capacity)
 
     existing = (
         db.query(Class_)
@@ -647,12 +978,13 @@ def create_class(data: ClassCreate, db: Session = Depends(get_db)):
         name=name,
         grade_label=grade_label,
         room_number=room_number,
-        capacity=data.capacity,
+        capacity=resolved_capacity,
         is_active=True,
     )
     db.add(new_class)
     db.commit()
     db.refresh(new_class)
+    _cache_invalidate(db, _CACHE_KEY_CLASSES, _CACHE_KEY_TEACHERS, _CACHE_KEY_CHILDREN, _CACHE_KEY_SCHEDULES)
     return {"message": "Tạo lớp thành công", "id": str(new_class.class_id)}
 
 
@@ -694,21 +1026,28 @@ def update_class(class_id: str, data: ClassUpdate, db: Session = Depends(get_db)
             raise HTTPException(status_code=400, detail="Số phòng tối đa 20 ký tự.")
         _assert_room_available(db, c.school_id, room_number, exclude_class_id=c.class_id)
         c.room_number = room_number
-    if "capacity" in data.model_fields_set:
-        if data.capacity is not None:
-            if data.capacity <= 0:
-                raise HTTPException(
-                    status_code=400, detail="Sĩ số tối đa phải là số dương."
-                )
+    if "capacity" in data.model_fields_set or "grade_label" in data.model_fields_set:
+        raw_capacity = data.capacity if "capacity" in data.model_fields_set else c.capacity
+        bounds = _get_grade_capacity_bounds(c.grade_label)
+        # Nếu chỉ đổi khối mà sĩ số cũ nằm ngoài định mức khối mới, tự điều chỉnh về trần của khối mới.
+        if (
+            "capacity" not in data.model_fields_set
+            and bounds is not None
+            and (raw_capacity is None or raw_capacity < bounds[0] or raw_capacity > bounds[1])
+        ):
+            raw_capacity = bounds[1]
+        resolved_capacity = _resolve_and_validate_class_capacity(c.grade_label, raw_capacity)
+        if resolved_capacity is not None:
             student_count = db.query(Child).filter(Child.class_id == c.class_id).count()
-            if data.capacity < student_count:
+            if resolved_capacity < student_count:
                 raise HTTPException(
                     status_code=400,
-                    detail=f"Sĩ số tối đa ({data.capacity}) không thể nhỏ hơn số học sinh hiện tại ({student_count}).",
+                    detail=f"Sĩ số tối đa ({resolved_capacity}) không thể nhỏ hơn số học sinh hiện tại ({student_count}).",
                 )
-        c.capacity = data.capacity
+        c.capacity = resolved_capacity
 
     db.commit()
+    _cache_invalidate(db, _CACHE_KEY_CLASSES, _CACHE_KEY_TEACHERS, _CACHE_KEY_CHILDREN, _CACHE_KEY_SCHEDULES)
     return {"message": "Cập nhật lớp thành công"}
 
 
@@ -748,6 +1087,7 @@ def delete_class(class_id: str, db: Session = Depends(get_db)):
     )
     c.is_active = False
     db.commit()
+    _cache_invalidate(db, _CACHE_KEY_CLASSES, _CACHE_KEY_ROOMS, _CACHE_KEY_TEACHERS, _CACHE_KEY_CHILDREN, _CACHE_KEY_SCHEDULES)
     return {"message": f"Đã xóa lớp '{c.name}' thành công"}
 
 
@@ -781,6 +1121,7 @@ def batch_delete_classes(payload: BatchDeleteRequest, db: Session = Depends(get_
         c.is_active = False
         deleted_count += 1
     db.commit()
+    _cache_invalidate(db, _CACHE_KEY_CLASSES, _CACHE_KEY_ROOMS, _CACHE_KEY_TEACHERS, _CACHE_KEY_CHILDREN, _CACHE_KEY_SCHEDULES)
     msg = f"Đã xóa thành công {deleted_count} lớp"
     if blocked:
         msg += f". Không xóa được {len(blocked)} lớp còn học sinh: {', '.join(blocked)}"
@@ -793,13 +1134,34 @@ def batch_delete_classes(payload: BatchDeleteRequest, db: Session = Depends(get_
 
 
 @router.get("/parents")
-def list_parents(db: Session = Depends(get_db)):
-    parents = db.query(Parent).order_by(Parent.created_at.desc()).all()
+def list_parents(
+    db: Session = Depends(get_db),
+    limit: Annotated[int | None, Query(ge=1, le=500)] = None,
+    offset: Annotated[int, Query(ge=0)] = 0,
+):
+    use_cache = limit is None and offset == 0
+    if use_cache:
+        return _get_or_set_raw_cache(
+            db, _CACHE_KEY_PARENTS, lambda: _build_parents_list(db, limit, offset)
+        )
+    return _build_parents_list(db, limit, offset)
+
+
+def _build_parents_list(
+    db: Session,
+    limit: int | None = None,
+    offset: int = 0,
+) -> list:
+    query = db.query(Parent).order_by(Parent.created_at.desc())
+    if offset > 0:
+        query = query.offset(offset)
+    if limit is not None:
+        query = query.limit(limit)
+    parents = query.all()
     if not parents:
         return []
 
     parent_ids = [p.parent_id for p in parents]
-    parent_rel_by_id = {p.parent_id: p.relationship_ for p in parents}
 
     # Batch load 1: toàn bộ User gắn với các phụ huynh (thay vì N queries)
     users = db.query(User).filter(User.parent_id.in_(parent_ids)).all()
@@ -831,7 +1193,6 @@ def list_parents(db: Session = Depends(get_db)):
         .filter(Child.parent_id.in_(parent_ids))
         .all()
     )
-    sync_params: list[dict] = []
     for child, class_name in legacy_rows:
         pid = child.parent_id
         if pid is None:
@@ -840,25 +1201,6 @@ def list_parents(db: Session = Depends(get_db)):
         if child.child_id not in seen:
             seen.add(child.child_id)
             children_by_parent.setdefault(pid, []).append((child, class_name or ""))
-            sync_params.append(
-                {
-                    "id": uuid.uuid4(),
-                    "pid": pid,
-                    "cid": child.child_id,
-                    "rel": parent_rel_by_id.get(pid) or "Phụ huynh",
-                }
-            )
-
-    if sync_params:
-        db.execute(
-            text(
-                "INSERT INTO parent_child (id, parent_id, child_id, relationship, is_primary, can_pickup, created_at, updated_at) "
-                "VALUES (:id, :pid, :cid, :rel, true, true, now(), now()) "
-                "ON CONFLICT (parent_id, child_id) DO NOTHING"
-            ),
-            sync_params,
-        )
-        db.commit()
 
     results = []
     for p in parents:
@@ -974,6 +1316,7 @@ def create_parent(data: ParentCreate, db: Session = Depends(get_db)):
 
     db.commit()
     db.refresh(parent)
+    _cache_invalidate(db, _CACHE_KEY_PARENTS, _CACHE_KEY_CHILDREN)
     return {"message": "Tạo phụ huynh thành công", "id": str(parent.parent_id)}
 
 
@@ -1008,6 +1351,7 @@ def batch_delete_parents(payload: BatchDeleteParentsRequest, db: Session = Depen
         deleted_count += 1
 
     db.commit()
+    _cache_invalidate(db, _CACHE_KEY_PARENTS, _CACHE_KEY_CHILDREN)
     return {"message": f"Đã xóa thành công {deleted_count} phụ huynh", "deleted_count": deleted_count}
 
 
@@ -1104,6 +1448,7 @@ def update_parent(parent_id: str, data: ParentUpdate, db: Session = Depends(get_
             db.add(new_user)
 
     db.commit()
+    _cache_invalidate(db, _CACHE_KEY_PARENTS, _CACHE_KEY_CHILDREN)
     return {"message": "Cập nhật phụ huynh thành công"}
 
 
@@ -1131,6 +1476,7 @@ def delete_parent(parent_id: str, db: Session = Depends(get_db)):
 
     db.delete(p)
     db.commit()
+    _cache_invalidate(db, _CACHE_KEY_PARENTS, _CACHE_KEY_CHILDREN)
     return {"message": "Đã xóa phụ huynh thành công"}
 
 
@@ -1206,15 +1552,37 @@ def check_availability(
 def list_children(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_role("admin")),
+    limit: Annotated[int | None, Query(ge=1, le=500)] = None,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ):
-    query = db.query(Child).options(
-        joinedload(Child.class_),
-        selectinload(Child.parent_links).joinedload(ParentChild.parent),
-        joinedload(Child.parent),
-    )
+    use_cache = limit is None and offset == 0
+    if use_cache:
+        return _get_or_set_raw_cache(
+            db, _CACHE_KEY_CHILDREN, lambda: _build_children_list(db, limit, offset)
+        )
+    return _build_children_list(db, limit, offset)
+
+
+def _build_children_list(
+    db: Session,
+    limit: int | None = None,
+    offset: int = 0,
+) -> list:
+    query = db.query(Child)
     try:
-        children = query.order_by(Child.created_at.desc()).all()
-        if not list(children) and hasattr(query, "all"):
+        ordered = query.order_by(Child.created_at.desc())
+        if isinstance(getattr(db, "bind", None), Engine):
+            ordered = ordered.options(
+                joinedload(Child.class_),
+                selectinload(Child.parent_links).joinedload(ParentChild.parent),
+                joinedload(Child.parent),
+            )
+        if offset > 0:
+            ordered = ordered.offset(offset)
+        if limit is not None:
+            ordered = ordered.limit(limit)
+        children = ordered.all()
+        if not list(children) and hasattr(query, "all") and offset == 0 and limit is None:
             fallback = query.all()
             if list(fallback):
                 children = fallback
@@ -1359,16 +1727,12 @@ def create_child(
     if data.date_of_birth and data.date_of_birth.strip():
         try:
             parsed_dob = date.fromisoformat(data.date_of_birth.strip())
-            if parsed_dob > date.today():
-                raise HTTPException(
-                    status_code=400,
-                    detail="Ngày sinh của học sinh không thể là ngày trong tương lai.",
-                )
         except ValueError:
             raise HTTPException(
                 status_code=400,
                 detail="Định dạng ngày sinh không hợp lệ (YYYY-MM-DD).",
             )
+    parsed_dob = validate_child_dob(parsed_dob, required=True)
 
     child = Child(
         child_id=uuid.uuid4(),
@@ -1414,6 +1778,10 @@ def create_child(
 
     db.commit()
     db.refresh(child)
+    invalidate_keys = [_CACHE_KEY_CHILDREN, _CACHE_KEY_CLASSES]
+    if parent_uuid is not None or data.parent_items or p_ids:
+        invalidate_keys.append(_CACHE_KEY_PARENTS)
+    _cache_invalidate(db, *invalidate_keys)
     return {"message": "Tạo học sinh thành công", "id": str(child.child_id)}
 
 
@@ -1521,23 +1889,18 @@ def update_child(
             c.health_update_source = "admin"
             c.health_version = (c.health_version or 1) + 1
 
-    if data.date_of_birth is not None:
-        if data.date_of_birth.strip():
+    if "date_of_birth" in data.model_fields_set:
+        if data.date_of_birth and data.date_of_birth.strip():
             try:
                 dob_val = date.fromisoformat(data.date_of_birth.strip())
-                if dob_val > date.today():
-                    raise HTTPException(
-                        status_code=400,
-                        detail="Ngày sinh của học sinh không thể là ngày trong tương lai.",
-                    )
-                c.date_of_birth = dob_val
             except ValueError:
                 raise HTTPException(
                     status_code=400,
                     detail="Định dạng ngày sinh không hợp lệ (YYYY-MM-DD).",
                 )
+            c.date_of_birth = validate_child_dob(dob_val, required=True)
         else:
-            c.date_of_birth = None
+            validate_child_dob(None, required=True)
 
     # Đồng bộ liên kết N-N trong parent_child
     if data.parent_items is not None:
@@ -1601,6 +1964,15 @@ def update_child(
                 db.add(link)
 
     db.commit()
+    invalidate_keys = [_CACHE_KEY_CHILDREN, _CACHE_KEY_CLASSES]
+    if (
+        data.parent_items is not None
+        or data.parent_ids is not None
+        or data.parent_id is not None
+        or c.parent_id is not None
+    ):
+        invalidate_keys.append(_CACHE_KEY_PARENTS)
+    _cache_invalidate(db, *invalidate_keys)
     return {"message": "Cập nhật học sinh thành công"}
 
 
@@ -1611,6 +1983,7 @@ def batch_delete_children(
     db: Session = Depends(get_db),
 ):
     deleted_count = 0
+    touched_parents = False
     for child_id in payload.ids:
         try:
             c_uid = uuid.UUID(child_id.strip())
@@ -1619,9 +1992,15 @@ def batch_delete_children(
         c = db.query(Child).filter(Child.child_id == c_uid).first()
         if not c:
             continue
+        if c.parent_id is not None or c.parent_links:
+            touched_parents = True
         db.delete(c)
         deleted_count += 1
     db.commit()
+    invalidate_keys = [_CACHE_KEY_CHILDREN, _CACHE_KEY_CLASSES]
+    if touched_parents:
+        invalidate_keys.append(_CACHE_KEY_PARENTS)
+    _cache_invalidate(db, *invalidate_keys)
     return {"message": f"Đã xóa thành công {deleted_count} học sinh", "deleted_count": deleted_count}
 
 
@@ -1639,8 +2018,13 @@ def delete_child(
     if not c:
         raise HTTPException(status_code=404, detail="Không tìm thấy học sinh")
 
+    touched_parents = c.parent_id is not None or bool(c.parent_links)
     db.delete(c)
     db.commit()
+    invalidate_keys = [_CACHE_KEY_CHILDREN, _CACHE_KEY_CLASSES]
+    if touched_parents:
+        invalidate_keys.append(_CACHE_KEY_PARENTS)
+    _cache_invalidate(db, *invalidate_keys)
     return {"message": "Đã xóa học sinh thành công"}
 
 
@@ -1651,8 +2035,12 @@ def delete_child(
 
 @router.get("/time-slots")
 def list_time_slots(db: Session = Depends(get_db)):
+    cached = _cache_get_json(db, _CACHE_KEY_TIME_SLOTS)
+    if cached is not None:
+        return cached
+
     slots = db.query(TimeSlot).order_by(TimeSlot.order_index.asc()).all()
-    return [
+    results = [
         {
             "id": str(s.slot_id),
             "name": s.name,
@@ -1662,6 +2050,8 @@ def list_time_slots(db: Session = Depends(get_db)):
         }
         for s in slots
     ]
+    _cache_set_json(db, _CACHE_KEY_TIME_SLOTS, results)
+    return results
 
 
 @router.get("/schedules")
@@ -1669,8 +2059,34 @@ def list_schedules(
     class_id: str | None = None,
     day_of_week: int | None = None,
     db: Session = Depends(get_db),
+    limit: Annotated[int | None, Query(ge=1, le=1000)] = None,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ):
+    use_cache = (
+        not (class_id and class_id.strip())
+        and day_of_week is None
+        and limit is None
+        and offset == 0
+    )
+    if use_cache:
+        return _get_or_set_raw_cache(
+            db,
+            _CACHE_KEY_SCHEDULES,
+            lambda: _build_schedules_list(db, class_id, day_of_week, limit, offset),
+        )
+    return _build_schedules_list(db, class_id, day_of_week, limit, offset)
+
+
+def _build_schedules_list(
+    db: Session,
+    class_id: str | None = None,
+    day_of_week: int | None = None,
+    limit: int | None = None,
+    offset: int = 0,
+) -> list:
     query = db.query(ClassSchedule).join(TimeSlot, ClassSchedule.slot_id == TimeSlot.slot_id, isouter=True)
+    if isinstance(getattr(db, "bind", None), Engine):
+        query = query.options(joinedload(ClassSchedule.time_slot), joinedload(ClassSchedule.class_))
     if class_id and class_id.strip():
         try:
             cid = uuid.UUID(class_id.strip())
@@ -1681,6 +2097,9 @@ def list_schedules(
         query = query.filter(ClassSchedule.day_of_week == day_of_week)
 
     schedules = sorted(query.all(), key=lambda s: schedule_sort_key(s, include_day=False))
+    if offset > 0 or limit is not None:
+        end = offset + limit if limit is not None else None
+        schedules = schedules[offset:end]
 
     results = []
     for s in schedules:
@@ -1780,6 +2199,7 @@ def create_schedule(data: ScheduleCreate, db: Session = Depends(get_db)):
     db.add(schedule)
     db.commit()
     db.refresh(schedule)
+    _cache_invalidate(db, _CACHE_KEY_SCHEDULES)
     return {"message": "Tạo lịch sinh hoạt thành công", "id": str(schedule.schedule_id)}
 
 
@@ -1820,6 +2240,7 @@ def update_schedule(schedule_id: str, data: ScheduleUpdate, db: Session = Depend
         s.custom_end_time = custom_end
 
     db.commit()
+    _cache_invalidate(db, _CACHE_KEY_SCHEDULES)
     return {"message": "Cập nhật lịch sinh hoạt thành công"}
 
 
@@ -1838,6 +2259,7 @@ def batch_delete_schedules(payload: BatchDeleteRequest, db: Session = Depends(ge
         db.delete(s)
         deleted_count += 1
     db.commit()
+    _cache_invalidate(db, _CACHE_KEY_SCHEDULES)
     return {"message": f"Đã xóa thành công {deleted_count} lịch sinh hoạt", "deleted_count": deleted_count}
 
 
@@ -1849,6 +2271,7 @@ def delete_schedule(schedule_id: str, db: Session = Depends(get_db)):
 
     db.delete(s)
     db.commit()
+    _cache_invalidate(db, _CACHE_KEY_SCHEDULES)
     return {"message": "Đã xóa lịch sinh hoạt thành công"}
 
 
@@ -1862,30 +2285,33 @@ def list_rooms(
     class_id: str | None = None,
     db: Session = Depends(get_db),
 ):
-    rooms = db.query(Room).filter(Room.is_active).all()
+    raw_rooms = _cache_get_json(db, _CACHE_KEY_ROOMS)
+    if raw_rooms is None:
+        rooms = db.query(Room).filter(Room.is_active).all()
+        raw_rooms = [
+            {
+                "id": str(r.room_id),
+                "name": r.name,
+                "room_type": r.room_type,
+                "class_id": str(r.class_id) if r.class_id else None,
+                "capacity": r.capacity,
+                "is_shared": r.is_shared,
+            }
+            for r in rooms
+        ]
+        _cache_set_json(db, _CACHE_KEY_ROOMS, raw_rooms)
 
-    def sort_key(r: Room):
-        is_current_class = 0 if (class_id and str(r.class_id) == class_id) else 1
+    def sort_key(r: dict):
+        is_current_class = 0 if (class_id and r["class_id"] == class_id) else 1
         type_priority = {
             "CLASSROOM": 1,
             "FUNCTIONAL": 2,
             "OUTDOOR": 3,
             "COMMON": 4,
-        }.get(r.room_type, 5)
-        return (is_current_class, type_priority, r.name)
+        }.get(r["room_type"], 5)
+        return (is_current_class, type_priority, r["name"])
 
-    sorted_rooms = sorted(rooms, key=sort_key)
-    return [
-        {
-            "id": str(r.room_id),
-            "name": r.name,
-            "room_type": r.room_type,
-            "class_id": str(r.class_id) if r.class_id else None,
-            "capacity": r.capacity,
-            "is_shared": r.is_shared,
-        }
-        for r in sorted_rooms
-    ]
+    return sorted(raw_rooms, key=sort_key)
 
 
 @router.post("/rooms", status_code=status.HTTP_201_CREATED)
@@ -1907,5 +2333,6 @@ def create_room(data: RoomCreate, db: Session = Depends(get_db)):
     db.add(room)
     db.commit()
     db.refresh(room)
+    _cache_invalidate(db, _CACHE_KEY_ROOMS)
     return {"message": "Tạo phòng / địa điểm thành công", "id": str(room.room_id)}
 

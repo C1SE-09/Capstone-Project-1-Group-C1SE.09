@@ -355,6 +355,23 @@ class ApproveItemRequest(BaseModel):
             "Nếu kind='child': dùng làm child_override (merge với class-wide default)."
         ),
     )
+    child_overrides: dict[str, dict[str, str | None]] | None = Field(
+        None,
+        description=(
+            "Chỉ dùng khi kind='classwide': nội dung riêng của những bé ĐÃ ĐƯỢC "
+            "DUYỆT riêng (đã bao gồm phần cô sửa tay). Bé chưa duyệt hoặc đã bị "
+            "loại bỏ không có trong dict → chỉ nhận nội dung cả lớp. "
+            "Nếu None → backend dùng child_extractions gốc từ extraction_result."
+        ),
+    )
+    class_wide_extraction: dict[str, str | None] | None = Field(
+        None,
+        description=(
+            "Chỉ dùng khi kind='child': nội dung HIỆN TẠI của mục 'Chung cả lớp' "
+            "(đã bao gồm phần cô sửa tay). Nếu có → dùng thay cho bản gốc trong "
+            "extraction_result khi merge."
+        ),
+    )
 
     @model_validator(mode="after")
     def validate_required_fields(self) -> ApproveItemRequest:
@@ -381,6 +398,14 @@ class ApproveItemResponse(BaseModel):
     merged_extraction: dict[str, str | None] | None = Field(
         None,
         description="Final content sau merge (chỉ có khi kind='child')",
+    )
+    skipped_absent_count: int = Field(
+        0,
+        description="Số bé vắng mặt bị bỏ qua khi tạo báo cáo cả lớp",
+    )
+    skipped_absent_child_ids: list[str] | None = Field(
+        None,
+        description="Danh sách child_id vắng mặt không được tạo báo cáo chung",
     )
     note: str | None = Field(
         None,

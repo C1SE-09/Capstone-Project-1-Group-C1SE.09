@@ -108,6 +108,7 @@ class TestAdminParentChildEndpoints:
         payload = ChildCreate(
             full_name="Nguyễn Văn Con",
             nickname="Bé Cún",
+            date_of_birth=date(date.today().year - 4, 1, 15).isoformat(),
             parent_ids=[str(p1_id), str(p2_id)],
         )
 

@@ -9,6 +9,9 @@
 // Mọi thao tác đều "fail soft": thiếu cấu hình Firebase (google-services.json,
 // nền tảng không hỗ trợ) thì app vẫn chạy bình thường.
 
+import 'dart:async';
+
+import 'package:adark_frontend/core/notifications/chat_heads_up_banner.dart';
 import 'package:adark_frontend/core/routing/app_router.dart';
 import 'package:adark_frontend/core/services/session_management_service.dart';
 import 'package:adark_frontend/data/repositories/http_notification_repository.dart';
@@ -16,10 +19,35 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'package:adark_frontend/core/notifications/emergency_siren_service.dart';
 import 'package:adark_frontend/domain/entities/health/emergency_alert_data.dart';
 import 'package:adark_frontend/features/kindergarten_dashboard/screens/teacher/overview/emergency_alert_summary_screen.dart';
+
+class ChatIncomingEvent {
+  const ChatIncomingEvent({
+    required this.responseId,
+    required this.reportId,
+    required this.childId,
+    required this.classId,
+    required this.senderName,
+    required this.childName,
+    required this.preview,
+    required this.messageType,
+    required this.isForTeacher,
+  });
+
+  final String responseId;
+  final String reportId;
+  final String childId;
+  final String classId;
+  final String senderName;
+  final String childName;
+  final String preview;
+  final String messageType;
+  final bool isForTeacher;
+}
 
 class PushNotificationService {
   PushNotificationService._();
@@ -36,6 +64,19 @@ class PushNotificationService {
   String? _currentToken;
   Uri? _pendingLocation;
   int _tapSequence = 0;
+
+  /// ID báo cáo đang mở khung chat (nếu có) để ẩn banner đè lên cuộc trò chuyện.
+  String? activeChatReportId;
+  final Set<String> _notifiedResponseIds = <String>{};
+  final StreamController<ChatIncomingEvent> _chatStreamController =
+      StreamController<ChatIncomingEvent>.broadcast();
+
+  Stream<ChatIncomingEvent> get onIncomingChatMessage =>
+      _chatStreamController.stream;
+
+  void resetChatNotificationDedup() {
+    _notifiedResponseIds.clear();
+  }
 
   Future<void> init() async {
     if (_initialized || Firebase.apps.isEmpty) return;
@@ -99,8 +140,99 @@ class PushNotificationService {
     }
   }
 
+  void showChatNotification(ChatIncomingEvent event) {
+    if (event.responseId.isNotEmpty) {
+      if (_notifiedResponseIds.contains(event.responseId)) return;
+      _notifiedResponseIds.add(event.responseId);
+      if (_notifiedResponseIds.length > 200) {
+        _notifiedResponseIds.remove(_notifiedResponseIds.first);
+      }
+    }
+
+    _chatStreamController.add(event);
+
+    if (activeChatReportId != null && activeChatReportId == event.reportId) {
+      HapticFeedback.selectionClick();
+      return;
+    }
+
+    final overlay = rootNavigatorKey.currentState?.overlay;
+    if (overlay == null) return;
+
+    ChatHeadsUpBanner.show(
+      overlay,
+      senderName: event.senderName,
+      childName: event.childName,
+      preview: event.preview,
+      messageType: event.messageType,
+      isForTeacher: event.isForTeacher,
+      onTap: () => _navigateToChat(event),
+    );
+  }
+
+  void _navigateToChat(ChatIncomingEvent event) {
+    final location = event.isForTeacher
+        ? Uri(
+            path: '/teacher',
+            queryParameters: {
+              if (event.classId.isNotEmpty) 'classId': event.classId,
+              if (event.reportId.isNotEmpty) 'reportId': event.reportId,
+              if (event.childId.isNotEmpty) 'childId': event.childId,
+              'openChat': 'true',
+            },
+          )
+        : Uri(
+            path: '/parent',
+            queryParameters: {
+              if (event.reportId.isNotEmpty) 'reportId': event.reportId,
+              if (event.childId.isNotEmpty) 'childId': event.childId,
+              'openChat': 'true',
+            },
+          );
+    _openLocation(location);
+  }
+
   void _handleForegroundMessage(RemoteMessage message) {
-    final isEmergency = message.data['type'] == 'health_incident_alert';
+    final msgType = message.data['type'];
+    if (msgType == 'report_response' || msgType == 'report_response_reply') {
+      final isForTeacher = msgType == 'report_response';
+      final responseId = (message.data['response_id'] ?? '').toString().trim();
+      final reportId = (message.data['report_id'] ?? '').toString().trim();
+      final childId = (message.data['child_id'] ?? '').toString().trim();
+      final classId = (message.data['class_id'] ?? '').toString().trim();
+      final senderName = (message.data['sender_name'] ??
+              message.notification?.title ??
+              (isForTeacher ? 'Phụ huynh' : 'Giáo viên'))
+          .toString()
+          .trim();
+      final childName = (message.data['child_name'] ?? '').toString().trim();
+      final preview = (message.data['preview'] ??
+              message.notification?.body ??
+              'Đã gửi tin nhắn mới')
+          .toString()
+          .trim();
+      final messageType =
+          (message.data['message_type'] ?? 'text').toString().trim();
+
+      if (reportId.isNotEmpty) {
+        showChatNotification(
+          ChatIncomingEvent(
+            responseId: responseId,
+            reportId: reportId,
+            childId: childId,
+            classId: classId,
+            senderName: senderName,
+            childName: childName,
+            preview: preview,
+            messageType: messageType,
+            isForTeacher: isForTeacher,
+          ),
+        );
+        return;
+      }
+    }
+
+    final isEmergency = msgType == 'health_incident_alert';
     if (isEmergency) {
       final alert = EmergencyAlertData.fromMap(message.data);
       // Kích hoạt còi hú báo động ngay lập tức
@@ -139,6 +271,10 @@ class PushNotificationService {
   void handleNotificationTap(RemoteMessage message) {
     final location = _locationForMessage(message.data);
     if (location == null) return;
+    _openLocation(location);
+  }
+
+  void _openLocation(Uri location) {
     _pendingLocation = location.replace(queryParameters: {
       ...location.queryParameters,
       'notification': '${++_tapSequence}',
@@ -204,11 +340,22 @@ class PushNotificationService {
       return Uri(path: '/parent', queryParameters: {
         'reportId': reportId,
         'childId': childId,
+        if (type == 'report_response_reply') 'openChat': 'true',
       });
     }
 
     if (type == 'report_response') {
-      return Uri(path: '/teacher');
+      final reportId = text('report_id');
+      final classId = text('class_id');
+      return Uri(
+        path: '/teacher',
+        queryParameters: {
+          if (classId != null) 'classId': classId,
+          if (reportId != null) 'reportId': reportId,
+          if (childId != null) 'childId': childId,
+          if (reportId != null && childId != null) 'openChat': 'true',
+        },
+      );
     }
 
     if (type == 'leave_request_reviewed') {
