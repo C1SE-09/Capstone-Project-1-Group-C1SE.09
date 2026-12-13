@@ -1124,7 +1124,8 @@ void main() {
   });
 
   testWidgets('Teacher timetable capture — Figma 454:931', (tester) async {
-    final day = DateTime.now().weekday - 1;
+    // Chủ nhật (weekday 7) không có tab ngày → ghim về Thứ Bảy để fixture luôn hiển thị.
+    final day = DateTime.now().weekday.clamp(1, 6) - 1;
     final repository = _FigmaScheduleRepository([
       _timetableFixture(
         'arrival',
@@ -1200,7 +1201,7 @@ void main() {
 
   testWidgets('Parent timetable sheet capture — Figma 454:2287',
       (tester) async {
-    final day = DateTime.now().weekday - 1;
+    final day = DateTime.now().weekday.clamp(1, 6) - 1;
     final repository = _FigmaScheduleRepository([
       _timetableFixture(
         'breakfast',
