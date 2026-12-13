@@ -103,6 +103,8 @@ class _ReviewTeacherRepository extends TeacherRepository {
     String? childId,
     String? classId,
     Map<String, String?>? extraction,
+    Map<String, Map<String, String?>>? childOverrides,
+    Map<String, String?>? classWideExtraction,
   }) async =>
       {
         'draft_report_ids': ['draft-$kind-${childId ?? classId}'],

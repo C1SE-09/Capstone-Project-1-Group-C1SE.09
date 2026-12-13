@@ -102,3 +102,40 @@ def test_resolve_conflicts_in_text():
     assert resolve_conflicts_in_text(text, "meals") == "ăn cháo, ăn không ngon"
     assert resolve_conflicts_in_text(None, "meals") is None
     assert resolve_conflicts_in_text("", "meals") is None
+
+
+def test_merge_extraction_appends_when_no_conflict_and_child_wins_on_conflict():
+    from app.services.draft_report_service import _merge_extraction
+
+    class_wide = {
+        "meals": "ăn cơm ngon",
+        "sleeping": "ngủ trưa say",
+        "health": "khỏe mạnh",
+        "activities": "vẽ tranh, chơi xếp hình",
+        "mood": "vui vẻ",
+    }
+    child_override = {
+        "meals": "uống sữa",
+        "sleeping": "ngủ không ngon",
+        "health": "sốt nhẹ",
+        "activities": "tô màu",
+        "mood": None,
+    }
+
+    merged = _merge_extraction(class_wide, child_override)
+    assert merged["activities"] == "vẽ tranh, chơi xếp hình, tô màu"
+    assert merged["meals"] == "ăn cơm ngon, uống sữa"
+    assert merged["sleeping"] == "ngủ không ngon"
+    assert merged["health"] == "sốt nhẹ"
+    assert merged["mood"] == "vui vẻ"
+
+
+def test_merge_extraction_deduplicates_identical_phrases():
+    from app.services.draft_report_service import _merge_extraction
+
+    merged = _merge_extraction(
+        {"mood": "vui vẻ", "health": "khỏe mạnh"},
+        {"mood": "vui vẻ", "health": "khỏe mạnh, ho nhẹ"},
+    )
+    assert merged["mood"] == "vui vẻ"
+    assert merged["health"] == "ho nhẹ"

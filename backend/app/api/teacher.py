@@ -1611,6 +1611,13 @@ def approve_item(
                 )
             # Override class-wide content nếu user đã sửa
             final_class_wide = user_extraction if user_extraction else class_wide_extraction
+            # Nếu frontend gửi kèm nội dung hiện tại của từng bé (đã sửa tay,
+            # đã loại bé bị bỏ) thì dùng; không thì lấy từ extraction gốc.
+            final_child_overrides = (
+                payload.child_overrides
+                if payload.child_overrides is not None
+                else child_extractions
+            )
             # Pass child_overrides hiện có để merge khi tạo draft
             result = create_classwide_drafts(
                 db=db,
@@ -1618,7 +1625,7 @@ def approve_item(
                 voice_record_id=payload.voice_record_id,
                 teacher_id=teacher_id,
                 class_wide_extraction=final_class_wide,
-                child_overrides=child_extractions,
+                child_overrides=final_child_overrides,
             )
             skipped_count = result.get("skipped_absent_count", 0)
             note = (
@@ -1653,7 +1660,11 @@ def approve_item(
                 child_id=payload.child_id,
                 voice_record_id=payload.voice_record_id,
                 teacher_id=teacher_id,
-                class_wide_extraction=class_wide_extraction,
+                class_wide_extraction=(
+                    payload.class_wide_extraction
+                    if payload.class_wide_extraction is not None
+                    else class_wide_extraction
+                ),
                 child_override=child_override,
             )
             return ApproveItemResponse(

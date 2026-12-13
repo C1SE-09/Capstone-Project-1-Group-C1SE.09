@@ -21,6 +21,7 @@ from app.models.attendance import AttendanceRecord, AttendanceStatus
 from app.models.base import Base
 from app.models.child import Child, ChildStatus
 from app.models.report import (
+    ActivityEntry,
     DailyReport,
     VoiceRecord,
     VoiceRecordScope,
@@ -198,6 +199,48 @@ def test_create_classwide_drafts_only_checks_target_report_date(db_session):
 
     assert res["count"] == 1
     assert res["skipped_absent_count"] == 0
+
+
+def test_classwide_drafts_keep_child_override_merged_with_classwide(db_session):
+    """Duyệt cả lớp sau khi bé đã có phần riêng không được xoá mất phần riêng của bé."""
+    today = date(2026, 12, 12)
+    cls, teacher, _, voice = _setup_class_fixture(db_session, report_date=today)
+
+    child = Child(
+        child_id=uuid.uuid4(),
+        class_id=cls.class_id,
+        full_name="Vũ Ngọc Diệp",
+        status=ChildStatus.ENROLLED,
+    )
+    db_session.add(child)
+    db_session.flush()
+
+    res = create_classwide_drafts(
+        db=db_session,
+        class_id=cls.class_id,
+        voice_record_id=voice.voice_record_id,
+        teacher_id=teacher.teacher_id,
+        class_wide_extraction={"sleeping": "ngủ trưa say", "meals": "ăn cơm ngon"},
+        child_overrides={
+            str(child.child_id): {"sleeping": "ngủ không ngon", "health": "sốt nhẹ"}
+        },
+        report_date=today,
+    )
+    assert res["count"] == 1
+
+    report = db_session.query(DailyReport).filter(
+        DailyReport.child_id == child.child_id
+    ).one()
+    entries = {
+        e.category.value: e.description
+        for e in db_session.query(ActivityEntry).filter(
+            ActivityEntry.daily_report_id == report.daily_report_id
+        )
+    }
+    # Bé thắng khi mâu thuẫn, cộng dồn khi bổ sung
+    assert entries["nap"] == "ngủ không ngon"
+    assert entries["meal"] == "ăn cơm ngon"
+    assert entries["health"] == "sốt nhẹ"
 
 
 def test_approve_item_classwide_endpoint_excludes_absent(db_session, monkeypatch):

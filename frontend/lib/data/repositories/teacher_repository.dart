@@ -137,6 +137,8 @@ abstract class TeacherRepositoryBase {
     String? childId,
     String? classId,
     Map<String, String?>? extraction,
+    Map<String, Map<String, String?>>? childOverrides,
+    Map<String, String?>? classWideExtraction,
   });
 
   /// Gửi batch các draft reports đã được user duyệt trước đó.
@@ -632,6 +634,8 @@ class TeacherRepository implements TeacherRepositoryBase {
     String? childId,
     String? classId,
     Map<String, String?>? extraction,
+    Map<String, Map<String, String?>>? childOverrides,
+    Map<String, String?>? classWideExtraction,
   }) async {
     // Build body (only include optional fields when present)
     final body = <String, dynamic>{
@@ -642,6 +646,9 @@ class TeacherRepository implements TeacherRepositoryBase {
     if (childId != null) body['child_id'] = childId;
     if (classId != null) body['class_id'] = classId;
     if (extraction != null) body['extraction'] = extraction;
+    if (childOverrides != null) body['child_overrides'] = childOverrides;
+    if (classWideExtraction != null)
+      body['class_wide_extraction'] = classWideExtraction;
 
     try {
       final response = await _dio.post<Map<String, dynamic>>(
