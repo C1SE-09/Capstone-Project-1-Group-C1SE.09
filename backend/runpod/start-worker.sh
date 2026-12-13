@@ -92,6 +92,14 @@ if [[ -n "$TAILSCALE_AUTHKEY" ]]; then
     curl -fsSL https://tailscale.com/install.sh | sh || echo "⚠️  Không cài được tailscale"
   fi
   if command -v tailscale >/dev/null 2>&1 && ! tailscale ip -4 >/dev/null 2>&1; then
+    # Pod là container, không có systemd → tailscaled không tự chạy. Khởi động tay.
+    if ! pgrep -x tailscaled >/dev/null 2>&1; then
+      log "Khởi động tailscaled (container không có systemd)"
+      mkdir -p /var/run/tailscale /var/lib/tailscale
+      nohup tailscaled --state=/var/lib/tailscale/tailscaled.state \
+        --socket=/var/run/tailscale/tailscaled.sock > /tmp/tailscaled.log 2>&1 &
+      sleep 3
+    fi
     log "Đăng nhập tailnet"
     tailscale up --authkey="$TAILSCALE_AUTHKEY" --hostname="runpod-$(hostname)" --accept-routes \
       || echo "⚠️  tailscale up thất bại"
