@@ -41,6 +41,14 @@ log() { echo -e "\n\033[1;36m==> $1\033[0m"; }
 # ── Cache HF trên NV ────────────────────────────────────────────────────────
 export HF_HOME="$NV_ROOT/.hf-cache"
 
+# ── Mạng: VPS chỉ mở Redis/Postgres/MinIO trên tailnet ─────────────────────
+# .env phải trỏ tới IP Tailscale của VPS (vd 100.81.43.3), KHÔNG phải IP công khai.
+REDIS_URL_VALUE="$(grep -E '^REDIS_URL=' .env 2>/dev/null | cut -d= -f2- || true)"
+echo "==> VPS (tailnet): $(cat "$NV_ROOT/vps_ip" 2>/dev/null || true)"
+echo "==> Redis: ${REDIS_URL_VALUE%%@*}@..."
+echo "    (Nếu .env còn dùng IP công khai thì sửa sang IP Tailscale của VPS)"
+
+
 # ── Tự phục hồi nếu thiếu venv ──────────────────────────────────────────────
 VPS_IP="$(cat "$NV_ROOT/vps_ip" 2>/dev/null || true)"
 if [[ ! -f "$VENV_DIR/bin/python" ]]; then
@@ -70,6 +78,25 @@ if ! command -v git >/dev/null 2>&1; then
     apt-get install -y -qq "${APT_OPTS[@]}" git >/dev/null 2>&1 \
       || echo "    (không cài được git — worker vẫn chạy bình thường)"
   fi
+fi
+
+# ── Tailscale: vào cùng tailnet với VPS ─────────────────────────────────────
+# Redis/Postgres/MinIO trên VPS chỉ nghe trên IP Tailscale (100.x), không mở ra
+# Internet. Container disk của pod bị xoá khi migrate pod mới nên tailscale phải
+# cài lại. Authkey lấy từ admin.tailscale.com → Settings → Keys.
+# KHÔNG chặn worker: nếu tailscale lỗi thì vẫn thử chạy (có thể .env dùng IP công khai).
+TAILSCALE_AUTHKEY="${TAILSCALE_AUTHKEY:-$(grep -E '^TAILSCALE_AUTHKEY=' .env 2>/dev/null | cut -d= -f2- || true)}"
+if [[ -n "$TAILSCALE_AUTHKEY" ]]; then
+  if ! command -v tailscale >/dev/null 2>&1; then
+    log "Thiếu tailscale — cài từ tailscale.com"
+    curl -fsSL https://tailscale.com/install.sh | sh || echo "⚠️  Không cài được tailscale"
+  fi
+  if command -v tailscale >/dev/null 2>&1 && ! tailscale ip -4 >/dev/null 2>&1; then
+    log "Đăng nhập tailnet"
+    tailscale up --authkey="$TAILSCALE_AUTHKEY" --hostname="runpod-$(hostname)" --accept-routes \
+      || echo "⚠️  tailscale up thất bại"
+  fi
+  command -v tailscale >/dev/null 2>&1 && tailscale status 2>/dev/null | head -5 || true
 fi
 
 # shellcheck disable=SC1091
