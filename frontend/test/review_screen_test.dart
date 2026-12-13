@@ -837,6 +837,8 @@ class MockTeacherRepo extends TeacherRepository {
     String? childId,
     String? classId,
     Map<String, String?>? extraction,
+    Map<String, Map<String, String?>>? childOverrides,
+    Map<String, String?>? classWideExtraction,
   }) async {
     if (uniqueDraftIdsPerItem) {
       final id = kind == 'classwide'

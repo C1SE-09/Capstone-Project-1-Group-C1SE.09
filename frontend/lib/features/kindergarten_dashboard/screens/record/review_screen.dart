@@ -479,6 +479,50 @@ class _ReviewScreenState extends State<ReviewScreen> {
     }
   }
 
+  /// Gom nội dung HIỆN TẠI (đã sửa tay) của từng bé để gửi kèm khi duyệt cả lớp.
+  /// Chỉ gồm bé ĐÃ ĐƯỢC DUYỆT riêng → duyệt lớp không tự thêm phần riêng cho bé
+  /// chưa duyệt, và không "hồi sinh" nội dung của bé đã bị loại bỏ.
+  Map<String, Map<String, String?>> _currentChildOverrides() {
+    final result = <String, Map<String, String?>>{};
+    for (final item in items) {
+      if (item.kind == ObservationKind.classwide ||
+          item.kind == ObservationKind.unmatched) {
+        continue;
+      }
+      if (item.decision != ObservationDecision.approved) continue;
+      final childId = item.childId;
+      if (childId == null || childId.isEmpty) continue;
+      result[childId] = {
+        if (item.eating.isNotEmpty) 'meals': item.eating,
+        if (item.sleep.isNotEmpty) 'sleeping': item.sleep,
+        if (item.health.isNotEmpty) 'health': item.health,
+        if (item.activities.isNotEmpty) 'activities': item.activities,
+        if (item.mood.isNotEmpty) 'mood': item.mood,
+        if (item.note.isNotEmpty) 'teacher_note': item.note,
+      };
+    }
+    return result;
+  }
+
+  /// Nội dung HIỆN TẠI (đã sửa tay) của mục "Chung cả lớp", nếu có.
+  /// Dùng khi duyệt mục riêng của bé để merge với bản lớp mới nhất,
+  /// không phải bản gốc từ dữ liệu trích xuất.
+  Map<String, String?>? _currentClasswideExtraction() {
+    for (final item in items) {
+      if (item.kind != ObservationKind.classwide) continue;
+      final extraction = <String, String?>{
+        if (item.eating.isNotEmpty) 'meals': item.eating,
+        if (item.sleep.isNotEmpty) 'sleeping': item.sleep,
+        if (item.health.isNotEmpty) 'health': item.health,
+        if (item.activities.isNotEmpty) 'activities': item.activities,
+        if (item.mood.isNotEmpty) 'mood': item.mood,
+        if (item.note.isNotEmpty) 'teacher_note': item.note,
+      };
+      return extraction.isEmpty ? null : extraction;
+    }
+    return null;
+  }
+
   /// Approve 1 item (gọi POST /api/teacher/reports/approve-item).
   /// Item được approve sẽ được backend tạo draft NGAY và trả về list draft_report_ids.
   /// Lưu vào [approvedDraftIds] để gom lại gửi batch.
@@ -551,6 +595,12 @@ class _ReviewScreenState extends State<ReviewScreen> {
         childId: childId,
         classId: classId,
         extraction: extraction,
+        childOverrides: kind == 'classwide'
+            ? _currentChildOverrides()
+            : null,
+        classWideExtraction: kind == 'child'
+            ? _currentClasswideExtraction()
+            : null,
       );
 
       // Parse draft_report_ids từ response (List<dynamic> các UUID string)

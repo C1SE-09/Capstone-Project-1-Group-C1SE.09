@@ -11,7 +11,9 @@ Dùng cho flow Auto-detect (Task #57 extension):
   - "unmatched": không tạo draft (user phải gán cho child trước)
 
 Quy tắc merge content:
-  final_X = child_override.X ?? class_wide.X ?? None
+  - Mục trống ở bé → lấy của cả lớp bù vào.
+  - Cả lớp và bé đều có → cộng dồn nếu không mâu thuẫn; nếu mâu thuẫn thì
+    của bé (đứng sau) thắng và loại bỏ phần đối nghịch của cả lớp.
 
 Upsert logic:
   Dùng UniqueConstraint(child_id, report_date) để 1 bé chỉ có tối đa 1 draft / ngày.
@@ -19,8 +21,8 @@ Upsert logic:
 
 Quan trọng:
   - KHÔNG dùng ClassBroadcastReport (giữ tương thích nhưng không tạo mới)
-  - Class-wide content LUÔN là default template
-  - Child override REPLACE các field class-wide
+  - Class-wide content LUÔN là default template (đứng trước, không bao giờ đè bé)
+  - Child override cộng dồn khi bổ sung và REPLACE phần mâu thuẫn của class-wide
 """
 
 from __future__ import annotations
@@ -43,6 +45,7 @@ from app.models.user import Class_
 from sqlalchemy.orm import Session
 
 from app.config import get_today
+from app.services.conflict_resolution_service import merge_category_phrases
 
 logger = logging.getLogger(__name__)
 
@@ -71,10 +74,15 @@ def _merge_extraction(
     child_override: dict[str, str | None] | None,
 ) -> dict[str, str | None]:
     """
-    Merge class-wide default + child override.
+    Merge class-wide default + child override với xử lý mâu thuẫn.
 
     Logic:
-        final_X = child_override[X] ?? class_wide[X] ?? None
+        - Chỉ có 1 bên → lấy bên đó.
+        - Cả hai bên đều có → luôn đặt class_wide trước, child_override sau
+          rồi chạy merge_category_phrases:
+            + Không mâu thuẫn → cộng dồn (vd: "xếp hình" + "tô màu" -> "xếp hình, tô màu").
+            + Có mâu thuẫn → phần của bé thắng và đè phần đối nghịch của cả lớp
+              (class-wide không bao giờ đè lên bé).
 
     Args:
         class_wide: Content cho cả lớp (None nếu không có)
@@ -86,10 +94,19 @@ def _merge_extraction(
     class_wide = class_wide or {}
     child_override = child_override or {}
 
-    merged = {}
+    merged: dict[str, str | None] = {}
     for key, _, _ in FIELDS_MAPPING:
-        # Child override wins; fallback to class-wide
-        merged[key] = child_override.get(key) or class_wide.get(key)
+        cw_raw = class_wide.get(key)
+        ch_raw = child_override.get(key)
+        cw_val = str(cw_raw).strip() if cw_raw and str(cw_raw).strip() else None
+        ch_val = str(ch_raw).strip() if ch_raw and str(ch_raw).strip() else None
+
+        if cw_val and ch_val:
+            base_phrases = [p.strip() for p in cw_val.split(",") if p.strip()]
+            resolved = merge_category_phrases(base_phrases, ch_val, key)
+            merged[key] = ", ".join(resolved) if resolved else None
+        else:
+            merged[key] = ch_val or cw_val
     return merged
 
 
@@ -290,7 +307,19 @@ def create_classwide_drafts(
         )
 
         note_val = None
-        if class_wide_extraction:
+        child_override = child_overrides.get(child_id) or child_overrides.get(
+            child.full_name
+        )
+        # Ghép class-wide (đứng trước) + phần riêng của bé (đứng sau) để thứ tự
+        # duyệt nào cũng không làm mất nội dung riêng của bé.
+        merged = _merge_extraction(class_wide_extraction, child_override)
+        if child_override:
+            note_val = (
+                child_override.get("teacher_note")
+                or child_override.get("notes")
+                or child_override.get("note")
+            )
+        if not note_val and class_wide_extraction:
             note_val = (
                 class_wide_extraction.get("teacher_note")
                 or class_wide_extraction.get("notes")
@@ -298,8 +327,8 @@ def create_classwide_drafts(
             )
         report.summary_text = note_val.strip() if note_val else None
 
-        # Tạo ActivityEntry từ class-wide content
-        _populate_activities(db, report, class_wide_extraction or {})
+        # Tạo ActivityEntry từ nội dung đã merge
+        _populate_activities(db, report, merged)
 
         draft_ids.append(report.daily_report_id)
         child_id_to_report_id[child_id] = str(report.daily_report_id)
