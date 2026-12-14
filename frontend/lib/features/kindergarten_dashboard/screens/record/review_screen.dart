@@ -123,6 +123,16 @@ class _ReviewScreenState extends State<ReviewScreen> {
     });
   }
 
+  /// Override extraction của 1 bé trong child_extractions.
+  /// Backend có thể trả key theo child_id hoặc full_name.
+  dynamic _childOverrideFor(ExtractionData? ext, Child child) {
+    final map = ext?.childExtractions;
+    if (map == null || map.isEmpty) return null;
+    if (map.containsKey(child.id)) return map[child.id];
+    if (map.containsKey(child.name)) return map[child.name];
+    return null;
+  }
+
   bool _hasAnyLegacyContent(ExtractionData ext) {
     return (ext.meals?.trim().isNotEmpty ?? false) ||
         (ext.sleeping?.trim().isNotEmpty ?? false) ||
@@ -143,19 +153,43 @@ class _ReviewScreenState extends State<ReviewScreen> {
       // nhưng giữ lại để không vỡ các entry-point cũ nếu còn gọi tới).
       if (widget.mode == RecordMode.child && widget.child != null) {
         final c = widget.child!;
-        final meals =
-            ext?.meals?.trim().isNotEmpty == true ? ext!.meals!.trim() : '';
-        final sleep = ext?.sleeping?.trim().isNotEmpty == true
-            ? ext!.sleeping!.trim()
-            : '';
-        final activities = ext?.activities?.trim().isNotEmpty == true
-            ? ext!.activities!.trim()
-            : '';
-        final mood =
-            ext?.mood?.trim().isNotEmpty == true ? ext!.mood!.trim() : '';
-        final health =
-            ext?.health?.trim().isNotEmpty == true ? ext!.health!.trim() : '';
-        final note =
+        // Auto-detect flow trả kết quả trong child_extractions (các field
+        // top-level meals/sleeping/... là null). Nếu top-level rỗng thì đọc
+        // override của đúng bé này để thẻ review không bị trống.
+        final childData = _childOverrideFor(ext, c);
+        String pickFromChild(String key) {
+          if (childData is! Map) return '';
+          final v = childData[key];
+          final s = v?.toString().trim();
+          return s ?? '';
+        }
+
+        String pick(String topLevel, String childKey) {
+          final top = topLevel.trim();
+          if (top.isNotEmpty) return top;
+          return pickFromChild(childKey);
+        }
+
+        final meals = pick(
+            ext?.meals?.trim().isNotEmpty == true ? ext!.meals!.trim() : '',
+            'meals');
+        final sleep = pick(
+            ext?.sleeping?.trim().isNotEmpty == true
+                ? ext!.sleeping!.trim()
+                : '',
+            'sleeping');
+        final activities = pick(
+            ext?.activities?.trim().isNotEmpty == true
+                ? ext!.activities!.trim()
+                : '',
+            'activities');
+        final mood = pick(
+            ext?.mood?.trim().isNotEmpty == true ? ext!.mood!.trim() : '',
+            'mood');
+        final health = pick(
+            ext?.health?.trim().isNotEmpty == true ? ext!.health!.trim() : '',
+            'health');
+        final note = pick(
             ext?.rawJson?['teacher_note']?.toString().trim().isNotEmpty == true
                 ? ext!.rawJson!['teacher_note']!.toString().trim()
                 : (ext?.rawJson?['notes']?.toString().trim().isNotEmpty == true
@@ -163,7 +197,8 @@ class _ReviewScreenState extends State<ReviewScreen> {
                     : (ext?.rawJson?['note']?.toString().trim().isNotEmpty ==
                             true
                         ? ext!.rawJson!['note']!.toString().trim()
-                        : ''));
+                        : '')),
+            'notes');
 
         return [
           ObservationItem(
@@ -519,6 +554,18 @@ class _ReviewScreenState extends State<ReviewScreen> {
         if (item.note.isNotEmpty) 'teacher_note': item.note,
       };
       return extraction.isEmpty ? null : extraction;
+    }
+    // Luồng ghi riêng cho 1 bé không có mục classwide → dùng bản lớp gốc của
+    // bản ghi (nếu có) để backend vẫn merge được đúng khi duyệt mục của bé.
+    if (widget.mode == RecordMode.child) {
+      final cw = (currentExtraction ?? widget.extraction)?.classWideExtraction;
+      if (cw == null || cw.isEmpty) return null;
+      final mapped = <String, String?>{};
+      cw.forEach((key, value) {
+        final s = value?.toString().trim() ?? '';
+        if (s.isNotEmpty) mapped[key] = s;
+      });
+      return mapped.isEmpty ? null : mapped;
     }
     return null;
   }
