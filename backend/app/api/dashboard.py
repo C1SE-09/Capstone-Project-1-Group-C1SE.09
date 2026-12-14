@@ -351,15 +351,15 @@ def get_teacher_classes(
         if class_ is None:
             continue
 
-        total = (
+        raw_total = (
             db.query(func.count(Child.child_id))
             .filter(
                 Child.class_id == cid,
                 Child.status == ChildStatus.ENROLLED,
             )
             .scalar()
-            or 0
         )
+        total = raw_total if isinstance(raw_total, int) and not isinstance(raw_total, bool) else 0
 
         # Thống kê báo cáo hôm nay (chỉ lấy cột cần thiết thay vì load full ORM)
         completed = 0
