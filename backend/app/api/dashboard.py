@@ -21,7 +21,7 @@ from datetime import UTC, date, datetime
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from sqlalchemy import text
+from sqlalchemy import func, text
 from sqlalchemy.engine import Engine, Row
 from sqlalchemy.orm import Session, selectinload
 
@@ -351,49 +351,47 @@ def get_teacher_classes(
         if class_ is None:
             continue
 
-        children = (
-            db.query(Child)
+        raw_total = (
+            db.query(func.count(Child.child_id))
             .filter(
                 Child.class_id == cid,
                 Child.status == ChildStatus.ENROLLED,
             )
-            .all()
+            .scalar()
         )
-        total = len(children)
-        child_ids = [c.child_id for c in children]
+        total = raw_total if isinstance(raw_total, int) and not isinstance(raw_total, bool) else 0
 
-        # Thống kê báo cáo hôm nay
-        today = get_today()
-        reports = (
-            db.query(DailyReport)
-            .filter(
-                DailyReport.child_id.in_(child_ids),
-                DailyReport.report_date == today,
+        # Thống kê báo cáo hôm nay (chỉ lấy cột cần thiết thay vì load full ORM)
+        completed = 0
+        draft = 0
+        if total > 0:
+            today = get_today()
+            report_rows = (
+                db.query(DailyReport.child_id, DailyReport.status)
+                .join(Child, DailyReport.child_id == Child.child_id)
+                .filter(
+                    Child.class_id == cid,
+                    Child.status == ChildStatus.ENROLLED,
+                    DailyReport.report_date == today,
+                )
+                .all()
             )
-            .all()
-            if child_ids
-            else []
-        )
-        by_child: dict[Any, DailyReport] = {
-            r.child_id: r for r in reports if r.child_id is not None
-        }
-
-        completed = sum(
-            1
-            for c in child_ids
-            if c in by_child
-            and by_child[c].status
-            in (
-                DailyReportStatus.PUBLISHED,
-                DailyReportStatus.SENT,
-                DailyReportStatus.READ,
+            by_child: dict[Any, DailyReportStatus] = {
+                r_child_id: r_status
+                for r_child_id, r_status in report_rows
+                if r_child_id is not None
+            }
+            completed = sum(
+                1
+                for st in by_child.values()
+                if st
+                in (
+                    DailyReportStatus.PUBLISHED,
+                    DailyReportStatus.SENT,
+                    DailyReportStatus.READ,
+                )
             )
-        )
-        draft = sum(
-            1
-            for c in child_ids
-            if c in by_child and by_child[c].status == DailyReportStatus.DRAFT
-        )
+            draft = sum(1 for st in by_child.values() if st == DailyReportStatus.DRAFT)
         missing = total - completed - draft
 
         cls_teachers = get_class_teachers(db, cid) or [teacher]
@@ -768,6 +766,49 @@ def get_parent(
     }
 
 
+def _build_children_overview_batch(db: Session, children: list[Child]) -> list[dict]:
+    """Batch load Class_ and Teacher for a list of children to avoid N+1 queries."""
+    class_ids = {c.class_id for c in children if c.class_id is not None}
+    classes_by_id: dict[Any, Class_] = {}
+    teachers_by_class_id: dict[Any, Teacher] = {}
+    if class_ids:
+        classes = db.query(Class_).filter(Class_.class_id.in_(class_ids)).all()
+        classes_by_id = {cls.class_id: cls for cls in classes}
+        teachers = db.query(Teacher).filter(Teacher.class_id.in_(class_ids)).all()
+        for t in teachers:
+            if t.class_id is not None and t.class_id not in teachers_by_class_id:
+                teachers_by_class_id[t.class_id] = t
+
+    overviews: list[dict] = []
+    for child in children:
+        class_name = ""
+        teacher_name = ""
+        teacher_id = None
+        teacher_phone = None
+        room_number = None
+        if child.class_id and child.class_id in classes_by_id:
+            class_ = classes_by_id[child.class_id]
+            class_name = class_.name
+            room_number = class_.room_number
+            teacher = teachers_by_class_id.get(class_.class_id)
+            if teacher:
+                teacher_name = teacher.full_name
+                teacher_id = str(teacher.teacher_id)
+                teacher_phone = teacher.phone
+
+        overviews.append(
+            {
+                "child": _child_dict(child),
+                "class_name": class_name,
+                "teacher_name": teacher_name,
+                "teacher_id": teacher_id,
+                "teacher_phone": teacher_phone,
+                "room_number": room_number,
+            }
+        )
+    return overviews
+
+
 def _build_child_overview(db: Session, child: Child) -> dict:
     class_name = ""
     teacher_name = ""
@@ -906,7 +947,12 @@ def get_parent_all_children(
     current_user: User = Depends(require_any_role("parent", "admin")),
 ):
     """Trả về danh sách toàn bộ các bé của phụ huynh kèm lớp và giáo viên."""
-    parent = db.query(Parent).filter(Parent.parent_id == parent_id).first()
+    parent = (
+        db.query(Parent)
+        .options(selectinload(Parent.children))
+        .filter(Parent.parent_id == parent_id)
+        .first()
+    )
     if not parent:
         raise HTTPException(status_code=404, detail="Parent not found")
     if role_of(current_user) == "parent" and current_user.parent_id != parent_id:
@@ -928,7 +974,7 @@ def get_parent_all_children(
     )
     children.extend(child for child in direct_children if child not in children)
 
-    return [_build_child_overview(db, c) for c in children]
+    return _build_children_overview_batch(db, children)
 
 
 # ---------------------------------------------------------------------------
