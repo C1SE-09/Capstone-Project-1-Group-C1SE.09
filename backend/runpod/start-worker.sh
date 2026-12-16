@@ -41,8 +41,44 @@ log() { echo -e "\n\033[1;36m==> $1\033[0m"; }
 # ── Cache HF trên NV ────────────────────────────────────────────────────────
 export HF_HOME="$NV_ROOT/.hf-cache"
 
-# ── Tự phục hồi nếu thiếu venv ──────────────────────────────────────────────
+
+# ── SSH tunnel tới VPS: Redis/Postgres/MinIO chỉ mở trên tailnet ────────────
+# Pod RunPod là container không có TUN/CAP_NET_ADMIN → KHÔNG chạy được Tailscale.
+# Thay vào đó: mở SSH tunnel (cổng 22 mở công khai) sang VPS, chuyển 6379/5432/9000
+# về localhost trong pod. .env dùng localhost thay vì IP.
+# Key pod→VPS: /root/.ssh/vps_tunnel (pub key đã thêm vào authorized_keys trên VPS).
+# VPS_TAILNET_IP = IP Tailscale của VPS (nơi Redis/Postgres/MinIO đang nghe).
 VPS_IP="$(cat "$NV_ROOT/vps_ip" 2>/dev/null || true)"
+TUNNEL_KEY="${TUNNEL_KEY:-/root/.ssh/vps_tunnel}"
+VPS_TAILNET_IP="${VPS_TAILNET_IP:-100.81.43.3}"
+
+ports_listening() {
+  ss -lnt 2>/dev/null | grep ":6379 " >/dev/null \
+    && ss -lnt 2>/dev/null | grep ":5432 " >/dev/null \
+    && ss -lnt 2>/dev/null | grep ":9000 " >/dev/null
+}
+
+if [[ -n "$VPS_IP" && -f "$TUNNEL_KEY" ]]; then
+  if ports_listening; then
+    log "Tunnel tới VPS đã mở (6379/5432/9000 trên localhost)"
+  else
+    log "Mở SSH tunnel tới VPS ($VPS_IP → $VPS_TAILNET_IP)"
+    ssh -f -N \
+      -L "6379:${VPS_TAILNET_IP}:6379" \
+      -L "5432:${VPS_TAILNET_IP}:5432" \
+      -L "9000:${VPS_TAILNET_IP}:9000" \
+      -i "$TUNNEL_KEY" \
+      -o StrictHostKeyChecking=accept-new \
+      -o ConnectTimeout=10 \
+      -o ServerAliveInterval=30 \
+      -o ServerAliveCountMax=3 \
+      -o ExitOnForwardFailure=yes \
+      "root@${VPS_IP}" || echo "⚠️  Không mở được SSH tunnel"
+    sleep 1
+  fi
+fi
+
+# ── Tự phục hồi nếu thiếu venv ──────────────────────────────────────────────
 if [[ ! -f "$VENV_DIR/bin/python" ]]; then
   if [[ -z "$VPS_IP" ]]; then
     echo "❌ Chưa có virtualenv và không biết IP VPS để cài lại." >&2
@@ -70,6 +106,36 @@ if ! command -v git >/dev/null 2>&1; then
     apt-get install -y -qq "${APT_OPTS[@]}" git >/dev/null 2>&1 \
       || echo "    (không cài được git — worker vẫn chạy bình thường)"
   fi
+fi
+
+# ── (tuỳ chọn) Tailscale: CHỈ dùng khi pod cho phép TUN + CAP_NET_ADMIN ──────
+# Mặc định pod RunPod không cho nên phần này bị bỏ qua; tunnel SSH ở trên lo việc
+# kết nối. Nếu pod nào chạy được Tailscale thì set TAILSCALE_AUTHKEY trong .env,
+# và đặt VPS_TAILNET_IP để tunnel (nếu dùng) trỏ đúng IP tailnet.
+TAILSCALE_AUTHKEY="${TAILSCALE_AUTHKEY:-$(grep -E '^TAILSCALE_AUTHKEY=' .env 2>/dev/null | cut -d= -f2- || true)}"
+if [[ -n "$TAILSCALE_AUTHKEY" ]] && [[ ! -e /dev/net/tun ]]; then
+  echo "==> Bỏ qua Tailscale: pod không có /dev/net/tun (dùng SSH tunnel thay thế)"
+  TAILSCALE_AUTHKEY=""
+fi
+if [[ -n "$TAILSCALE_AUTHKEY" ]]; then
+  if ! command -v tailscale >/dev/null 2>&1; then
+    log "Thiếu tailscale — cài từ tailscale.com"
+    curl -fsSL https://tailscale.com/install.sh | sh || echo "⚠️  Không cài được tailscale"
+  fi
+  if command -v tailscale >/dev/null 2>&1 && ! tailscale ip -4 >/dev/null 2>&1; then
+    # Pod là container, không có systemd → tailscaled không tự chạy. Khởi động tay.
+    if ! pgrep -x tailscaled >/dev/null 2>&1; then
+      log "Khởi động tailscaled (container không có systemd)"
+      mkdir -p /var/run/tailscale /var/lib/tailscale
+      nohup tailscaled --state=/var/lib/tailscale/tailscaled.state \
+        --socket=/var/run/tailscale/tailscaled.sock > /tmp/tailscaled.log 2>&1 &
+      sleep 3
+    fi
+    log "Đăng nhập tailnet"
+    tailscale up --authkey="$TAILSCALE_AUTHKEY" --hostname="runpod-$(hostname)" --accept-routes \
+      || echo "⚠️  tailscale up thất bại"
+  fi
+  command -v tailscale >/dev/null 2>&1 && tailscale status 2>/dev/null | head -5 || true
 fi
 
 # shellcheck disable=SC1091

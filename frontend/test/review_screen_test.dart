@@ -4,6 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:adark_frontend/features/kindergarten_dashboard/screens/record/record_screens.dart';
 import 'package:adark_frontend/features/kindergarten_dashboard/screens/record/review_sub_views.dart';
 import 'package:adark_frontend/features/kindergarten_dashboard/theme.dart';
+import 'package:adark_frontend/features/kindergarten_dashboard/models.dart'
+    show Child, ReportStatus, Severity;
 import 'package:adark_frontend/data/repositories/teacher_repository.dart';
 import 'package:adark_frontend/data/repositories/http_dashboard_repository.dart';
 import 'package:adark_frontend/domain/entities/child/child.dart'
@@ -66,6 +68,8 @@ class MockDashboardRepository extends HttpDashboardRepository {
 }
 
 void main() {
+  _singleChildFlowRegressionTests();
+
   testWidgets(
       'ReviewScreen handles integer unmatched_segments from backend without crashing',
       (WidgetTester tester) async {
@@ -982,6 +986,8 @@ class MockTeacherRepo extends TeacherRepository {
   final bool uniqueDraftIdsPerItem;
   final List<String> deletedReportIds = [];
   final List<String> sentReportIds = [];
+  Map<String, Map<String, String?>>? lastChildOverrides;
+  Map<String, String?>? lastClassWideExtraction;
 
   @override
   Future<Map<String, dynamic>> approveItem({
@@ -994,6 +1000,8 @@ class MockTeacherRepo extends TeacherRepository {
     Map<String, Map<String, String?>>? childOverrides,
     Map<String, String?>? classWideExtraction,
   }) async {
+    lastChildOverrides = childOverrides;
+    lastClassWideExtraction = classWideExtraction;
     if (uniqueDraftIdsPerItem) {
       final id = kind == 'classwide'
           ? 'draft-classwide'
@@ -1028,4 +1036,92 @@ class MockTeacherRepo extends TeacherRepository {
   Future<void> deleteDraftReports(List<String> reportIds) async {
     deletedReportIds.addAll(reportIds);
   }
+}
+
+void _singleChildFlowRegressionTests() {
+  const child = Child(
+    id: 'child-1',
+    name: 'Bé Nguyễn Văn A',
+    nickname: 'Bi',
+    status: ReportStatus.none,
+    present: true,
+    time: '',
+    severity: Severity.none,
+  );
+
+  testWidgets(
+      'single-child flow reads child_extractions when top-level fields are null',
+      (tester) async {
+    final mockTeacher = MockTeacherRepo(uniqueDraftIdsPerItem: true);
+    final extraction = const ExtractionData(
+      transcript: 'Bé Bi ăn hết hai bát và ngủ ngoan.',
+      meals: null,
+      sleeping: null,
+      childExtractions: {
+        'child-1': {
+          'meals': 'Ăn hết hai bát cơm',
+          'sleeping': 'Ngủ ngoan',
+        },
+      },
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ReviewScreen(
+          mode: RecordMode.child,
+          child: child,
+          classId: 'class-1',
+          className: 'Lớp Mầm A',
+          extraction: extraction,
+          voiceRecord: const VoiceRecord(id: 'voice-1', status: 'completed'),
+          repository: MockDashboardRepository(),
+          teacherRepository: mockTeacher,
+          onBack: () {},
+          onCompleted: () {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Ăn hết hai bát cơm'), findsOneWidget);
+    expect(find.text('Ngủ ngoan'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'single-child approval forwards classWideExtraction to the backend call',
+      (tester) async {
+    final mockTeacher = MockTeacherRepo(uniqueDraftIdsPerItem: true);
+    const extraction = ExtractionData(
+      transcript: 'Bé Bi ăn hết hai bát.',
+      childExtractions: {
+        'child-1': {'meals': 'Ăn hết hai bát cơm'},
+      },
+      classWideExtraction: {'activities': 'Vẽ tranh'},
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ReviewScreen(
+          mode: RecordMode.child,
+          child: child,
+          classId: 'class-1',
+          className: 'Lớp Mầm A',
+          extraction: extraction,
+          voiceRecord: const VoiceRecord(id: 'voice-1', status: 'completed'),
+          repository: MockDashboardRepository(),
+          teacherRepository: mockTeacher,
+          onBack: () {},
+          onCompleted: () {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('Duyệt'));
+    await tester.tap(find.text('Duyệt'));
+    await tester.pumpAndSettle();
+
+    expect(mockTeacher.lastClassWideExtraction?['activities'], 'Vẽ tranh');
+  });
 }
