@@ -2,6 +2,8 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:adark_frontend/features/kindergarten_dashboard/screens/record/record_screens.dart';
+import 'package:adark_frontend/features/kindergarten_dashboard/screens/record/review_sub_views.dart';
+import 'package:adark_frontend/features/kindergarten_dashboard/theme.dart';
 import 'package:adark_frontend/data/repositories/teacher_repository.dart';
 import 'package:adark_frontend/data/repositories/http_dashboard_repository.dart';
 import 'package:adark_frontend/domain/entities/child/child.dart'
@@ -820,6 +822,158 @@ void main() {
     expect(find.text('Xử lý lại đoạn ghi'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+      'ReviewScreen shows duplicate first-name warning banner and highlights duplicate child cards',
+      (WidgetTester tester) async {
+    const extraction = ExtractionData(
+      transcript: 'Hôm nay Minh An ăn hết cơm, Gia An ngủ ngon, Hoàng Minh chơi vui.',
+      childExtractions: {
+        'child-1': {'meals': 'Ăn hết cơm'},
+        'child-2': {'sleeping': 'Ngủ ngon'},
+        'child-3': {'activities': 'Chơi vui'},
+      },
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ReviewScreen(
+          classId: 'class-1',
+          className: 'Lớp Mầm A',
+          extraction: extraction,
+          transcript: extraction.transcript,
+          voiceRecord: const VoiceRecord(id: 'voice-1', status: 'completed'),
+          repository: _DuplicateNameDashboardRepository(),
+          teacherRepository: MockTeacherRepo(uniqueDraftIdsPerItem: true),
+          onBack: () {},
+          onCompleted: () {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final warningBanner = find.byKey(const ValueKey('review-duplicate-name-warning'));
+    expect(warningBanner, findsOneWidget);
+    expect(
+      find.descendant(
+        of: warningBanner,
+        matching: find.textContaining('An'),
+      ),
+      findsOneWidget,
+    );
+
+    final tiles = tester.widgetList<ObservationTile>(find.byType(ObservationTile)).toList();
+    expect(tiles.length, 3);
+    expect(tiles[0].hasDuplicateNameWarning, isTrue);
+    expect(tiles[1].hasDuplicateNameWarning, isTrue);
+    expect(tiles[2].hasDuplicateNameWarning, isFalse);
+
+    final firstTileContext = tester.element(find.byType(ObservationTile).first);
+    final warnTint = firstTileContext.k.warnTint;
+    final firstSurface = tester.widget<SurfaceBox>(
+      find.descendant(
+        of: find.byType(ObservationTile).at(0),
+        matching: find.byType(SurfaceBox),
+      ),
+    );
+    final secondSurface = tester.widget<SurfaceBox>(
+      find.descendant(
+        of: find.byType(ObservationTile).at(1),
+        matching: find.byType(SurfaceBox),
+      ),
+    );
+    final thirdSurface = tester.widget<SurfaceBox>(
+      find.descendant(
+        of: find.byType(ObservationTile).at(2),
+        matching: find.byType(SurfaceBox),
+      ),
+    );
+    expect(firstSurface.color, warnTint);
+    expect(secondSurface.color, warnTint);
+    expect(thirdSurface.color, isNot(warnTint));
+
+    // Discard one of the duplicate-name cards -> warning disappears.
+    final firstDiscard = find.descendant(
+      of: find.byType(ObservationTile).first,
+      matching: find.text('Loại bỏ'),
+    );
+    await tester.ensureVisible(firstDiscard);
+    await tester.tap(firstDiscard);
+    await tester.pumpAndSettle();
+
+    expect(warningBanner, findsNothing);
+    final updatedTiles =
+        tester.widgetList<ObservationTile>(find.byType(ObservationTile)).toList();
+    expect(updatedTiles.every((tile) => !tile.hasDuplicateNameWarning), isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'ReviewScreen does not show duplicate warning when children have distinct first names',
+      (WidgetTester tester) async {
+    const extraction = ExtractionData(
+      transcript: 'Bé A ăn ngoan, bé B ngủ tốt.',
+      childExtractions: {
+        'child-1': {'meals': 'Ăn ngoan'},
+        'child-2': {'sleeping': 'Ngủ tốt'},
+      },
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ReviewScreen(
+          classId: 'class-1',
+          className: 'Lớp Mầm A',
+          extraction: extraction,
+          transcript: extraction.transcript,
+          voiceRecord: const VoiceRecord(id: 'voice-1', status: 'completed'),
+          repository: MockDashboardRepository(),
+          teacherRepository: MockTeacherRepo(uniqueDraftIdsPerItem: true),
+          onBack: () {},
+          onCompleted: () {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('review-duplicate-name-warning')), findsNothing);
+    final tiles = tester.widgetList<ObservationTile>(find.byType(ObservationTile)).toList();
+    expect(tiles.length, 2);
+    expect(tiles.every((tile) => !tile.hasDuplicateNameWarning), isTrue);
+    expect(tester.takeException(), isNull);
+  });
+}
+
+class _DuplicateNameDashboardRepository extends MockDashboardRepository {
+  @override
+  Future<List<domain_child.Child>> getClassChildren(String classId) async {
+    return [
+      domain_child.Child(
+        childId: 'child-1',
+        classId: 'class-1',
+        fullName: 'Nguyễn Minh An',
+        nickname: 'Bi',
+        dateOfBirth: DateTime(2020, 1, 1),
+        gender: 'male',
+      ),
+      domain_child.Child(
+        childId: 'child-2',
+        classId: 'class-1',
+        fullName: 'Trần Gia An',
+        nickname: 'Bông',
+        dateOfBirth: DateTime(2020, 2, 2),
+        gender: 'female',
+      ),
+      domain_child.Child(
+        childId: 'child-3',
+        classId: 'class-1',
+        fullName: 'Lê Hoàng Minh',
+        nickname: 'Sóc',
+        dateOfBirth: DateTime(2020, 3, 3),
+        gender: 'male',
+      ),
+    ];
+  }
 }
 
 class MockTeacherRepo extends TeacherRepository {

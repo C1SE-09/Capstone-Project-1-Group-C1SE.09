@@ -1206,6 +1206,106 @@ class _ReviewScreenState extends State<ReviewScreen> {
     return '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
   }
 
+  String _extractGivenName(String fullName) {
+    final parts = fullName
+        .trim()
+        .split(RegExp(r'\s+'))
+        .where((part) => part.isNotEmpty)
+        .toList();
+    return parts.isEmpty ? '' : parts.last;
+  }
+
+  ({Set<String> duplicateItemIds, List<String> duplicateNames})
+      _findDuplicateGivenNames(List<ObservationItem> observations) {
+    final groups = <String, List<ObservationItem>>{};
+    final displayNames = <String, String>{};
+
+    for (final item in observations) {
+      if (item.kind != ObservationKind.normal ||
+          item.decision == ObservationDecision.discarded) {
+        continue;
+      }
+      final givenName = _extractGivenName(item.name);
+      if (givenName.isEmpty) continue;
+      final key = givenName.toLowerCase();
+      groups.putIfAbsent(key, () => <ObservationItem>[]).add(item);
+      displayNames.putIfAbsent(key, () => givenName);
+    }
+
+    final duplicateItemIds = <String>{};
+    final duplicateNames = <String>[];
+
+    for (final entry in groups.entries) {
+      final distinctChildKeys = entry.value
+          .map((item) => (item.childId != null && item.childId!.trim().isNotEmpty)
+              ? item.childId!.trim()
+              : item.name.trim().toLowerCase())
+          .toSet();
+      if (distinctChildKeys.length >= 2) {
+        for (final item in entry.value) {
+          duplicateItemIds.add(item.id);
+        }
+        final displayName = displayNames[entry.key];
+        if (displayName != null) {
+          duplicateNames.add(displayName);
+        }
+      }
+    }
+
+    return (
+      duplicateItemIds: duplicateItemIds,
+      duplicateNames: duplicateNames,
+    );
+  }
+
+  Widget _buildDuplicateNameWarningBanner(
+    BuildContext context,
+    List<String> duplicateNames, {
+    required bool isEnglish,
+  }) {
+    final joinedNames = duplicateNames.join(', ');
+    final message = isEnglish
+        ? 'Duplicate first names detected ($joinedNames). Please verify full names and nicknames to avoid sending to the wrong parent.'
+        : 'Phát hiện có bé trùng tên gọi ($joinedNames). Vui lòng kiểm tra kỹ họ tên và biệt danh để tránh gửi nhầm phụ huynh.';
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Container(
+        key: const ValueKey('review-duplicate-name-warning'),
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: context.k.warnTint,
+          borderRadius: BorderRadius.circular(KRadii.control),
+          border: Border.all(
+            color: context.k.warn.withValues(alpha: 0.45),
+          ),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(
+              Icons.warning_amber_rounded,
+              size: 16,
+              color: context.k.warnDeep,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                message,
+                style: TextStyle(
+                  fontSize: 12,
+                  height: 1.4,
+                  color: context.k.warnDeep,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final isEn = LocaleController.instance.isEnglish;
@@ -1583,50 +1683,84 @@ class _ReviewScreenState extends State<ReviewScreen> {
                               ),
                             ),
                         ],
-                        for (var i = 0; i < items.length; i++)
-                          _AnimatedObservationWrapper(
-                            key: ValueKey(items[i].id),
-                            decision: items[i].decision,
-                            child: Padding(
-                              padding: const EdgeInsets.only(bottom: 12),
-                              child: ObservationTile(
-                                card: items[i],
-                                className: widget.className,
-                                showSegmentPreview: hasUnmatchedActive,
-                                isApproving: approvingIds.contains(items[i].id),
-                                onToggleApprove: () {
-                                  if (items[i].decision ==
-                                      ObservationDecision.approved) {
-                                    _unapproveItem(items[i]);
-                                  } else {
-                                    _approveItem(items[i]);
-                                  }
-                                },
-                                onUnapprove: () => _unapproveItem(items[i]),
-                                onDiscard: () => _discardItem(items[i]),
-                                onRestore: () => _restoreItem(items[i]),
-                                onAssign: () =>
-                                    _assignChild(items[i], onAssignClass: () {
-                                  final draftIds = List<String>.from(
-                                      approvedDraftIds[items[i].id] ??
-                                          <String>[]);
-                                  setState(() {
-                                    items[i].kind = ObservationKind.classwide;
-                                    items[i].name = 'Chung cả lớp';
-                                    items[i].matched = true;
-                                    items[i].decision =
-                                        ObservationDecision.pending;
-                                    approvedDraftIds.remove(items[i].id);
-                                  });
-                                  if (draftIds.isNotEmpty) {
-                                    teacherRepository
-                                        .deleteDraftReports(draftIds);
-                                  }
-                                }),
-                                onEdit: () => _editObservation(items[i]),
-                              ),
-                            ),
-                          ),
+                        Builder(
+                          builder: (context) {
+                            final duplicateNameInfo =
+                                _findDuplicateGivenNames(items);
+                            final showDuplicateWarning = !hasUnmatchedActive &&
+                                duplicateNameInfo.duplicateNames.isNotEmpty;
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                if (showDuplicateWarning)
+                                  contentWidth(
+                                    _buildDuplicateNameWarningBanner(
+                                      context,
+                                      duplicateNameInfo.duplicateNames,
+                                      isEnglish: isEn,
+                                    ),
+                                  ),
+                                for (var i = 0; i < items.length; i++)
+                                  _AnimatedObservationWrapper(
+                                    key: ValueKey(items[i].id),
+                                    decision: items[i].decision,
+                                    child: Padding(
+                                      padding:
+                                          const EdgeInsets.only(bottom: 12),
+                                      child: ObservationTile(
+                                        card: items[i],
+                                        className: widget.className,
+                                        showSegmentPreview: hasUnmatchedActive,
+                                        hasDuplicateNameWarning:
+                                            showDuplicateWarning &&
+                                                duplicateNameInfo
+                                                    .duplicateItemIds
+                                                    .contains(items[i].id),
+                                        isApproving: approvingIds
+                                            .contains(items[i].id),
+                                        onToggleApprove: () {
+                                          if (items[i].decision ==
+                                              ObservationDecision.approved) {
+                                            _unapproveItem(items[i]);
+                                          } else {
+                                            _approveItem(items[i]);
+                                          }
+                                        },
+                                        onUnapprove: () =>
+                                            _unapproveItem(items[i]),
+                                        onDiscard: () =>
+                                            _discardItem(items[i]),
+                                        onRestore: () =>
+                                            _restoreItem(items[i]),
+                                        onAssign: () => _assignChild(items[i],
+                                            onAssignClass: () {
+                                          final draftIds = List<String>.from(
+                                              approvedDraftIds[items[i].id] ??
+                                                  <String>[]);
+                                          setState(() {
+                                            items[i].kind =
+                                                ObservationKind.classwide;
+                                            items[i].name = 'Chung cả lớp';
+                                            items[i].matched = true;
+                                            items[i].decision =
+                                                ObservationDecision.pending;
+                                            approvedDraftIds
+                                                .remove(items[i].id);
+                                          });
+                                          if (draftIds.isNotEmpty) {
+                                            teacherRepository
+                                                .deleteDraftReports(draftIds);
+                                          }
+                                        }),
+                                        onEdit: () =>
+                                            _editObservation(items[i]),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            );
+                          },
+                        ),
                         if (!hasUnmatchedActive) ...[
                           const SizedBox(height: 0),
                           if (pendingCount > 0 || approvedCount == 0)

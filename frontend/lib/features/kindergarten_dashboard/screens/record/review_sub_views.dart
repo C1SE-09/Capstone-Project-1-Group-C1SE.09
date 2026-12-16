@@ -25,6 +25,7 @@ class ObservationTile extends StatelessWidget {
     this.summaryStyle = false,
     this.showApproveAction = false,
     this.summaryLabel,
+    this.hasDuplicateNameWarning = false,
   });
 
   final ObservationItem card;
@@ -40,6 +41,7 @@ class ObservationTile extends StatelessWidget {
   final bool summaryStyle;
   final bool showApproveAction;
   final String? summaryLabel;
+  final bool hasDuplicateNameWarning;
 
   @override
   Widget build(BuildContext context) {
@@ -148,12 +150,16 @@ class ObservationTile extends StatelessWidget {
           ? context.k.surface
           : isSegmentPreview
               ? context.k.surfaceSunken
-              : context.k.reviewSurface,
+              : hasDuplicateNameWarning
+                  ? context.k.warnTint
+                  : context.k.reviewSurface,
       borderColor: isUnmatched
           ? context.k.bad.withValues(alpha: .52)
           : isSegmentPreview
               ? Colors.transparent
-              : context.k.lineStrong,
+              : hasDuplicateNameWarning
+                  ? context.k.warn.withValues(alpha: .7)
+                  : context.k.lineStrong,
       padding: isUnmatched
           ? const EdgeInsets.all(15)
           : const EdgeInsets.fromLTRB(16, 16, 16, 14),
