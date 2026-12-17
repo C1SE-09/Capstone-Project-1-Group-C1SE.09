@@ -311,12 +311,16 @@ class _ReviewScreenState extends State<ReviewScreen> {
       // (`unmatched_segments` giờ chỉ là số đếm). Chỉ fallback về cách đọc
       // `segments` cũ khi payload THẬT SỰ không có key mới, tránh việc các
       // đoạn đã được backend gán ngữ cảnh lại bị hiện nhầm là "Chưa xác định".
-      final hasDetailKey = ext?.rawJson?.containsKey(
-              'unmatched_segments_detail') ==
-          true;
-      final rawUnmatched = hasDetailKey
-          ? ext?.rawJson?['unmatched_segments_detail']
-          : ext?.rawJson?['unmatched_segments'];
+      // Lưu ý: KHÔNG viết `map?['key']` bên trong nhánh ternary — Dart sẽ
+      // hiểu nhầm `?[` thành dấu `?` của toán tử ba ngôi.
+      final rawJsonMap = ext?.rawJson;
+      final hasDetailKey =
+          rawJsonMap != null && rawJsonMap.containsKey('unmatched_segments_detail');
+      final rawUnmatched = rawJsonMap == null
+          ? null
+          : (hasDetailKey
+              ? rawJsonMap['unmatched_segments_detail']
+              : rawJsonMap['unmatched_segments']);
 
       if (rawUnmatched is List && rawUnmatched.isNotEmpty) {
         for (var i = 0; i < rawUnmatched.length; i++) {
