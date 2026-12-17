@@ -1078,6 +1078,10 @@ def re_extract_from_edited_transcript(
             "unique_children_matched": list(multi_result["child_extractions"].keys()),
             "ambiguous_segments": multi_result["ambiguous_segments"],
             "unmatched_segments": multi_result["unmatched_segments"],
+            # Chi tiết từng đoạn chưa gắn được bé → FE hiển thị để gán tay.
+            "unmatched_segments_detail": multi_result.get(
+                "unmatched_segments_detail", []
+            ),
             "class_wide_segments": multi_result["class_wide_segments"],
             # Legacy fields (null cho unified mode - FE dùng class_wide_extraction)
             "meals": None,
