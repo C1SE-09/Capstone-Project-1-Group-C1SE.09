@@ -55,6 +55,7 @@ class ParentAccount extends StatefulWidget {
     this.onHealthUpdated,
     this.onOpenNotifications,
     this.onSelectChild,
+    this.unreadCount = 0,
   });
 
   final Parent parent;
@@ -70,6 +71,7 @@ class ParentAccount extends StatefulWidget {
   final ValueChanged<Child>? onHealthUpdated;
   final VoidCallback? onOpenNotifications;
   final ValueChanged<String>? onSelectChild;
+  final int unreadCount;
 
   @override
   State<ParentAccount> createState() => _ParentAccountState();
@@ -557,23 +559,55 @@ class _ParentAccountState extends State<ParentAccount> {
                   ),
                 ),
               ),
-              IconButton(
-                tooltip: context.l10n?.navNotifications ?? 'Thông báo',
-                onPressed: widget.onOpenNotifications,
-                icon: Container(
-                  width: 46,
-                  height: 46,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: k.brandTint,
-                    borderRadius: BorderRadius.circular(18),
+              Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Material(
+                    color: k.infoTint,
+                    borderRadius: BorderRadius.circular(21),
+                    child: IconButton(
+                      tooltip: context.l10n?.navNotifications ?? 'Thông báo',
+                      onPressed: widget.onOpenNotifications,
+                      icon: ExcludeSemantics(
+                        child: SvgPicture.asset(
+                          'assets/garden_voice/parent_bell.svg',
+                          width: 23,
+                          height: 23,
+                        ),
+                      ),
+                    ),
                   ),
-                  child: SvgPicture.asset(
-                    'assets/garden_voice/account_bell.svg',
-                    width: 24,
-                    height: 24,
-                  ),
-                ),
+                  if (widget.unreadCount > 0)
+                    Positioned(
+                      top: -4,
+                      right: -4,
+                      child: Semantics(
+                        label: context.l10n
+                                ?.parentUnreadReportsBadge(widget.unreadCount) ??
+                            '${widget.unreadCount} báo cáo chưa đọc',
+                        child: Container(
+                          constraints:
+                              const BoxConstraints(minWidth: 18, minHeight: 18),
+                          alignment: Alignment.center,
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
+                          decoration: BoxDecoration(
+                            color: k.bad,
+                            borderRadius: BorderRadius.circular(9),
+                          ),
+                          child: Text(
+                            widget.unreadCount > 99
+                                ? '99+'
+                                : '${widget.unreadCount}',
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                              color: k.surface,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
               ),
             ],
           ),

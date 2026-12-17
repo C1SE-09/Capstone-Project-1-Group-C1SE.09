@@ -337,7 +337,7 @@ void main() {
       ),
     ));
     await tester.pumpAndSettle();
-    expect(find.bySemanticsLabel(RegExp('Thông báo')), findsNothing);
+    expect(find.byTooltip('Thông báo'), findsOneWidget);
     expect(
       tester.widget<Text>(find.text('Nguyễn Minh An')).style?.fontWeight,
       FontWeight.w800,

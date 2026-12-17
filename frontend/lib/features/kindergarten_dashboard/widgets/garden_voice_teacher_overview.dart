@@ -313,7 +313,7 @@ class _NotificationButton extends StatelessWidget {
                   borderRadius: BorderRadius.circular(10),
                 ),
                 child: Text(
-                  '$value',
+                  value > 99 ? '99+' : '$value',
                   style: TextStyle(
                     color: k.surface,
                     fontSize: 12,

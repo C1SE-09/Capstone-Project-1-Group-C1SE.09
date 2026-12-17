@@ -419,7 +419,7 @@ class _ParentNotificationButton extends StatelessWidget {
                   borderRadius: BorderRadius.circular(9),
                 ),
                 child: Text(
-                  '$unreadCount',
+                  unreadCount > 99 ? '99+' : '$unreadCount',
                   style: TextStyle(
                     fontSize: 10,
                     fontWeight: FontWeight.w700,

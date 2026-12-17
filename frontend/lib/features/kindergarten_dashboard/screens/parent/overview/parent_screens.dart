@@ -746,6 +746,7 @@ class _ParentFlowState extends State<ParentFlow> {
                       onChildUpdated: _onChildUpdated,
                       onLogout: widget.onLogout,
                       onSelectChild: _onSelectChild,
+                      unreadCount: unread,
                       onOpenNotifications: () =>
                           setState(() => _notificationsOpen = true),
                     );
