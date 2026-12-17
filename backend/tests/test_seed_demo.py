@@ -477,6 +477,32 @@ def test_apply_seed_reset_and_upsert_on_sqlite():
         assert mam_a_reset.room_number == "Room 101"
 
 
+def test_health_exam_height_never_decreases():
+    ds = build_dataset(start_date=FIXED_START, today=FIXED_END, now=FIXED_NOW)
+    exams_by_child: dict[uuid.UUID, list] = {}
+    for ex in ds.health_examinations:
+        exams_by_child.setdefault(ex.child_id, []).append(ex)
+
+    for cid, ex_list in exams_by_child.items():
+        ex_list.sort(key=lambda x: x.examination_date)
+        for prev_ex, cur_ex in zip(ex_list, ex_list[1:]):
+            assert cur_ex.height is not None and prev_ex.height is not None
+            assert cur_ex.height >= prev_ex.height, (
+                f"Height decreased for {cid}: {prev_ex.examination_date} ({prev_ex.height}) -> "
+                f"{cur_ex.examination_date} ({cur_ex.height})"
+            )
+
+    # Be #2 Le Ngoc Anh (Meo) co 4 dot kham tang deu va ket thuc o 96.5 cm / 13.3 kg
+    anh_exams = sorted(
+        exams_by_child[uuid.UUID("dddddddd-0000-0000-0000-000000000002")],
+        key=lambda x: x.examination_date,
+    )
+    assert len(anh_exams) == 4
+    assert [ex.height for ex in anh_exams] == sorted(ex.height for ex in anh_exams)
+    assert anh_exams[-1].height == 96.5
+    assert anh_exams[-1].weight == 13.3
+
+
 def test_mam_a_children_names_and_unique_nicknames():
     ds = build_dataset(start_date=FIXED_START, today=FIXED_END, now=FIXED_NOW)
     child_by_id = {c.child_id: c for c in ds.children}

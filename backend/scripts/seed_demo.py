@@ -1943,9 +1943,9 @@ def _build_health_exams(
         (2, 1, 30, 99.5, 15.8, "Đo định kỳ tháng trước: Chiều cao và cân nặng tăng trưởng chuẩn độ tuổi.", _parent_user_id(1)),
         (3, 1, 3, 100.5, 16.2, "Đợt khám sức khỏe mới nhất: Bé khỏe mạnh, vận động tích cực, không sâu răng.", _parent_user_id(1)),
         (4, 2, 60, 95.0, 12.0, "Đầu năm: Thể trạng hơi nhẹ cân, cần bổ sung dinh dưỡng bữa xế.", _parent_user_id(1)),
-        (5, 2, 3, 96.5, 13.3, "Khám mới nhất: Bé tăng 1.3kg, thể trạng đạt chuẩn bình thường.", _parent_user_id(1)),
+        (5, 2, 3, 96.5, 13.3, "Khám mới nhất: Bé tăng 1.3kg so với đầu năm, thể trạng đạt chuẩn bình thường.", _parent_user_id(1)),
         (6, 3, 60, 97.0, 18.6, "Đầu năm: Thừa cân nhẹ, tăng cường vận động ngoài trời.", _parent_user_id(1)),
-        (7, 3, 3, 98.8, 18.4, "Khám mới nhất: Cân nặng duy trì ổn định, chiều cao tăng 1.8cm.", _parent_user_id(1)),
+        (7, 3, 3, 98.8, 18.4, "Khám mới nhất: Cân nặng duy trì ổn định, chiều cao tăng 1.8cm so với đầu năm.", _parent_user_id(1)),
         (8, 11, 5, 101.0, 16.0, "Thể lực tốt, tim phổi bình thường, răng miệng sạch.", ADMIN_USER_ID),
         (9, 12, 5, 97.5, 14.5, "Phát triển cân đối, uống sữa hạt đều nên tăng cân ổn định.", ADMIN_USER_ID),
         (10, 13, 5, 100.0, 15.6, "Khỏe mạnh, vận động nhanh nhẹn.", ADMIN_USER_ID),
@@ -2006,6 +2006,7 @@ def _build_health_exams(
 
     exams: list[HealthExamination] = []
     existing_dates_by_child: dict[uuid.UUID, list[date]] = {}
+    manual_anchors_by_child: dict[uuid.UUID, list[tuple[date, float, float]]] = {}
     unexamined_child_ids = {child_by_idx[i].child_id for i in UNEXAMINED_CHILD_INDICES}
 
     def _add_exam(
@@ -2045,15 +2046,20 @@ def _build_health_exams(
 
     for exam_idx, c_idx, days_ago, height, weight, conclusion, creator_uid in specs:
         child = child_by_idx[c_idx]
+        exam_date = today - timedelta(days=days_ago)
         _add_exam(
             exam_idx=exam_idx,
             child=child,
-            exam_date=today - timedelta(days=days_ago),
+            exam_date=exam_date,
             height=height,
             weight=weight,
             conclusion=conclusion,
             creator_uid=creator_uid,
         )
+        manual_anchors_by_child.setdefault(child.child_id, []).append((exam_date, height, weight))
+
+    for anchors in manual_anchors_by_child.values():
+        anchors.sort(key=lambda item: item[0])
 
     # 3 dot kham dinh ky trong 3 thang: Thang 9, Thang 10, Thang 11
     wave_dates = [
@@ -2080,24 +2086,60 @@ def _build_health_exams(
             if any(abs((w_date - pd).days) <= 7 for pd in prev_dates):
                 continue
 
-            assert child.class_id is not None
-            grade = class_grades[child.class_id]
-            base_h, base_w = base_by_grade.get(grade, (100.0, 15.5))
-            h_var = ((c_pos * 13) % 7 - 3) * 0.6
-            height = round(base_h + h_var + (w_idx - 1) * 0.6, 1)
+            anchors = manual_anchors_by_child.get(child.child_id)
+            if anchors:
+                if w_date < anchors[0][0]:
+                    d0, h0, w0 = anchors[0]
+                    months_back = (d0 - w_date).days / 30.0
+                    height = round(max(75.0, h0 - 0.6 * months_back), 1)
+                    weight = round(max(9.0, w0 - 0.2 * months_back), 1)
+                elif w_date > anchors[-1][0]:
+                    dn, hn, wn = anchors[-1]
+                    months_fwd = (w_date - dn).days / 30.0
+                    height = round(hn + 0.6 * months_fwd, 1)
+                    weight = round(wn + 0.2 * months_fwd, 1)
+                else:
+                    height, weight = anchors[-1][1], anchors[-1][2]
+                    for (d0, h0, w0), (d1, h1, w1) in zip(anchors, anchors[1:]):
+                        if d0 <= w_date <= d1:
+                            span = max((d1 - d0).days, 1)
+                            frac = (w_date - d0).days / span
+                            height = round(h0 + (h1 - h0) * frac, 1)
+                            weight = round(w0 + (w1 - w0) * frac, 1)
+                            break
 
-            # ~82% binh thuong, ~9% nhe can, ~9% thua can
-            profile_mod = c_pos % 11
-            if profile_mod == 0:
-                weight = round(base_w * 0.80 + (w_idx - 1) * 0.2, 1)
-                note_suffix = "Thể trạng hơi nhẹ cân, lưu ý bổ sung thêm sữa và bữa phụ."
-            elif profile_mod == 10:
-                weight = round(base_w * 1.24 + (w_idx - 1) * 0.15, 1)
-                note_suffix = "Thừa cân nhẹ, khuyến khích tăng cường vận động ngoài trời."
+                bmi_est = round(weight / ((height / 100.0) ** 2), 2)
+                cat_est = classify_bmi_who(
+                    bmi_est,
+                    birth_date=child.date_of_birth,
+                    exam_date=w_date,
+                    gender=child.gender,
+                )
+                if cat_est == HealthCategory.UNDERWEIGHT:
+                    note_suffix = "Thể trạng hơi nhẹ cân, lưu ý bổ sung thêm sữa và bữa phụ."
+                elif cat_est == HealthCategory.OVERWEIGHT:
+                    note_suffix = "Thừa cân nhẹ, khuyến khích tăng cường vận động ngoài trời."
+                else:
+                    note_suffix = "Thể trạng đạt chuẩn phát triển WHO theo độ tuổi."
             else:
-                w_var = ((c_pos * 7) % 5 - 2) * 0.3
-                weight = round(base_w + w_var + (w_idx - 1) * 0.25, 1)
-                note_suffix = "Thể trạng đạt chuẩn phát triển WHO theo độ tuổi."
+                assert child.class_id is not None
+                grade = class_grades[child.class_id]
+                base_h, base_w = base_by_grade.get(grade, (100.0, 15.5))
+                h_var = ((c_pos * 13) % 7 - 3) * 0.6
+                height = round(base_h + h_var + (w_idx - 1) * 0.6, 1)
+
+                # ~82% binh thuong, ~9% nhe can, ~9% thua can
+                profile_mod = c_pos % 11
+                if profile_mod == 0:
+                    weight = round(base_w * 0.80 + (w_idx - 1) * 0.2, 1)
+                    note_suffix = "Thể trạng hơi nhẹ cân, lưu ý bổ sung thêm sữa và bữa phụ."
+                elif profile_mod == 10:
+                    weight = round(base_w * 1.24 + (w_idx - 1) * 0.15, 1)
+                    note_suffix = "Thừa cân nhẹ, khuyến khích tăng cường vận động ngoài trời."
+                else:
+                    w_var = ((c_pos * 7) % 5 - 2) * 0.3
+                    weight = round(base_w + w_var + (w_idx - 1) * 0.25, 1)
+                    note_suffix = "Thể trạng đạt chuẩn phát triển WHO theo độ tuổi."
 
             exam_idx += 1
             _add_exam(
@@ -2990,6 +3032,20 @@ def validate_dataset(ds: SeedDataset, today: date | None = None) -> None:
     for rr in ds.report_responses:
         if _vn_date(rr.created_at) > ref_today:
             raise ValueError(f"ReportResponse vuot qua end_date {ref_today}: {rr.response_id}")
+
+    # Kiem tra chieu cao kham suc khoe cua moi be khong bao gio giam theo thoi gian
+    exams_by_child: dict[uuid.UUID, list[HealthExamination]] = {}
+    for ex in ds.health_examinations:
+        exams_by_child.setdefault(ex.child_id, []).append(ex)
+    for cid_k, ex_list in exams_by_child.items():
+        ex_list.sort(key=lambda item: item.examination_date)
+        for prev_ex, cur_ex in zip(ex_list, ex_list[1:]):
+            if prev_ex.height is not None and cur_ex.height is not None and cur_ex.height < prev_ex.height:
+                raise ValueError(
+                    f"Chieu cao bi giam cho child_id={cid_k}: "
+                    f"{prev_ex.examination_date} ({prev_ex.height} cm) -> "
+                    f"{cur_ex.examination_date} ({cur_ex.height} cm)"
+                )
 
     # Kiem tra nhat quan Diem danh <-> Bao cao hang ngay:
     # 1) Khong co bat ky bao cao nao cho be vang mat trong ngay
