@@ -97,8 +97,8 @@ class GardenVoiceClassHeader extends StatelessWidget {
                 ),
                 if (showNotifications)
                   Positioned(
-                    right: 26,
-                    top: 29,
+                    right: 24,
+                    top: 24,
                     child: _ClassNotifications(
                       count: notificationCount,
                       onTap: onOpenNotifications,
