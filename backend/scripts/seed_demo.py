@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+import unicodedata
 import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
@@ -453,30 +454,52 @@ _MALE_GIVEN = [
     "Bảo Long", "Thiên Phúc", "Đăng Khoa", "Tuấn Kiệt", "Hải Đăng", "Nhật Minh",
     "Quang Vinh", "Trung Kiên", "Khánh Duy", "Gia Hưng", "Minh Trí", "Bảo An",
     "Hữu Nghĩa", "Hoàng Quân", "Ngọc Sơn", "Thái Bình", "Phúc Lâm", "Việt Hoàng",
+    "Minh Nhật", "Gia Bảo", "Thành Đạt", "Anh Kiệt", "Quốc Huy", "Đức Anh",
+    "Tuấn Anh", "Huy Hoàng", "Minh Đức", "Tấn Phát", "Thiên Ân", "Bảo Lâm",
+    "Khánh Hưng", "Nguyên Khang", "Vĩnh Khang", "Chí Thanh",
 ]
 _FEMALE_GIVEN = [
     "Ngọc Hân", "Bảo Ngọc", "Khánh Linh", "Thùy Dương", "Minh Anh", "Tuệ Nhi",
     "Phương Thảo", "Gia Hân", "Hà Vy", "Bảo Trâm", "An Nhiên", "Thanh Trúc",
     "Nhã Uyên", "Khả Hân", "Diệu Anh", "Tường Vy", "Thảo My", "Ngọc Diệp",
     "Quỳnh Anh", "Yến Nhi", "Cát Tường", "Mộc Miên", "Hạ Vy", "Ái Linh",
+    "Bảo Anh", "Thảo Nhi", "Gia Linh", "Minh Thư", "Khánh An", "Ngọc Ánh",
+    "Thanh Hà", "Hoài An", "Tuyết Nhi", "Kiều Anh", "Thùy Linh", "Linh Đan",
+    "Trúc Linh", "Phương Nghi", "Bảo Châu", "Nhật Hạ",
 ]
 _MALE_NICKNAMES = [
     "Bắp", "Bin", "Bo", "Bơ", "Cà Phê", "Cáo", "Chíp", "Cò", "Cu Tí", "Đậu",
     "Gạo", "Gấu", "Hổ", "Kem", "Ken", "Khoai", "Kẹo", "Leo", "Mít", "Milo",
     "Mun", "Nấm", "Ốc", "Pin", "Pooh", "Sóc", "Sữa", "Tép", "Tít", "Tôm",
+    "Bánh Mì", "Bánh Bao", "Bí Ngô", "Bờm", "Cà Rốt", "Chanh", "Cốm", "Cún",
+    "Dừa", "Đu Đủ", "Khoai Tây", "Mật", "Na", "Sư Tử", "Xoài",
 ]
 _FEMALE_NICKNAMES = [
     "Bánh Bao", "Bí Ngô", "Bông", "Bống", "Bơ", "Cam", "Cherry", "Chip", "Cốm", "Cún",
     "Dâu", "Đậu Đỏ", "Gạo", "Hạt Dẻ", "Kẹo", "Kiwi", "Lạc", "Mây", "Mèo", "Mina",
     "Mít", "Mochi", "Na", "Nấm", "Nhím", "Sò", "Su", "Suri", "Thỏ", "Xoài",
+    "Bơ Sáp", "Bưởi", "Cà Chua", "Cacao", "Chanh", "Dứa", "Đào", "Kem",
+    "Khoai", "Mận", "Milo", "Ổi", "Pudding", "Táo", "Trà Sữa",
 ]
 _PARENT_MALE_GIVEN = [
     "Văn Hùng", "Quốc Tuấn", "Minh Đức", "Hoàng Long", "Thanh Hải", "Anh Dũng",
     "Đức Thắng", "Quang Huy", "Xuân Trường", "Ngọc Sơn", "Trung Hiếu", "Công Minh",
+    "Minh Triết", "Hoàng Phúc", "Gia Khánh", "Đức Tài", "Thanh Tùng", "Quốc Việt",
+    "Văn Đạt", "Bảo Lâm", "Thái Sơn", "Nhật Quang", "Tuấn Kiệt", "Hải Nam",
+    "Anh Khoa", "Trí Dũng", "Hữu Phước", "Chí Thành", "Đăng Khôi", "Thiên Ân",
+    "Tấn Lộc", "Khắc Duy", "Vĩnh Hưng", "Bá Kiên", "Mạnh Quân", "Ngọc Thịnh",
+    "Phúc An", "Trọng Nghĩa", "Sỹ Nguyên", "Thế Bảo", "Đình Phong", "Khánh Toàn",
+    "Việt Cường",
 ]
 _PARENT_FEMALE_GIVEN = [
     "Thị Lan", "Thu Hà", "Ngọc Mai", "Thanh Tâm", "Kim Anh", "Phương Linh",
     "Bích Ngọc", "Minh Châu", "Thùy Trang", "Diệu Hương", "Tuyết Nhi", "Hồng Nhung",
+    "Mỹ Duyên", "Lan Phương", "Thanh Vân", "Ngọc Bích", "Thu Thủy", "Kim Oanh",
+    "Phương Thảo", "Minh Nguyệt", "Thùy Dung", "Khánh Vân", "Bảo Yến", "Ánh Tuyết",
+    "Quỳnh Như", "Hồng Hạnh", "Hoài Thu", "Ngọc Diệp", "Thanh Thúy", "Thảo Vy",
+    "Yến Chi", "Cẩm Tú", "Kiều Diễm", "Mai Trinh", "Tường Vi", "Gia Hân",
+    "Mỹ Lệ", "Thanh Hiền", "Bích Trâm", "Ngọc Quyên", "Hải Yến", "Thu Uyên",
+    "Kim Ngân",
 ]
 _ALLERGY_PROFILES: list[tuple[str, str | None]] = [
     ("Dị ứng tôm, hải sản có vỏ", "Thay thế món hải sản bằng thịt nạc hoặc cá đồng"),
@@ -487,24 +510,113 @@ _ALLERGY_PROFILES: list[tuple[str, str | None]] = [
     ("Dị ứng sữa bò tươi", "Gia đình gửi sữa hạt riêng hàng ngày"),
 ]
 
-# Biet danh rieng cho 5 be lop Mam A (tranh trung ten/biet danh khi test STT)
-_EXTRA_CHILD_NICKNAME_OVERRIDES: dict[int, str] = {
-    64: "Mimi",     # Vũ Hà Vy
-    66: "Gấu Nhỏ",  # Hà Quỳnh Anh
-    68: "Gege",     # Đinh Minh Anh
-    71: "Béo",      # Đinh Yến Nhi
-    72: "Bún",      # Hà Ngọc Hân
-}
+# Giu nguyen 14 be bo sung lop Mam A (c_idx 61..74) khop 100% voi Postgres online
+_MAM_A_EXTRA_SPECS: list[tuple[int, str, str, int, int, str]] = [
+    (61, "Vũ Ngọc Diệp", "Bống", 6, 23, "female"),
+    (62, "Đinh Hạ Vy", "Cherry", 12, 6, "female"),
+    (63, "Hà Thùy Dương", "Cún Nhỏ", 6, 16, "female"),
+    (64, "Vũ Hà Vy", "Mimi", 12, 26, "female"),
+    (65, "Đinh Khả Hân", "Kiwi", 6, 9, "female"),
+    (66, "Hà Quỳnh Anh", "Gấu Nhỏ", 12, 19, "female"),
+    (67, "Vũ Ái Linh", "Mochi", 6, 2, "female"),
+    (68, "Đinh Minh Anh", "Gege", 12, 12, "female"),
+    (69, "Hà Bảo Trâm", "Suri Nhỏ", 6, 22, "female"),
+    (70, "Vũ Diệu Anh", "Bánh Bao", 12, 5, "female"),
+    (71, "Đinh Yến Nhi", "Béo", 6, 15, "female"),
+    (72, "Hà Ngọc Hân", "Bún", 12, 25, "female"),
+    (73, "Vũ Tuệ Nhi", "Cún", 6, 8, "female"),
+    (74, "Đinh An Nhiên", "Gạo", 12, 18, "female"),
+]
+
+
+def _slug_tokens(full_name: str) -> list[str]:
+    """Chuyen ho ten tieng Viet thanh danh sach token ASCII thuong (khong dau)."""
+    normalized = unicodedata.normalize("NFKD", full_name.replace("đ", "d").replace("Đ", "D"))
+    ascii_only = "".join(ch for ch in normalized if not unicodedata.combining(ch))
+    return [tok for tok in "".join(ch.lower() if ch.isalnum() else " " for ch in ascii_only).split() if tok]
+
+
+def _assign_parent_accounts(
+    all_parent_specs: list[tuple[int, str, str, str, str, str]],
+    reserved_usernames: set[str],
+) -> list[tuple[int, str, str, str, str, str]]:
+    """Sinh username theo ten cho phu huynh (p_idx > 10): khong trung thi chi lay ten, trung thi them ten dem."""
+    given_counts: dict[str, int] = {}
+    mid1_counts: dict[str, int] = {}
+    mid2_counts: dict[str, int] = {}
+
+    for _, full_name, *_ in all_parent_specs:
+        tokens = _slug_tokens(full_name)
+        if not tokens:
+            continue
+        given_counts[tokens[-1]] = given_counts.get(tokens[-1], 0) + 1
+        if len(tokens) >= 2:
+            mid1 = "".join(tokens[-2:])
+            mid1_counts[mid1] = mid1_counts.get(mid1, 0) + 1
+        if len(tokens) >= 3:
+            mid2 = "".join(tokens[-3:])
+            mid2_counts[mid2] = mid2_counts.get(mid2, 0) + 1
+
+    used_usernames = set(reserved_usernames)
+    used_emails: set[str] = {email for p_idx, _, _, email, _, _ in all_parent_specs if p_idx <= 55 and email}
+    result: list[tuple[int, str, str, str, str, str]] = []
+
+    for p_idx, full_name, phone, email, rel, orig_username in all_parent_specs:
+        if p_idx <= 10:
+            used_usernames.add(orig_username)
+            result.append((p_idx, full_name, phone, email, rel, orig_username))
+            continue
+
+        tokens = _slug_tokens(full_name)
+        given = tokens[-1]
+        mid1 = "".join(tokens[-2:]) if len(tokens) >= 2 else given
+        mid2 = "".join(tokens[-3:]) if len(tokens) >= 3 else mid1
+        full_slug = "".join(tokens)
+
+        chosen: str | None = None
+        if given_counts.get(given, 0) == 1 and given not in used_usernames:
+            chosen = given
+        elif len(tokens) >= 2 and mid1_counts.get(mid1, 0) == 1 and mid1 not in used_usernames:
+            chosen = mid1
+        elif len(tokens) >= 3 and mid2_counts.get(mid2, 0) == 1 and mid2 not in used_usernames:
+            chosen = mid2
+        elif full_slug not in used_usernames:
+            chosen = full_slug
+        else:
+            suffix = 2
+            while f"{full_slug}{suffix}" in used_usernames:
+                suffix += 1
+            chosen = f"{full_slug}{suffix}"
+
+        used_usernames.add(chosen)
+
+        if p_idx <= 55 and email:
+            final_email = email
+        else:
+            cand_email = f"parent.{chosen}@gmail.com"
+            if cand_email in used_emails:
+                cand_email = f"parent.{chosen}{p_idx}@gmail.com"
+            used_emails.add(cand_email)
+            final_email = cand_email
+
+        result.append((p_idx, full_name, phone, final_email, rel, chosen))
+
+    return result
 
 
 def _generate_extra_families(
     class_grades: dict[uuid.UUID, str],
     ref_today: date,
 ) -> tuple[list[tuple[int, str, str, str, str, str]], list[tuple[int, int, uuid.UUID, str, str, date, str, str, str | None]]]:
-    """Sinh deterministic 252 phu huynh (56..307) + 252 be (61..312) de du si so chuan theo khoi va tuoi 2..6."""
+    """Sinh deterministic 252 phu huynh (56..307) + 252 be (61..312), dam bao khong trung ho ten, biet danh trong lop va can bang gioi tinh."""
     existing_per_class: dict[uuid.UUID, int] = {}
-    for _, _, cid, *_ in CHILD_SPECS:
+    used_nicknames_by_class: dict[uuid.UUID, set[str]] = {cid: set() for cid in CLASS_TARGET_SIZES}
+    for _, _, cid, _, nick, *_ in CHILD_SPECS:
         existing_per_class[cid] = existing_per_class.get(cid, 0) + 1
+        used_nicknames_by_class.setdefault(cid, set()).add(nick)
+
+    used_parent_names: set[str] = {p[1] for p in PARENT_SPECS}
+    used_child_names: set[str] = {c[3] for c in CHILD_SPECS}
 
     grade_birth_year = {
         "Mầm": ref_today.year - 3,
@@ -528,24 +640,94 @@ def _generate_extra_families(
         CLASS_LA_B,
         CLASS_LA_C,
     ]
-    for cid in class_order:
+
+    def _pick_unique_parent_name(preferred_surname: str, rel: str, seed_val: int) -> str:
+        p_pool = _PARENT_MALE_GIVEN if rel == "Bố" else _PARENT_FEMALE_GIVEN
+        n_p = len(p_pool)
+        for attempt in range(n_p):
+            p_given = p_pool[(seed_val + attempt) % n_p]
+            cand = f"{preferred_surname} {p_given}"
+            if cand not in used_parent_names:
+                used_parent_names.add(cand)
+                return cand
+        for s_off in range(len(_SURNAMES)):
+            alt_surname = _SURNAMES[(seed_val + s_off) % len(_SURNAMES)]
+            for attempt in range(n_p):
+                p_given = p_pool[(seed_val + attempt) % n_p]
+                cand = f"{alt_surname} {p_given}"
+                if cand not in used_parent_names:
+                    used_parent_names.add(cand)
+                    return cand
+        raise ValueError(f"Het to hop ten phu huynh duy nhat cho p_idx={p_idx}")
+
+    for class_pos, cid in enumerate(class_order):
         needed = CLASS_TARGET_SIZES[cid] - existing_per_class.get(cid, 0)
         birth_year = grade_birth_year.get(class_grades[cid], 2021)
+        class_nicks = used_nicknames_by_class[cid]
+
+        if cid == CLASS_MAM_A:
+            assert needed == len(_MAM_A_EXTRA_SPECS)
+            for spec_idx, child_name, nickname, month, day, gender in _MAM_A_EXTRA_SPECS:
+                p_idx += 1
+                c_idx += 1
+                assert c_idx == spec_idx
+                used_child_names.add(child_name)
+                class_nicks.add(nickname)
+                surname = child_name.split()[0]
+                dob = date(birth_year, month, day)
+                if c_idx % 7 == 0:
+                    allergies, care_notes = _ALLERGY_PROFILES[c_idx % len(_ALLERGY_PROFILES)]
+                else:
+                    allergies, care_notes = "Không có", None
+
+                rel = "Bố" if p_idx % 2 == 1 else "Mẹ"
+                parent_name = _pick_unique_parent_name(surname, rel, p_idx * 5 + class_pos * 7)
+                extra_parents.append((p_idx, parent_name, f"0912{p_idx:06d}", "", rel, ""))
+                extra_children.append((c_idx, p_idx, cid, child_name, nickname, dob, gender, allergies, care_notes))
+            continue
+
         for slot in range(needed):
             p_idx += 1
             c_idx += 1
-            surname = _SURNAMES[(c_idx * 7 + slot * 3) % len(_SURNAMES)]
-            gender = "male" if (c_idx + slot) % 2 == 0 else "female"
-            if gender == "male":
-                c_given = _MALE_GIVEN[(c_idx * 5) % len(_MALE_GIVEN)]
-                nick_base = _MALE_NICKNAMES[(c_idx * 3) % len(_MALE_NICKNAMES)]
-            else:
-                c_given = _FEMALE_GIVEN[(c_idx * 5) % len(_FEMALE_GIVEN)]
-                nick_base = _FEMALE_NICKNAMES[(c_idx * 3) % len(_FEMALE_NICKNAMES)]
+            gender = "male" if c_idx % 2 == 0 else "female"
+            given_pool = _MALE_GIVEN if gender == "male" else _FEMALE_GIVEN
+            nick_pool = _MALE_NICKNAMES if gender == "male" else _FEMALE_NICKNAMES
 
-            # Phan biet biet danh trung nhe de goi trong lop khong nham
-            nickname = nick_base if c_idx % 3 != 0 else f"{nick_base} Nhỏ"
-            nickname = _EXTRA_CHILD_NICKNAME_OVERRIDES.get(c_idx, nickname)
+            n_sur = len(_SURNAMES)
+            n_giv = len(given_pool)
+            child_name = ""
+            surname = _SURNAMES[0]
+            for attempt in range(n_sur * n_giv):
+                s_idx = (c_idx * 7 + class_pos * 11 + attempt) % n_sur
+                g_idx = (c_idx * 5 + class_pos * 13 + attempt * 3 + (attempt // n_sur)) % n_giv
+                cand_sur = _SURNAMES[s_idx]
+                cand_name = f"{cand_sur} {given_pool[g_idx]}"
+                if cand_name not in used_child_names:
+                    surname = cand_sur
+                    child_name = cand_name
+                    used_child_names.add(cand_name)
+                    break
+            if not child_name:
+                raise ValueError(f"Het to hop ten hoc sinh duy nhat cho c_idx={c_idx}")
+
+            n_nick = len(nick_pool)
+            nickname = ""
+            for offset in range(n_nick):
+                cand_nick = nick_pool[(c_idx * 7 + slot * 3 + offset) % n_nick]
+                if cand_nick not in class_nicks:
+                    nickname = cand_nick
+                    break
+            if not nickname:
+                for suffix in ("Nhỏ", "Con"):
+                    for offset in range(n_nick):
+                        cand_nick = f"{nick_pool[(c_idx * 7 + offset) % n_nick]} {suffix}"
+                        if cand_nick not in class_nicks:
+                            nickname = cand_nick
+                            break
+                    if nickname:
+                        break
+            class_nicks.add(nickname)
+
             month = ((c_idx * 5 + slot) % 12) + 1
             day = ((c_idx * 7 + slot * 3) % 27) + 1
             dob = date(birth_year, month, day)
@@ -556,34 +738,10 @@ def _generate_extra_families(
                 allergies, care_notes = "Không có", None
 
             rel = "Bố" if p_idx % 2 == 1 else "Mẹ"
-            if rel == "Bố":
-                p_given = _PARENT_MALE_GIVEN[p_idx % len(_PARENT_MALE_GIVEN)]
-            else:
-                p_given = _PARENT_FEMALE_GIVEN[p_idx % len(_PARENT_FEMALE_GIVEN)]
+            parent_name = _pick_unique_parent_name(surname, rel, p_idx * 5 + class_pos * 7)
 
-            extra_parents.append(
-                (
-                    p_idx,
-                    f"{surname} {p_given}",
-                    f"0912{p_idx:06d}",
-                    f"parent.demo{p_idx:03d}@gmail.com",
-                    rel,
-                    f"ph{p_idx:03d}",
-                )
-            )
-            extra_children.append(
-                (
-                    c_idx,
-                    p_idx,
-                    cid,
-                    f"{surname} {c_given}",
-                    nickname,
-                    dob,
-                    gender,
-                    allergies,
-                    care_notes,
-                )
-            )
+            extra_parents.append((p_idx, parent_name, f"0912{p_idx:06d}", "", rel, ""))
+            extra_children.append((c_idx, p_idx, cid, child_name, nickname, dob, gender, allergies, care_notes))
 
     return extra_parents, extra_children
 
@@ -2666,7 +2824,8 @@ def build_dataset(
     ]
 
     extra_parents, extra_children = _generate_extra_families(class_grades, ref_today)
-    all_parent_specs = PARENT_SPECS + extra_parents
+    reserved_usernames = {u.username for u in users} | {u for p_idx, _, _, _, _, u in PARENT_SPECS if p_idx <= 10}
+    all_parent_specs = _assign_parent_accounts(PARENT_SPECS + extra_parents, reserved_usernames)
     all_child_specs = CHILD_SPECS + extra_children
 
     parent_rel_by_idx: dict[int, str] = {}
@@ -2881,11 +3040,14 @@ def validate_dataset(ds: SeedDataset, today: date | None = None) -> None:
     _assert_unique(ds.teachers, lambda x: x.teacher_id, "teacher.teacher_id")
     _assert_unique(ds.teachers, lambda x: x.email, "teacher.email")
     _assert_unique(ds.parents, lambda x: x.parent_id, "parent.parent_id")
+    _assert_unique(ds.parents, lambda x: x.full_name, "parent.full_name")
     _assert_unique(ds.parents, lambda x: x.phone, "parent.phone")
     _assert_unique(ds.parents, lambda x: x.email, "parent.email")
     _assert_unique(ds.users, lambda x: x.user_id, "users.user_id")
     _assert_unique(ds.users, lambda x: x.username, "users.username")
     _assert_unique(ds.children, lambda x: x.child_id, "child.child_id")
+    _assert_unique(ds.children, lambda x: x.full_name, "child.full_name")
+    _assert_unique(ds.children, lambda x: (x.class_id, x.nickname), "child(class_id, nickname)")
     _assert_unique(ds.parent_children, lambda x: x.id, "parent_child.id")
     _assert_unique(ds.parent_children, lambda x: (x.parent_id, x.child_id), "parent_child(parent_id, child_id)")
     _assert_unique(ds.time_slots, lambda x: x.slot_id, "time_slot.slot_id")

@@ -15,6 +15,7 @@ Kiem tra toan ven du lieu chuan trong ``scripts/seed_demo.py``:
 
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import date, datetime, timedelta, timezone
 
@@ -58,6 +59,7 @@ from scripts.seed_demo import (
     TEACHER_VY,
     UNEXAMINED_CHILD_INDICES,
     VN_TZ,
+    _slug_tokens,
     apply_seed,
     build_dataset,
     get_default_end_date,
@@ -524,6 +526,57 @@ def test_mam_a_children_names_and_unique_nicknames():
     mam_a_children = [c for c in ds.children if c.class_id == CLASS_MAM_A]
     assert len(mam_a_children) == 26
     assert len({c.nickname for c in mam_a_children}) == 26
+
+
+def test_unique_names_nicknames_and_parent_usernames():
+    ds = build_dataset(start_date=FIXED_START, today=FIXED_END, now=FIXED_NOW)
+
+    # 1. Khong trung ho ten hoc sinh & phu huynh toan truong
+    assert len({c.full_name for c in ds.children}) == len(ds.children)
+    assert len({p.full_name for p in ds.parents}) == len(ds.parents)
+
+    # 2. Khong trung biet danh trong tung lop & can bang gioi tinh/ho o 9 lop con lai
+    by_class: dict[uuid.UUID, list] = {}
+    for c in ds.children:
+        assert c.class_id is not None
+        by_class.setdefault(c.class_id, []).append(c)
+
+    for cid, kids in by_class.items():
+        assert len({k.nickname for k in kids}) == len(kids)
+        if cid != CLASS_MAM_A:
+            males = sum(1 for k in kids if k.gender == "male")
+            females = sum(1 for k in kids if k.gender == "female")
+            assert males >= int(len(kids) * 0.35)
+            assert females >= int(len(kids) * 0.35)
+            assert len({k.full_name.split()[0] for k in kids}) >= 10
+
+    # 3. Tai khoan phu huynh (p_idx > 10): khong dung phXXX; khong trung ten thi chi lay ten, trung thi them ten dem
+    user_by_pid = {u.parent_id: u for u in ds.users if u.parent_id is not None}
+    reserved_non_parent = {u.username for u in ds.users if u.parent_id is None}
+    reserved_top10 = {
+        user_by_pid[uuid.UUID(f"cccccccc-0000-0000-0000-{i:012d}")].username
+        for i in range(1, 11)
+    }
+    reserved = reserved_non_parent | reserved_top10
+
+    given_counts: dict[str, int] = {}
+    for p in ds.parents:
+        toks = _slug_tokens(p.full_name)
+        given_counts[toks[-1]] = given_counts.get(toks[-1], 0) + 1
+
+    for p in ds.parents:
+        p_idx = int(str(p.parent_id).split("-")[-1])
+        uname = user_by_pid[p.parent_id].username
+        assert not re.fullmatch(r"ph\d+", uname), f"Unexpected phXXX username: {uname}"
+        if p_idx <= 10:
+            continue
+        toks = _slug_tokens(p.full_name)
+        given = toks[-1]
+        if given_counts[given] == 1 and given not in reserved:
+            assert uname == given
+        else:
+            assert uname != given
+            assert uname.endswith(given)
 
 
 def test_cli_dry_run_exits_zero(capsys):
