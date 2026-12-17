@@ -73,6 +73,8 @@ if [[ -n "$VPS_IP" && -f "$TUNNEL_KEY" ]]; then
       -L "5432:${VPS_TAILNET_IP}:5432" \
       -L "9000:${VPS_TAILNET_IP}:9000" \
       -i "$TUNNEL_KEY" \
+      -o IdentitiesOnly=yes \
+      -o BatchMode=yes \
       -o StrictHostKeyChecking=accept-new \
       -o ConnectTimeout=10 \
       -o ServerAliveInterval=30 \
