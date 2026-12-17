@@ -55,6 +55,22 @@ from app.services.conflict_resolution_service import (
 
 logger = logging.getLogger(__name__)
 
+_MIN_BIO_CONFIDENCE = 0.55
+
+
+def _decode_bio_predictions(output: torch.Tensor, token_count: int) -> list[str]:
+    """Giải mã nhãn BIO kèm ngưỡng tin cậy softmax để tránh gán nhãn bừa khi câu lạ/OOV."""
+    probs = torch.softmax(output[0, :token_count], dim=-1)
+    max_probs, pred_ids = probs.max(dim=-1)
+    labels: list[str] = []
+    for prob, pred_id in zip(max_probs.tolist(), pred_ids.tolist()):
+        label = _id_to_label[pred_id]
+        if label != "O" and prob < _MIN_BIO_CONFIDENCE:
+            labels.append("O")
+        else:
+            labels.append(label)
+    return labels
+
 # =============== MODEL LOADING ===============
 
 
@@ -227,9 +243,8 @@ def extract_from_transcript(transcript: str) -> dict:
     with torch.no_grad():
         tensor = torch.tensor([input_ids]).to(_device)
         output = _model(tensor)
-        predictions = output.argmax(dim=-1)[0]  # shape: (seq_len,)
 
-    pred_labels = [_id_to_label[pred.item()] for pred in predictions[: len(tokens)]]
+    pred_labels = _decode_bio_predictions(output, len(tokens))
 
     # Parse BIO tags
     phrases_by_label = _extract_bio_phrases(tokens, pred_labels)
@@ -947,9 +962,8 @@ def _extract_single_segment(segment_text: str) -> dict:
     with torch.no_grad():
         tensor = torch.tensor([input_ids]).to(_device)
         output = _model(tensor)
-        predictions = output.argmax(dim=-1)[0]
 
-    pred_labels = [_id_to_label[pred.item()] for pred in predictions[: len(tokens)]]
+    pred_labels = _decode_bio_predictions(output, len(tokens))
     phrases_by_label = _extract_bio_phrases(tokens, pred_labels)
 
     result = {}
