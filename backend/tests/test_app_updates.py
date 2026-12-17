@@ -80,3 +80,28 @@ def test_latest_update_returns_apk_metadata(monkeypatch):
         assert body["download_url"] == "/api/app-updates/download/98765"
     finally:
         app.dependency_overrides.clear()
+
+
+def test_simplify_release_notes_cleans_github_changelog():
+    raw = """## What's Changed
+* feat: Đồng bộ thông báo chat ở chuông by @user1 in https://github.com/org/repo/pull/12
+* fix(stt): Chống ảo giác khi không có âm thanh by @user2 in https://github.com/org/repo/pull/13
+* Merge pull request #14 from org/branch
+* Thêm thông tin phụ huynh và nút gọi điện by @user1 in https://github.com/org/repo/pull/15
+* Cập nhật giao diện chuông tổng quan by @user3 in https://github.com/org/repo/pull/16
+* Sửa thêm chi tiết nhỏ thứ 5 by @user1 in https://github.com/org/repo/pull/17
+
+## New Contributors
+* @user3 made their first contribution in https://github.com/org/repo/pull/16
+
+**Full Changelog**: https://github.com/org/repo/compare/v1.0.37...v1.0.38
+"""
+    cleaned = app_updates._simplify_release_notes(raw)
+    lines = cleaned.splitlines()
+    assert len(lines) == 4
+    assert "What's Changed" not in cleaned
+    assert "https://" not in cleaned
+    assert "@user" not in cleaned
+    assert "feat:" not in cleaned
+    assert lines[0] == "• Đồng bộ thông báo chat ở chuông"
+    assert lines[1] == "• Chống ảo giác khi không có âm thanh"

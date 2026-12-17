@@ -239,12 +239,17 @@ class _AppUpdateDialogState extends State<_AppUpdateDialog> {
           ),
           if (widget.info.releaseNotes.isNotEmpty) ...[
             const SizedBox(height: 10),
+            const Text(
+              'Có gì mới:',
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 4),
             ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 160),
+              constraints: const BoxConstraints(maxHeight: 120),
               child: SingleChildScrollView(
                 child: Text(
                   widget.info.releaseNotes,
-                  style: const TextStyle(fontSize: 13.5, height: 1.4),
+                  style: const TextStyle(fontSize: 13.5, height: 1.45),
                 ),
               ),
             ),
