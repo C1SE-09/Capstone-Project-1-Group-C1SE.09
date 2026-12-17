@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:adark_frontend/features/kindergarten_dashboard/widgets/garden_voice_navigation_scroll.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:adark_frontend/core/localization/locale_controller.dart';
@@ -79,11 +80,23 @@ class ParentAccount extends StatefulWidget {
 
 class _ParentAccountState extends State<ParentAccount> {
   bool _pushEnabled = true;
+  String _appVersion = '1.0.0';
 
   @override
   void initState() {
     super.initState();
     _loadPushPref();
+    _loadAppVersion();
+  }
+
+  Future<void> _loadAppVersion() async {
+    try {
+      final info = await PackageInfo.fromPlatform();
+      if (!mounted || info.version.isEmpty) return;
+      setState(() => _appVersion = info.version);
+    } catch (_) {
+      // Fallback sang mặc định trong môi trường test không có plugin.
+    }
   }
 
   Future<void> _loadPushPref() async {
@@ -512,7 +525,7 @@ class _ParentAccountState extends State<ParentAccount> {
                 context,
                 icon: Icons.info_outline,
                 label: context.l10n?.accountAbout ?? 'Về KinderLog',
-                trailing: Text('v1.0.0',
+                trailing: Text('v$_appVersion',
                     style: TextStyle(fontSize: 12, color: context.k.inkFaint)),
                 onTap: () => showAboutKinderLogSheet(context),
               ),
@@ -753,7 +766,8 @@ class _ParentAccountState extends State<ParentAccount> {
               _accountMenuRow(
                 icon: 'assets/garden_voice/account_info.svg',
                 label: context.l10n?.accountAbout ?? 'Về KinderLog',
-                subtitle: context.l10n?.appVersionLabel('1.0.0') ?? 'Phiên bản 1.0.0',
+                subtitle: context.l10n?.appVersionLabel(_appVersion) ??
+                    'Phiên bản $_appVersion',
                 onTap: () => showAboutKinderLogSheet(context),
               ),
             ],

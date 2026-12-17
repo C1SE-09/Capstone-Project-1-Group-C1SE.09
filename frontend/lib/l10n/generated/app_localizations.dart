@@ -6006,7 +6006,7 @@ abstract class AppLocalizations {
   /// No description provided for @aboutFeatureVoiceTitle.
   ///
   /// In en, this message translates to:
-  /// **'Hands-free AI Voice'**
+  /// **'AI Voice'**
   String get aboutFeatureVoiceTitle;
 
   /// No description provided for @aboutFeatureVoiceDesc.

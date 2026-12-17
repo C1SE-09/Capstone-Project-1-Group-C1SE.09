@@ -4,6 +4,7 @@
 // Phụ huynh và Giáo viên (Garden Voice Design System 1:1)
 
 import 'package:flutter/material.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:adark_frontend/core/localization/locale_controller.dart';
 import 'package:adark_frontend/features/kindergarten_dashboard/theme.dart';
 
@@ -17,8 +18,36 @@ Future<void> showAboutKinderLogSheet(BuildContext context) {
   );
 }
 
-class AboutKinderLogBottomSheet extends StatelessWidget {
+class AboutKinderLogBottomSheet extends StatefulWidget {
   const AboutKinderLogBottomSheet({super.key});
+
+  @override
+  State<AboutKinderLogBottomSheet> createState() =>
+      _AboutKinderLogBottomSheetState();
+}
+
+class _AboutKinderLogBottomSheetState extends State<AboutKinderLogBottomSheet> {
+  String _version = '1.0.0';
+  String _buildNumber = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _loadPackageInfo();
+  }
+
+  Future<void> _loadPackageInfo() async {
+    try {
+      final info = await PackageInfo.fromPlatform();
+      if (!mounted) return;
+      setState(() {
+        if (info.version.isNotEmpty) _version = info.version;
+        _buildNumber = info.buildNumber;
+      });
+    } catch (_) {
+      // Fallback sang mặc định trong môi trường test không có plugin.
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -71,7 +100,7 @@ class AboutKinderLogBottomSheet extends StatelessWidget {
                           borderRadius: BorderRadius.circular(99),
                         ),
                         child: Text(
-                          'v1.0.0',
+                          'v$_version',
                           style: TextStyle(
                             fontSize: 11,
                             fontWeight: FontWeight.w700,
@@ -153,7 +182,9 @@ class AboutKinderLogBottomSheet extends StatelessWidget {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          '${context.l10n?.aboutVersionLabel ?? 'Phiên bản'} 1.0.0 (Build 2026.11)',
+                          _buildNumber.isNotEmpty
+                              ? '${context.l10n?.aboutVersionLabel ?? 'Phiên bản'} $_version (Build $_buildNumber)'
+                              : '${context.l10n?.aboutVersionLabel ?? 'Phiên bản'} $_version',
                           style: TextStyle(
                             fontSize: 11,
                             color: k.inkFaint,
@@ -239,7 +270,7 @@ class AboutKinderLogBottomSheet extends StatelessWidget {
                   _buildFeatureTile(
                     context,
                     icon: '🎙️',
-                    title: context.l10n?.aboutFeatureVoiceTitle ?? 'Giọng nói AI rảnh tay',
+                    title: context.l10n?.aboutFeatureVoiceTitle ?? 'Giọng nói AI',
                     desc: context.l10n?.aboutFeatureVoiceDesc ??
                         'Giáo viên tạo báo cáo nhật ký ngày bằng giọng nói, tự động chuyển đổi văn bản và phân loại hoạt động ăn, ngủ, học.',
                   ),
