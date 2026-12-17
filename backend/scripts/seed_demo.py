@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+import unicodedata
 import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
@@ -377,16 +378,16 @@ PARENT_SPECS: list[tuple[int, str, str, str, str, str]] = [
 CHILD_SPECS: list[tuple[int, int, uuid.UUID, str, str, date, str, str, str | None]] = [
     # --- Lop Mam A (12 be goc) ---
     (1, 1, CLASS_MAM_A, "Trần Gia Bảo", "Bảo Bảo", date(2021, 3, 15), "male", "Không có", "Bé thích đọc truyện tranh trước giờ ngủ trưa"),
-    (2, 2, CLASS_MAM_A, "Lê Ngọc Ánh", "Bống", date(2021, 5, 20), "female", "Dị ứng đậu phộng", "Tránh tuyệt đối các món có lạc, bơ đậu phộng"),
-    (3, 3, CLASS_MAM_A, "Phạm Minh Khang", "Khang Khang", date(2021, 7, 10), "male", "Dị ứng tôm cua, hải sản", "Thay khẩu phần tôm cua bằng thịt nạc/cá đồng"),
-    (4, 4, CLASS_MAM_A, "Vũ Thùy Chi", "Bé Thỏ", date(2021, 9, 12), "female", "Không có", None),
+    (2, 2, CLASS_MAM_A, "Lê Ngọc Ánh", "Mèo", date(2021, 5, 20), "female", "Dị ứng đậu phộng", "Tránh tuyệt đối các món có lạc, bơ đậu phộng"),
+    (3, 3, CLASS_MAM_A, "Phạm Minh Khang", "Nhím", date(2021, 7, 10), "male", "Dị ứng tôm cua, hải sản", "Thay khẩu phần tôm cua bằng thịt nạc/cá đồng"),
+    (4, 4, CLASS_MAM_A, "Vũ Thùy Chi", "Thỏ", date(2021, 9, 12), "female", "Không có", None),
     (5, 5, CLASS_MAM_A, "Đỗ Đức Anh", "Mít", date(2021, 11, 5), "male", "Viêm mũi dị ứng thời tiết", "Nhắc bé đeo khẩu trang khi trời trở gió"),
     (11, 11, CLASS_MAM_A, "Võ Thiên Ân", "Sóc Nâu", date(2021, 2, 11), "male", "Không có", None),
     (12, 12, CLASS_MAM_A, "Trương Bảo Trâm", "Bắp", date(2021, 4, 3), "female", "Dị ứng sữa bò tươi", "Dùng sữa hạt do gia đình gửi kèm"),
     (13, 13, CLASS_MAM_A, "Huỳnh Gia Hưng", "Ken", date(2021, 6, 18), "male", "Không có", None),
     (14, 14, CLASS_MAM_A, "Phan Tuệ Nhi", "Mây", date(2021, 8, 22), "female", "Không có", "Bé ăn chậm, cần động viên nhẹ nhàng"),
     (15, 15, CLASS_MAM_A, "Lý Minh Quân", "Bin", date(2021, 10, 9), "male", "Dị ứng trứng gà", "Không ăn trứng trong bữa sáng và bữa xế"),
-    (16, 16, CLASS_MAM_A, "Đinh Hà Vy", "Cherry", date(2021, 12, 1), "female", "Không có", None),
+    (16, 16, CLASS_MAM_A, "Đinh Hà Liên", "Thốt", date(2021, 12, 1), "female", "Không có", None),
     (17, 17, CLASS_MAM_A, "Mai Đăng Khôi", "Coca", date(2021, 1, 27), "male", "Không có", None),
     # --- Lop Mam B (12 be goc) ---
     (6, 6, CLASS_MAM_B, "Nguyễn Gia Huy", "Bơ", date(2021, 2, 18), "male", "Không có", None),
@@ -453,30 +454,52 @@ _MALE_GIVEN = [
     "Bảo Long", "Thiên Phúc", "Đăng Khoa", "Tuấn Kiệt", "Hải Đăng", "Nhật Minh",
     "Quang Vinh", "Trung Kiên", "Khánh Duy", "Gia Hưng", "Minh Trí", "Bảo An",
     "Hữu Nghĩa", "Hoàng Quân", "Ngọc Sơn", "Thái Bình", "Phúc Lâm", "Việt Hoàng",
+    "Minh Nhật", "Gia Bảo", "Thành Đạt", "Anh Kiệt", "Quốc Huy", "Đức Anh",
+    "Tuấn Anh", "Huy Hoàng", "Minh Đức", "Tấn Phát", "Thiên Ân", "Bảo Lâm",
+    "Khánh Hưng", "Nguyên Khang", "Vĩnh Khang", "Chí Thanh",
 ]
 _FEMALE_GIVEN = [
     "Ngọc Hân", "Bảo Ngọc", "Khánh Linh", "Thùy Dương", "Minh Anh", "Tuệ Nhi",
     "Phương Thảo", "Gia Hân", "Hà Vy", "Bảo Trâm", "An Nhiên", "Thanh Trúc",
     "Nhã Uyên", "Khả Hân", "Diệu Anh", "Tường Vy", "Thảo My", "Ngọc Diệp",
     "Quỳnh Anh", "Yến Nhi", "Cát Tường", "Mộc Miên", "Hạ Vy", "Ái Linh",
+    "Bảo Anh", "Thảo Nhi", "Gia Linh", "Minh Thư", "Khánh An", "Ngọc Ánh",
+    "Thanh Hà", "Hoài An", "Tuyết Nhi", "Kiều Anh", "Thùy Linh", "Linh Đan",
+    "Trúc Linh", "Phương Nghi", "Bảo Châu", "Nhật Hạ",
 ]
 _MALE_NICKNAMES = [
     "Bắp", "Bin", "Bo", "Bơ", "Cà Phê", "Cáo", "Chíp", "Cò", "Cu Tí", "Đậu",
     "Gạo", "Gấu", "Hổ", "Kem", "Ken", "Khoai", "Kẹo", "Leo", "Mít", "Milo",
     "Mun", "Nấm", "Ốc", "Pin", "Pooh", "Sóc", "Sữa", "Tép", "Tít", "Tôm",
+    "Bánh Mì", "Bánh Bao", "Bí Ngô", "Bờm", "Cà Rốt", "Chanh", "Cốm", "Cún",
+    "Dừa", "Đu Đủ", "Khoai Tây", "Mật", "Na", "Sư Tử", "Xoài",
 ]
 _FEMALE_NICKNAMES = [
     "Bánh Bao", "Bí Ngô", "Bông", "Bống", "Bơ", "Cam", "Cherry", "Chip", "Cốm", "Cún",
     "Dâu", "Đậu Đỏ", "Gạo", "Hạt Dẻ", "Kẹo", "Kiwi", "Lạc", "Mây", "Mèo", "Mina",
     "Mít", "Mochi", "Na", "Nấm", "Nhím", "Sò", "Su", "Suri", "Thỏ", "Xoài",
+    "Bơ Sáp", "Bưởi", "Cà Chua", "Cacao", "Chanh", "Dứa", "Đào", "Kem",
+    "Khoai", "Mận", "Milo", "Ổi", "Pudding", "Táo", "Trà Sữa",
 ]
 _PARENT_MALE_GIVEN = [
     "Văn Hùng", "Quốc Tuấn", "Minh Đức", "Hoàng Long", "Thanh Hải", "Anh Dũng",
     "Đức Thắng", "Quang Huy", "Xuân Trường", "Ngọc Sơn", "Trung Hiếu", "Công Minh",
+    "Minh Triết", "Hoàng Phúc", "Gia Khánh", "Đức Tài", "Thanh Tùng", "Quốc Việt",
+    "Văn Đạt", "Bảo Lâm", "Thái Sơn", "Nhật Quang", "Tuấn Kiệt", "Hải Nam",
+    "Anh Khoa", "Trí Dũng", "Hữu Phước", "Chí Thành", "Đăng Khôi", "Thiên Ân",
+    "Tấn Lộc", "Khắc Duy", "Vĩnh Hưng", "Bá Kiên", "Mạnh Quân", "Ngọc Thịnh",
+    "Phúc An", "Trọng Nghĩa", "Sỹ Nguyên", "Thế Bảo", "Đình Phong", "Khánh Toàn",
+    "Việt Cường",
 ]
 _PARENT_FEMALE_GIVEN = [
     "Thị Lan", "Thu Hà", "Ngọc Mai", "Thanh Tâm", "Kim Anh", "Phương Linh",
     "Bích Ngọc", "Minh Châu", "Thùy Trang", "Diệu Hương", "Tuyết Nhi", "Hồng Nhung",
+    "Mỹ Duyên", "Lan Phương", "Thanh Vân", "Ngọc Bích", "Thu Thủy", "Kim Oanh",
+    "Phương Thảo", "Minh Nguyệt", "Thùy Dung", "Khánh Vân", "Bảo Yến", "Ánh Tuyết",
+    "Quỳnh Như", "Hồng Hạnh", "Hoài Thu", "Ngọc Diệp", "Thanh Thúy", "Thảo Vy",
+    "Yến Chi", "Cẩm Tú", "Kiều Diễm", "Mai Trinh", "Tường Vi", "Gia Hân",
+    "Mỹ Lệ", "Thanh Hiền", "Bích Trâm", "Ngọc Quyên", "Hải Yến", "Thu Uyên",
+    "Kim Ngân",
 ]
 _ALLERGY_PROFILES: list[tuple[str, str | None]] = [
     ("Dị ứng tôm, hải sản có vỏ", "Thay thế món hải sản bằng thịt nạc hoặc cá đồng"),
@@ -487,15 +510,113 @@ _ALLERGY_PROFILES: list[tuple[str, str | None]] = [
     ("Dị ứng sữa bò tươi", "Gia đình gửi sữa hạt riêng hàng ngày"),
 ]
 
+# Giu nguyen 14 be bo sung lop Mam A (c_idx 61..74) khop 100% voi Postgres online
+_MAM_A_EXTRA_SPECS: list[tuple[int, str, str, int, int, str]] = [
+    (61, "Vũ Ngọc Diệp", "Bống", 6, 23, "female"),
+    (62, "Đinh Hạ Vy", "Cherry", 12, 6, "female"),
+    (63, "Hà Thùy Dương", "Cún Nhỏ", 6, 16, "female"),
+    (64, "Vũ Hà Vy", "Mimi", 12, 26, "female"),
+    (65, "Đinh Khả Hân", "Kiwi", 6, 9, "female"),
+    (66, "Hà Quỳnh Anh", "Gấu Nhỏ", 12, 19, "female"),
+    (67, "Vũ Ái Linh", "Mochi", 6, 2, "female"),
+    (68, "Đinh Minh Anh", "Gege", 12, 12, "female"),
+    (69, "Hà Bảo Trâm", "Suri Nhỏ", 6, 22, "female"),
+    (70, "Vũ Diệu Anh", "Bánh Bao", 12, 5, "female"),
+    (71, "Đinh Yến Nhi", "Béo", 6, 15, "female"),
+    (72, "Hà Ngọc Hân", "Bún", 12, 25, "female"),
+    (73, "Vũ Tuệ Nhi", "Cún", 6, 8, "female"),
+    (74, "Đinh An Nhiên", "Gạo", 12, 18, "female"),
+]
+
+
+def _slug_tokens(full_name: str) -> list[str]:
+    """Chuyen ho ten tieng Viet thanh danh sach token ASCII thuong (khong dau)."""
+    normalized = unicodedata.normalize("NFKD", full_name.replace("đ", "d").replace("Đ", "D"))
+    ascii_only = "".join(ch for ch in normalized if not unicodedata.combining(ch))
+    return [tok for tok in "".join(ch.lower() if ch.isalnum() else " " for ch in ascii_only).split() if tok]
+
+
+def _assign_parent_accounts(
+    all_parent_specs: list[tuple[int, str, str, str, str, str]],
+    reserved_usernames: set[str],
+) -> list[tuple[int, str, str, str, str, str]]:
+    """Sinh username theo ten cho phu huynh (p_idx > 10): khong trung thi chi lay ten, trung thi them ten dem."""
+    given_counts: dict[str, int] = {}
+    mid1_counts: dict[str, int] = {}
+    mid2_counts: dict[str, int] = {}
+
+    for _, full_name, *_ in all_parent_specs:
+        tokens = _slug_tokens(full_name)
+        if not tokens:
+            continue
+        given_counts[tokens[-1]] = given_counts.get(tokens[-1], 0) + 1
+        if len(tokens) >= 2:
+            mid1 = "".join(tokens[-2:])
+            mid1_counts[mid1] = mid1_counts.get(mid1, 0) + 1
+        if len(tokens) >= 3:
+            mid2 = "".join(tokens[-3:])
+            mid2_counts[mid2] = mid2_counts.get(mid2, 0) + 1
+
+    used_usernames = set(reserved_usernames)
+    used_emails: set[str] = {email for p_idx, _, _, email, _, _ in all_parent_specs if p_idx <= 55 and email}
+    result: list[tuple[int, str, str, str, str, str]] = []
+
+    for p_idx, full_name, phone, email, rel, orig_username in all_parent_specs:
+        if p_idx <= 10:
+            used_usernames.add(orig_username)
+            result.append((p_idx, full_name, phone, email, rel, orig_username))
+            continue
+
+        tokens = _slug_tokens(full_name)
+        given = tokens[-1]
+        mid1 = "".join(tokens[-2:]) if len(tokens) >= 2 else given
+        mid2 = "".join(tokens[-3:]) if len(tokens) >= 3 else mid1
+        full_slug = "".join(tokens)
+
+        chosen: str | None = None
+        if given_counts.get(given, 0) == 1 and given not in used_usernames:
+            chosen = given
+        elif len(tokens) >= 2 and mid1_counts.get(mid1, 0) == 1 and mid1 not in used_usernames:
+            chosen = mid1
+        elif len(tokens) >= 3 and mid2_counts.get(mid2, 0) == 1 and mid2 not in used_usernames:
+            chosen = mid2
+        elif full_slug not in used_usernames:
+            chosen = full_slug
+        else:
+            suffix = 2
+            while f"{full_slug}{suffix}" in used_usernames:
+                suffix += 1
+            chosen = f"{full_slug}{suffix}"
+
+        used_usernames.add(chosen)
+
+        if p_idx <= 55 and email:
+            final_email = email
+        else:
+            cand_email = f"parent.{chosen}@gmail.com"
+            if cand_email in used_emails:
+                cand_email = f"parent.{chosen}{p_idx}@gmail.com"
+            used_emails.add(cand_email)
+            final_email = cand_email
+
+        result.append((p_idx, full_name, phone, final_email, rel, chosen))
+
+    return result
+
 
 def _generate_extra_families(
     class_grades: dict[uuid.UUID, str],
     ref_today: date,
 ) -> tuple[list[tuple[int, str, str, str, str, str]], list[tuple[int, int, uuid.UUID, str, str, date, str, str, str | None]]]:
-    """Sinh deterministic 252 phu huynh (56..307) + 252 be (61..312) de du si so chuan theo khoi va tuoi 2..6."""
+    """Sinh deterministic 252 phu huynh (56..307) + 252 be (61..312), dam bao khong trung ho ten, biet danh trong lop va can bang gioi tinh."""
     existing_per_class: dict[uuid.UUID, int] = {}
-    for _, _, cid, *_ in CHILD_SPECS:
+    used_nicknames_by_class: dict[uuid.UUID, set[str]] = {cid: set() for cid in CLASS_TARGET_SIZES}
+    for _, _, cid, _, nick, *_ in CHILD_SPECS:
         existing_per_class[cid] = existing_per_class.get(cid, 0) + 1
+        used_nicknames_by_class.setdefault(cid, set()).add(nick)
+
+    used_parent_names: set[str] = {p[1] for p in PARENT_SPECS}
+    used_child_names: set[str] = {c[3] for c in CHILD_SPECS}
 
     grade_birth_year = {
         "Mầm": ref_today.year - 3,
@@ -519,23 +640,94 @@ def _generate_extra_families(
         CLASS_LA_B,
         CLASS_LA_C,
     ]
-    for cid in class_order:
+
+    def _pick_unique_parent_name(preferred_surname: str, rel: str, seed_val: int) -> str:
+        p_pool = _PARENT_MALE_GIVEN if rel == "Bố" else _PARENT_FEMALE_GIVEN
+        n_p = len(p_pool)
+        for attempt in range(n_p):
+            p_given = p_pool[(seed_val + attempt) % n_p]
+            cand = f"{preferred_surname} {p_given}"
+            if cand not in used_parent_names:
+                used_parent_names.add(cand)
+                return cand
+        for s_off in range(len(_SURNAMES)):
+            alt_surname = _SURNAMES[(seed_val + s_off) % len(_SURNAMES)]
+            for attempt in range(n_p):
+                p_given = p_pool[(seed_val + attempt) % n_p]
+                cand = f"{alt_surname} {p_given}"
+                if cand not in used_parent_names:
+                    used_parent_names.add(cand)
+                    return cand
+        raise ValueError(f"Het to hop ten phu huynh duy nhat cho p_idx={p_idx}")
+
+    for class_pos, cid in enumerate(class_order):
         needed = CLASS_TARGET_SIZES[cid] - existing_per_class.get(cid, 0)
         birth_year = grade_birth_year.get(class_grades[cid], 2021)
+        class_nicks = used_nicknames_by_class[cid]
+
+        if cid == CLASS_MAM_A:
+            assert needed == len(_MAM_A_EXTRA_SPECS)
+            for spec_idx, child_name, nickname, month, day, gender in _MAM_A_EXTRA_SPECS:
+                p_idx += 1
+                c_idx += 1
+                assert c_idx == spec_idx
+                used_child_names.add(child_name)
+                class_nicks.add(nickname)
+                surname = child_name.split()[0]
+                dob = date(birth_year, month, day)
+                if c_idx % 7 == 0:
+                    allergies, care_notes = _ALLERGY_PROFILES[c_idx % len(_ALLERGY_PROFILES)]
+                else:
+                    allergies, care_notes = "Không có", None
+
+                rel = "Bố" if p_idx % 2 == 1 else "Mẹ"
+                parent_name = _pick_unique_parent_name(surname, rel, p_idx * 5 + class_pos * 7)
+                extra_parents.append((p_idx, parent_name, f"0912{p_idx:06d}", "", rel, ""))
+                extra_children.append((c_idx, p_idx, cid, child_name, nickname, dob, gender, allergies, care_notes))
+            continue
+
         for slot in range(needed):
             p_idx += 1
             c_idx += 1
-            surname = _SURNAMES[(c_idx * 7 + slot * 3) % len(_SURNAMES)]
-            gender = "male" if (c_idx + slot) % 2 == 0 else "female"
-            if gender == "male":
-                c_given = _MALE_GIVEN[(c_idx * 5) % len(_MALE_GIVEN)]
-                nick_base = _MALE_NICKNAMES[(c_idx * 3) % len(_MALE_NICKNAMES)]
-            else:
-                c_given = _FEMALE_GIVEN[(c_idx * 5) % len(_FEMALE_GIVEN)]
-                nick_base = _FEMALE_NICKNAMES[(c_idx * 3) % len(_FEMALE_NICKNAMES)]
+            gender = "male" if c_idx % 2 == 0 else "female"
+            given_pool = _MALE_GIVEN if gender == "male" else _FEMALE_GIVEN
+            nick_pool = _MALE_NICKNAMES if gender == "male" else _FEMALE_NICKNAMES
 
-            # Phan biet biet danh trung nhe de goi trong lop khong nham
-            nickname = nick_base if c_idx % 3 != 0 else f"{nick_base} Nhỏ"
+            n_sur = len(_SURNAMES)
+            n_giv = len(given_pool)
+            child_name = ""
+            surname = _SURNAMES[0]
+            for attempt in range(n_sur * n_giv):
+                s_idx = (c_idx * 7 + class_pos * 11 + attempt) % n_sur
+                g_idx = (c_idx * 5 + class_pos * 13 + attempt * 3 + (attempt // n_sur)) % n_giv
+                cand_sur = _SURNAMES[s_idx]
+                cand_name = f"{cand_sur} {given_pool[g_idx]}"
+                if cand_name not in used_child_names:
+                    surname = cand_sur
+                    child_name = cand_name
+                    used_child_names.add(cand_name)
+                    break
+            if not child_name:
+                raise ValueError(f"Het to hop ten hoc sinh duy nhat cho c_idx={c_idx}")
+
+            n_nick = len(nick_pool)
+            nickname = ""
+            for offset in range(n_nick):
+                cand_nick = nick_pool[(c_idx * 7 + slot * 3 + offset) % n_nick]
+                if cand_nick not in class_nicks:
+                    nickname = cand_nick
+                    break
+            if not nickname:
+                for suffix in ("Nhỏ", "Con"):
+                    for offset in range(n_nick):
+                        cand_nick = f"{nick_pool[(c_idx * 7 + offset) % n_nick]} {suffix}"
+                        if cand_nick not in class_nicks:
+                            nickname = cand_nick
+                            break
+                    if nickname:
+                        break
+            class_nicks.add(nickname)
+
             month = ((c_idx * 5 + slot) % 12) + 1
             day = ((c_idx * 7 + slot * 3) % 27) + 1
             dob = date(birth_year, month, day)
@@ -546,34 +738,10 @@ def _generate_extra_families(
                 allergies, care_notes = "Không có", None
 
             rel = "Bố" if p_idx % 2 == 1 else "Mẹ"
-            if rel == "Bố":
-                p_given = _PARENT_MALE_GIVEN[p_idx % len(_PARENT_MALE_GIVEN)]
-            else:
-                p_given = _PARENT_FEMALE_GIVEN[p_idx % len(_PARENT_FEMALE_GIVEN)]
+            parent_name = _pick_unique_parent_name(surname, rel, p_idx * 5 + class_pos * 7)
 
-            extra_parents.append(
-                (
-                    p_idx,
-                    f"{surname} {p_given}",
-                    f"0912{p_idx:06d}",
-                    f"parent.demo{p_idx:03d}@gmail.com",
-                    rel,
-                    f"ph{p_idx:03d}",
-                )
-            )
-            extra_children.append(
-                (
-                    c_idx,
-                    p_idx,
-                    cid,
-                    f"{surname} {c_given}",
-                    nickname,
-                    dob,
-                    gender,
-                    allergies,
-                    care_notes,
-                )
-            )
+            extra_parents.append((p_idx, parent_name, f"0912{p_idx:06d}", "", rel, ""))
+            extra_children.append((c_idx, p_idx, cid, child_name, nickname, dob, gender, allergies, care_notes))
 
     return extra_parents, extra_children
 
@@ -833,7 +1001,7 @@ def _build_leave_requests(
     # (idx, child_idx, ltype, from_off, to_off, eta, status, reason, after_cutoff, reviewer_uid, reject_reason)
     specs: list[tuple[int, int, LeaveType, int, int, time | None, LeaveStatus, str, bool, uuid.UUID | None, str | None]] = [
         # --- 2 DON PENDING HOM NAY CHO LOP MAM A (MOI CHO KICH BAN LIVE) ---
-        (1, 2, LeaveType.SINGLE_DAY, 0, 0, None, LeaveStatus.PENDING, "Bé Bống sáng nay hơi mệt, gia đình xin cho bé nghỉ 1 ngày đi khám tổng quát.", False, None, None),
+        (1, 2, LeaveType.SINGLE_DAY, 0, 0, None, LeaveStatus.PENDING, "Bé Mèo sáng nay hơi mệt, gia đình xin cho bé nghỉ 1 ngày đi khám tổng quát.", False, None, None),
         (2, 3, LeaveType.LATE, 0, 0, time(8, 30), LeaveStatus.PENDING, "Sáng nay ba đưa Khang đi lấy kết quả xét nghiệm dị ứng, 8h30 đến lớp ạ.", False, None, None),
         # --- Cac don da duyet / tu choi / huy & don lop khac ---
         (3, 14, LeaveType.SINGLE_DAY, -3, -3, None, LeaveStatus.APPROVED, "Xin cho bé Mây nghỉ đi khám răng định kỳ.", False, USER_MAI, None),
@@ -1495,8 +1663,8 @@ def _build_reports_and_responses(
     report_specs: list[tuple[int, int, DailyReportStatus, str, str, str, str, tuple[ActivityCategory, str, str, str] | None]] = [
         # --- T-6 (10 bao cao) ---
         (1, 6, DailyReportStatus.READ, "Bé Bảo Bảo hôm nay ngoan, ăn hết suất và vui vẻ cùng bạn.", "Ăn hết suất cơm trưa và 1 hộp sữa chua bữa xế.", "Ngủ sâu từ 11h45 đến 13h50.", "Tham gia ghép chữ cái và trả lời đúng câu hỏi của cô.", (ActivityCategory.BEHAVIOR, "Thái độ học", "Tập trung, biết chia sẻ đồ chơi với bạn.", "smile")),
-        (2, 6, DailyReportStatus.READ, "Bé Bống vui chơi hào hứng, thực đơn đã đổi sang suất không đậu phộng.", "Ăn hết 2/3 bát cơm, dùng suất riêng an toàn dị ứng.", "Ngủ ngoan 120 phút.", "Tô màu bức tranh hoa hướng dương rất khéo.", None),
-        (3, 6, DailyReportStatus.READ, "Bé Khang Khang ăn ngon miệng, chạy nhảy ngoài sân rất khỏe.", "Ăn hết suất thịt bằm bí đỏ, uống đủ nước.", "Ngủ trưa đúng giờ.", "Chơi cầu trượt và đá bóng cùng nhóm bạn.", (ActivityCategory.PLAY, "Ngoài trời", "Chơi đá bóng phối hợp tốt với các bạn.", "play")),
+        (2, 6, DailyReportStatus.READ, "Bé Mèo vui chơi hào hứng, thực đơn đã đổi sang suất không đậu phộng.", "Ăn hết 2/3 bát cơm, dùng suất riêng an toàn dị ứng.", "Ngủ ngoan 120 phút.", "Tô màu bức tranh hoa hướng dương rất khéo.", None),
+        (3, 6, DailyReportStatus.READ, "Bé Nhím ăn ngon miệng, chạy nhảy ngoài sân rất khỏe.", "Ăn hết suất thịt bằm bí đỏ, uống đủ nước.", "Ngủ trưa đúng giờ.", "Chơi cầu trượt và đá bóng cùng nhóm bạn.", (ActivityCategory.PLAY, "Ngoài trời", "Chơi đá bóng phối hợp tốt với các bạn.", "play")),
         (6, 6, DailyReportStatus.READ, "Bé Bơ tích cực phát biểu trong giờ kể chuyện buổi sáng.", "Ăn hết suất cơm và canh rau ngót.", "Ngủ trưa ngon giấc.", "Nhớ tên các nhân vật trong truyện Chú Gà Trống.", None),
         (7, 6, DailyReportStatus.READ, "Bé Bông ngoan, hạn chế chơi gần bồn hoa nên không bị hắt hơi.", "Ăn tốt bữa sáng và bữa trưa.", "Ngủ đủ giấc.", "Hát theo nhịp bài Cháu Yêu Bà rất tự tin.", None),
         (25, 6, DailyReportStatus.READ, "Bé Gia Hân chăm chỉ, biết giúp cô thu dọn bút màu sau giờ học.", "Ăn sạch khẩu phần cơm trưa và canh chua.", "Ngủ trưa 2 tiếng.", "Cắt dán hình ngôi nhà nhiều màu sắc.", (ActivityCategory.BEHAVIOR, "Kỹ năng tự phục vụ", "Tự cất khay cơm và gấp khăn gọn gàng.", "star")),
@@ -1506,7 +1674,7 @@ def _build_reports_and_responses(
         (50, 6, DailyReportStatus.READ, "Bé An An hòa đồng, thích chơi góc xây dựng cùng các bạn.", "Ăn tốt, uống hết sữa buổi xế.", "Ngủ ngoan 120 phút.", "Xây mô hình công viên xanh cùng tổ.", None),
         # --- T-5 (10 bao cao) ---
         (1, 5, DailyReportStatus.READ, "Bé Bảo Bảo tích cực tham gia trò chơi dân gian ngoài sân cỏ.", "Ăn hết 1 bát cơm đầy và trái cây tráng miệng.", "Ngủ từ 11h40 đến 13h50.", "Nhận biết 5 hình khối cơ bản.", None),
-        (4, 5, DailyReportStatus.READ, "Bé Thỏ hôm nay vẽ tranh rất đẹp và biết nhường bạn bút sáp.", "Ăn ngoan, không bỏ thừa thức ăn.", "Ngủ trưa ngoan.", "Vẽ đàn cá nhiều màu sắc.", (ActivityCategory.PLAY, "Vui chơi góc", "Chơi bác sĩ rất nhập vai cùng bạn Bống.", "play")),
+        (4, 5, DailyReportStatus.READ, "Bé Thỏ hôm nay vẽ tranh rất đẹp và biết nhường bạn bút sáp.", "Ăn ngoan, không bỏ thừa thức ăn.", "Ngủ trưa ngoan.", "Vẽ đàn cá nhiều màu sắc.", (ActivityCategory.PLAY, "Vui chơi góc", "Chơi bác sĩ rất nhập vai cùng bạn Mèo.", "play")),
         (5, 5, DailyReportStatus.READ, "Bé Mít sức khỏe ổn định, mũi khô ráo, ăn ngủ tốt.", "Ăn hết suất súp gà và cơm trưa.", "Ngủ ngoan 115 phút.", "Xếp hàng trật tự khi đi rửa tay.", (ActivityCategory.HEALTH, "Sức khỏe", "Không còn sổ mũi, thân nhiệt 36.6°C bình thường.", "heart")),
         (8, 5, DailyReportStatus.READ, "Bé Sushi dùng sữa không lactose buổi xế, bụng êm, chơi vui.", "Ăn hết cơm cá hồi áp chảo và rau củ.", "Ngủ trưa ngoan.", "Hát vang bài Con Cò Bé Bé.", None),
         (9, 5, DailyReportStatus.READ, "Bé Sóc chạy nhảy khỏe, tự xúc ăn gọn gàng.", "Ăn hết suất ăn.", "Ngủ sâu giấc.", "Chơi ném vòng vào đích chính xác.", None),
@@ -1517,7 +1685,7 @@ def _build_reports_and_responses(
         (52, 5, DailyReportStatus.READ, "Bé Suri ngoan ngoãn, thích hoạt động tạo hình xé dán.", "Ăn sạch suất trưa.", "Ngủ đủ 2 giờ.", "Hoàn thành bức tranh cây xanh.", None),
         # --- T-4 (10 bao cao) ---
         (1, 4, DailyReportStatus.READ, "Bé Bảo Bảo thích thú giờ âm nhạc, hát rõ lời và đúng nhịp.", "Ăn hết cháo thịt bằm sáng và cơm trưa.", "Ngủ ngoan từ 11h45 đến 13h55.", "Hát bài Một Con Vịt và múa minh họa.", None),
-        (2, 4, DailyReportStatus.READ, "Bé Bống vui vẻ, tự xúc hết phần súp buổi sáng.", "Ăn hết súp gà và cơm trưa không đậu phộng.", "Ngủ sâu giấc.", "Làm quen bài hát Chú Voi Con Ở Bản Đôn.", None),
+        (2, 4, DailyReportStatus.READ, "Bé Mèo vui vẻ, tự xúc hết phần súp buổi sáng.", "Ăn hết súp gà và cơm trưa không đậu phộng.", "Ngủ sâu giấc.", "Làm quen bài hát Chú Voi Con Ở Bản Đôn.", None),
         (11, 4, DailyReportStatus.READ, "Bé Sóc Nâu năng động, chơi hòa đồng với cả lớp.", "Ăn hết cơm trưa và sữa chua.", "Ngủ ngoan.", "Chơi xếp hình khối gỗ sáng tạo.", None),
         (12, 4, DailyReportStatus.READ, "Bé Bắp uống sữa hạt gia đình gửi vào bữa xế, tiêu hóa tốt.", "Ăn hết khẩu phần thịt kho trứng cút.", "Ngủ sâu 120 phút.", "Nghe kể chuyện Cây Khế rất chăm chú.", None),
         (10, 4, DailyReportStatus.READ, "Bé Na vui vẻ, biết tự mang gối vào chỗ ngủ.", "Ăn ngoan, hết suất xế.", "Ngủ trưa ngoan.", "Tập nặn quả cam bằng đất nặn.", None),
@@ -1528,7 +1696,7 @@ def _build_reports_and_responses(
         (54, 4, DailyReportStatus.READ, "Bé Kẹo tự giác hoàn thành phiếu bài tập tô nét.", "Ăn sạch phần ăn.", "Ngủ ngoan.", "Tô nét móc xuôi gọn gàng.", None),
         # --- T-3 (10 bao cao) ---
         (1, 3, DailyReportStatus.READ, "Bé Bảo Bảo học kỹ năng rửa tay 6 bước rất chuẩn.", "Ăn hết suất cơm gà xé và canh rau.", "Ngủ trưa ngoan.", "Thực hành rửa tay bằng xà phòng trước khi ăn.", None),
-        (3, 3, DailyReportStatus.READ, "Bé Khang Khang ngoan, tự xếp dép ngay ngắn lên kệ.", "Ăn suất thay thế thịt heo bằm hết sạch.", "Ngủ trưa 120 phút.", "Xếp hàng trật tự khi di chuyển ra sân.", None),
+        (3, 3, DailyReportStatus.READ, "Bé Nhím ngoan, tự xếp dép ngay ngắn lên kệ.", "Ăn suất thay thế thịt heo bằm hết sạch.", "Ngủ trưa 120 phút.", "Xếp hàng trật tự khi di chuyển ra sân.", None),
         (4, 3, DailyReportStatus.READ, "Bé Thỏ vui tươi, biết giúp bạn cài nút áo sau giờ ngủ.", "Ăn hết cơm và bánh flan xế.", "Ngủ ngon giấc.", "Thực hành kỹ năng tự mặc áo khoác.", None),
         (13, 3, DailyReportStatus.READ, "Bé Ken hào hứng với trò chơi vận động ném bóng.", "Ăn hết suất cơm trưa.", "Ngủ sâu.", "Ném bóng trúng đích 4/5 lần.", None),
         (18, 3, DailyReportStatus.READ, "Bé Sữa hôm nay ăn rất nhanh và sạch sẽ.", "Ăn hết 1 bát cơm và uống hết hộp sữa.", "Ngủ ngoan.", "Chơi góc bán hàng cùng bạn Bơ.", None),
@@ -1538,7 +1706,7 @@ def _build_reports_and_responses(
         (55, 3, DailyReportStatus.READ, "Bé Quang Tèo nhanh nhẹn, hoàn thành tốt bài tập đếm số.", "Ăn hết khẩu phần.", "Ngủ sâu.", "Đếm đúng từ 1 đến 20 và nhận mặt số.", None),
         (56, 3, DailyReportStatus.READ, "Bé Bánh Mì chăm chỉ luyện viết và biết chia sẻ đồ dùng.", "Ăn hết suất cơm và trái cây.", "Ngủ đúng giờ.", "Tập viết các chữ cái nhóm tròn.", None),
         # --- T-2 (10 bao cao) ---
-        (2, 2, DailyReportStatus.READ, "Bé Bống vui vẻ suốt buổi, biết tự uống nước đầy đủ.", "Ăn hết suất cơm trưa an toàn không đậu phộng.", "Ngủ ngon 125 phút.", "Nghe đọc truyện cổ tích Tấm Cám.", None),
+        (2, 2, DailyReportStatus.READ, "Bé Mèo vui vẻ suốt buổi, biết tự uống nước đầy đủ.", "Ăn hết suất cơm trưa an toàn không đậu phộng.", "Ngủ ngon 125 phút.", "Nghe đọc truyện cổ tích Tấm Cám.", None),
         (5, 2, DailyReportStatus.READ, "Bé Mít hắt hơi nhẹ buổi sáng nhưng chiều đã hoàn toàn khỏe.", "Ăn hết 3/4 bát cơm và uống hết sữa xế.", "Ngủ sâu giấc.", "Tham gia đọc thơ cùng lớp.", (ActivityCategory.HEALTH, "Theo dõi mũi họng", "Uống nhiều nước ấm, không sốt.", "heart")),
         (14, 2, DailyReportStatus.READ, "Bé Mây tiến bộ rõ rệt, hôm nay tự xúc ăn hết suất.", "Tự xúc hết suất cơm và tráng miệng dưa hấu.", "Ngủ trưa ngoan.", "Kể lại tình tiết truyện theo tranh.", None),
         (15, 2, DailyReportStatus.READ, "Bé Bin ăn suất không trứng, chơi đùa vui vẻ.", "Ăn hết cơm sườn non và canh bí đỏ.", "Ngủ đủ giấc.", "Tập tô màu bức tranh gia đình.", None),
@@ -1550,8 +1718,8 @@ def _build_reports_and_responses(
         (58, 2, DailyReportStatus.SENT, "Bé Sò năng nổ tham gia trò chơi tập thể cuối buổi.", "Ăn ngon miệng.", "Ngủ ngoan.", "Phối hợp tốt trong trò chơi truyền bóng.", None),
         # --- T-1 (10 bao cao) ---
         (1, 1, DailyReportStatus.SENT, "Bé Bảo Bảo chơi rất ngoan, giúp cô phát hộp sữa cho các bạn.", "Ăn hết suất phở gà sáng, cơm trưa và sữa xế.", "Ngủ ngon từ 11h45 đến 13h50.", "Nhận biết chữ cái và đọc thơ lưu loát.", (ActivityCategory.BEHAVIOR, "Tích cực giúp cô", "Chủ động phụ cô chia thìa và khăn cho bạn.", "star")),
-        (2, 1, DailyReportStatus.SENT, "Bé Bống vui khỏe, cuối giờ hơi mệt nhẹ do chạy nhảy nhiều.", "Ăn hết suất cơm trưa, ăn xế hết bánh flan.", "Ngủ được 90 phút.", "Kể chuyện theo tranh cùng cô Mai.", (ActivityCategory.HEALTH, "Theo dõi cuối ngày", "Bé hơi mệt nhẹ lúc 16h, đã cho nghỉ ngơi và uống nước.", "heart")),
-        (3, 1, DailyReportStatus.READ, "Bé Khang Khang ngoan, thích nhất hoạt động ngoài trời.", "Ăn suất thay thế thịt heo kho tàu hết sạch.", "Ngủ sâu giấc.", "Tham gia trò chơi kéo co cùng các bạn Mầm A.", None),
+        (2, 1, DailyReportStatus.SENT, "Bé Mèo vui khỏe, cuối giờ hơi mệt nhẹ do chạy nhảy nhiều.", "Ăn hết suất cơm trưa, ăn xế hết bánh flan.", "Ngủ được 90 phút.", "Kể chuyện theo tranh cùng cô Mai.", (ActivityCategory.HEALTH, "Theo dõi cuối ngày", "Bé hơi mệt nhẹ lúc 16h, đã cho nghỉ ngơi và uống nước.", "heart")),
+        (3, 1, DailyReportStatus.READ, "Bé Nhím ngoan, thích nhất hoạt động ngoài trời.", "Ăn suất thay thế thịt heo kho tàu hết sạch.", "Ngủ sâu giấc.", "Tham gia trò chơi kéo co cùng các bạn Mầm A.", None),
         (4, 1, DailyReportStatus.SENT, "Bé Thỏ tự tin đứng lên hát tặng cả lớp bài Cháu Lên Ba.", "Ăn hết cơm trưa và uống hết sữa.", "Ngủ ngoan 120 phút.", "Tập hát và múa minh họa.", None),
         (5, 1, DailyReportStatus.SENT, "Bé Mít mũi đã hết chảy, ăn ngủ rất tốt.", "Ăn ngon miệng, hết khẩu phần.", "Ngủ sâu giấc.", "Tập xếp khối gỗ thành tháp cao.", None),
         (6, 1, DailyReportStatus.READ, "Bé Bơ hào hứng tham gia hoạt động ngoài trời ở sân cỏ.", "Ăn hết cơm và canh mồng tơi.", "Ngủ trưa ngon.", "Chơi trò chơi Rồng rắn lên mây.", None),
@@ -1818,7 +1986,7 @@ def _build_reports_and_responses(
     response_specs: list[tuple[int, int, int, uuid.UUID, str, str, bool, bool, int]] = [
         (1, 1, 6, _parent_user_id(1), ResponseAuthorRole.PARENT.value, "Cảm ơn cô Mai, ở nhà Bảo cũng nhắc chuyện kể trên lớp suốt ạ.", True, True, 18),
         (2, 1, 6, USER_MAI, ResponseAuthorRole.TEACHER.value, "Dạ Bảo ngoan và tiếp thu nhanh lắm ạ, ba yên tâm nhé!", True, True, 19),
-        (3, 2, 6, _parent_user_id(2), ResponseAuthorRole.PARENT.value, "Cảm ơn cô đã đổi phần ăn không đậu phộng giúp bé Bống.", True, True, 19),
+        (3, 2, 6, _parent_user_id(2), ResponseAuthorRole.PARENT.value, "Cảm ơn cô đã đổi phần ăn không đậu phộng giúp bé Mèo.", True, True, 19),
         (4, 2, 6, USER_MAI, ResponseAuthorRole.TEACHER.value, "Dạ nhà trường luôn ghi chú kỹ dị ứng của bé ạ.", True, True, 20),
         (5, 3, 6, _parent_user_id(3), ResponseAuthorRole.PARENT.value, "Cuối tuần này bé có lịch tiêm nhắc lại, đầu tuần em báo cô sau ạ.", True, True, 20),
         (6, 5, 5, _parent_user_id(5), ResponseAuthorRole.PARENT.value, "Mừng quá mũi bé Mít đã đỡ hẳn, cảm ơn cô Mai chăm bé.", True, True, 19),
@@ -1828,7 +1996,7 @@ def _build_reports_and_responses(
         (10, 14, 2, _parent_user_id(14), ResponseAuthorRole.PARENT.value, "Mẹ mừng quá vì hôm nay bé Mây tự xúc hết cơm rồi!", True, True, 18),
         # 2 phan hoi chua doc (is_read=False) de hien badge cho co Mai
         (11, 1, 1, _parent_user_id(1), ResponseAuthorRole.PARENT.value, "Cô ơi ngày mai cho em dặn mang thêm áo khoác mỏng trong cặp cho Bảo nhé.", False, False, 19),
-        (12, 2, 1, _parent_user_id(2), ResponseAuthorRole.PARENT.value, "Cô Mai ơi tối nay bé Bống ngủ ngon, mai bé xin nghỉ một hôm đi khám tổng quát ạ.", False, False, 20),
+        (12, 2, 1, _parent_user_id(2), ResponseAuthorRole.PARENT.value, "Cô Mai ơi tối nay bé Mèo ngủ ngon, mai bé xin nghỉ một hôm đi khám tổng quát ạ.", False, False, 20),
     ]
 
     responses: list[ReportResponse] = []
@@ -1933,9 +2101,9 @@ def _build_health_exams(
         (2, 1, 30, 99.5, 15.8, "Đo định kỳ tháng trước: Chiều cao và cân nặng tăng trưởng chuẩn độ tuổi.", _parent_user_id(1)),
         (3, 1, 3, 100.5, 16.2, "Đợt khám sức khỏe mới nhất: Bé khỏe mạnh, vận động tích cực, không sâu răng.", _parent_user_id(1)),
         (4, 2, 60, 95.0, 12.0, "Đầu năm: Thể trạng hơi nhẹ cân, cần bổ sung dinh dưỡng bữa xế.", _parent_user_id(1)),
-        (5, 2, 3, 96.5, 13.3, "Khám mới nhất: Bé tăng 1.3kg, thể trạng đạt chuẩn bình thường.", _parent_user_id(1)),
+        (5, 2, 3, 96.5, 13.3, "Khám mới nhất: Bé tăng 1.3kg so với đầu năm, thể trạng đạt chuẩn bình thường.", _parent_user_id(1)),
         (6, 3, 60, 97.0, 18.6, "Đầu năm: Thừa cân nhẹ, tăng cường vận động ngoài trời.", _parent_user_id(1)),
-        (7, 3, 3, 98.8, 18.4, "Khám mới nhất: Cân nặng duy trì ổn định, chiều cao tăng 1.8cm.", _parent_user_id(1)),
+        (7, 3, 3, 98.8, 18.4, "Khám mới nhất: Cân nặng duy trì ổn định, chiều cao tăng 1.8cm so với đầu năm.", _parent_user_id(1)),
         (8, 11, 5, 101.0, 16.0, "Thể lực tốt, tim phổi bình thường, răng miệng sạch.", ADMIN_USER_ID),
         (9, 12, 5, 97.5, 14.5, "Phát triển cân đối, uống sữa hạt đều nên tăng cân ổn định.", ADMIN_USER_ID),
         (10, 13, 5, 100.0, 15.6, "Khỏe mạnh, vận động nhanh nhẹn.", ADMIN_USER_ID),
@@ -1996,6 +2164,7 @@ def _build_health_exams(
 
     exams: list[HealthExamination] = []
     existing_dates_by_child: dict[uuid.UUID, list[date]] = {}
+    manual_anchors_by_child: dict[uuid.UUID, list[tuple[date, float, float]]] = {}
     unexamined_child_ids = {child_by_idx[i].child_id for i in UNEXAMINED_CHILD_INDICES}
 
     def _add_exam(
@@ -2035,15 +2204,20 @@ def _build_health_exams(
 
     for exam_idx, c_idx, days_ago, height, weight, conclusion, creator_uid in specs:
         child = child_by_idx[c_idx]
+        exam_date = today - timedelta(days=days_ago)
         _add_exam(
             exam_idx=exam_idx,
             child=child,
-            exam_date=today - timedelta(days=days_ago),
+            exam_date=exam_date,
             height=height,
             weight=weight,
             conclusion=conclusion,
             creator_uid=creator_uid,
         )
+        manual_anchors_by_child.setdefault(child.child_id, []).append((exam_date, height, weight))
+
+    for anchors in manual_anchors_by_child.values():
+        anchors.sort(key=lambda item: item[0])
 
     # 3 dot kham dinh ky trong 3 thang: Thang 9, Thang 10, Thang 11
     wave_dates = [
@@ -2070,24 +2244,60 @@ def _build_health_exams(
             if any(abs((w_date - pd).days) <= 7 for pd in prev_dates):
                 continue
 
-            assert child.class_id is not None
-            grade = class_grades[child.class_id]
-            base_h, base_w = base_by_grade.get(grade, (100.0, 15.5))
-            h_var = ((c_pos * 13) % 7 - 3) * 0.6
-            height = round(base_h + h_var + (w_idx - 1) * 0.6, 1)
+            anchors = manual_anchors_by_child.get(child.child_id)
+            if anchors:
+                if w_date < anchors[0][0]:
+                    d0, h0, w0 = anchors[0]
+                    months_back = (d0 - w_date).days / 30.0
+                    height = round(max(75.0, h0 - 0.6 * months_back), 1)
+                    weight = round(max(9.0, w0 - 0.2 * months_back), 1)
+                elif w_date > anchors[-1][0]:
+                    dn, hn, wn = anchors[-1]
+                    months_fwd = (w_date - dn).days / 30.0
+                    height = round(hn + 0.6 * months_fwd, 1)
+                    weight = round(wn + 0.2 * months_fwd, 1)
+                else:
+                    height, weight = anchors[-1][1], anchors[-1][2]
+                    for (d0, h0, w0), (d1, h1, w1) in zip(anchors, anchors[1:]):
+                        if d0 <= w_date <= d1:
+                            span = max((d1 - d0).days, 1)
+                            frac = (w_date - d0).days / span
+                            height = round(h0 + (h1 - h0) * frac, 1)
+                            weight = round(w0 + (w1 - w0) * frac, 1)
+                            break
 
-            # ~82% binh thuong, ~9% nhe can, ~9% thua can
-            profile_mod = c_pos % 11
-            if profile_mod == 0:
-                weight = round(base_w * 0.80 + (w_idx - 1) * 0.2, 1)
-                note_suffix = "Thể trạng hơi nhẹ cân, lưu ý bổ sung thêm sữa và bữa phụ."
-            elif profile_mod == 10:
-                weight = round(base_w * 1.24 + (w_idx - 1) * 0.15, 1)
-                note_suffix = "Thừa cân nhẹ, khuyến khích tăng cường vận động ngoài trời."
+                bmi_est = round(weight / ((height / 100.0) ** 2), 2)
+                cat_est = classify_bmi_who(
+                    bmi_est,
+                    birth_date=child.date_of_birth,
+                    exam_date=w_date,
+                    gender=child.gender,
+                )
+                if cat_est == HealthCategory.UNDERWEIGHT:
+                    note_suffix = "Thể trạng hơi nhẹ cân, lưu ý bổ sung thêm sữa và bữa phụ."
+                elif cat_est == HealthCategory.OVERWEIGHT:
+                    note_suffix = "Thừa cân nhẹ, khuyến khích tăng cường vận động ngoài trời."
+                else:
+                    note_suffix = "Thể trạng đạt chuẩn phát triển WHO theo độ tuổi."
             else:
-                w_var = ((c_pos * 7) % 5 - 2) * 0.3
-                weight = round(base_w + w_var + (w_idx - 1) * 0.25, 1)
-                note_suffix = "Thể trạng đạt chuẩn phát triển WHO theo độ tuổi."
+                assert child.class_id is not None
+                grade = class_grades[child.class_id]
+                base_h, base_w = base_by_grade.get(grade, (100.0, 15.5))
+                h_var = ((c_pos * 13) % 7 - 3) * 0.6
+                height = round(base_h + h_var + (w_idx - 1) * 0.6, 1)
+
+                # ~82% binh thuong, ~9% nhe can, ~9% thua can
+                profile_mod = c_pos % 11
+                if profile_mod == 0:
+                    weight = round(base_w * 0.80 + (w_idx - 1) * 0.2, 1)
+                    note_suffix = "Thể trạng hơi nhẹ cân, lưu ý bổ sung thêm sữa và bữa phụ."
+                elif profile_mod == 10:
+                    weight = round(base_w * 1.24 + (w_idx - 1) * 0.15, 1)
+                    note_suffix = "Thừa cân nhẹ, khuyến khích tăng cường vận động ngoài trời."
+                else:
+                    w_var = ((c_pos * 7) % 5 - 2) * 0.3
+                    weight = round(base_w + w_var + (w_idx - 1) * 0.25, 1)
+                    note_suffix = "Thể trạng đạt chuẩn phát triển WHO theo độ tuổi."
 
             exam_idx += 1
             _add_exam(
@@ -2614,7 +2824,8 @@ def build_dataset(
     ]
 
     extra_parents, extra_children = _generate_extra_families(class_grades, ref_today)
-    all_parent_specs = PARENT_SPECS + extra_parents
+    reserved_usernames = {u.username for u in users} | {u for p_idx, _, _, _, _, u in PARENT_SPECS if p_idx <= 10}
+    all_parent_specs = _assign_parent_accounts(PARENT_SPECS + extra_parents, reserved_usernames)
     all_child_specs = CHILD_SPECS + extra_children
 
     parent_rel_by_idx: dict[int, str] = {}
@@ -2829,11 +3040,14 @@ def validate_dataset(ds: SeedDataset, today: date | None = None) -> None:
     _assert_unique(ds.teachers, lambda x: x.teacher_id, "teacher.teacher_id")
     _assert_unique(ds.teachers, lambda x: x.email, "teacher.email")
     _assert_unique(ds.parents, lambda x: x.parent_id, "parent.parent_id")
+    _assert_unique(ds.parents, lambda x: x.full_name, "parent.full_name")
     _assert_unique(ds.parents, lambda x: x.phone, "parent.phone")
     _assert_unique(ds.parents, lambda x: x.email, "parent.email")
     _assert_unique(ds.users, lambda x: x.user_id, "users.user_id")
     _assert_unique(ds.users, lambda x: x.username, "users.username")
     _assert_unique(ds.children, lambda x: x.child_id, "child.child_id")
+    _assert_unique(ds.children, lambda x: x.full_name, "child.full_name")
+    _assert_unique(ds.children, lambda x: (x.class_id, x.nickname), "child(class_id, nickname)")
     _assert_unique(ds.parent_children, lambda x: x.id, "parent_child.id")
     _assert_unique(ds.parent_children, lambda x: (x.parent_id, x.child_id), "parent_child(parent_id, child_id)")
     _assert_unique(ds.time_slots, lambda x: x.slot_id, "time_slot.slot_id")
@@ -2980,6 +3194,20 @@ def validate_dataset(ds: SeedDataset, today: date | None = None) -> None:
     for rr in ds.report_responses:
         if _vn_date(rr.created_at) > ref_today:
             raise ValueError(f"ReportResponse vuot qua end_date {ref_today}: {rr.response_id}")
+
+    # Kiem tra chieu cao kham suc khoe cua moi be khong bao gio giam theo thoi gian
+    exams_by_child: dict[uuid.UUID, list[HealthExamination]] = {}
+    for ex in ds.health_examinations:
+        exams_by_child.setdefault(ex.child_id, []).append(ex)
+    for cid_k, ex_list in exams_by_child.items():
+        ex_list.sort(key=lambda item: item.examination_date)
+        for prev_ex, cur_ex in zip(ex_list, ex_list[1:]):
+            if prev_ex.height is not None and cur_ex.height is not None and cur_ex.height < prev_ex.height:
+                raise ValueError(
+                    f"Chieu cao bi giam cho child_id={cid_k}: "
+                    f"{prev_ex.examination_date} ({prev_ex.height} cm) -> "
+                    f"{cur_ex.examination_date} ({cur_ex.height} cm)"
+                )
 
     # Kiem tra nhat quan Diem danh <-> Bao cao hang ngay:
     # 1) Khong co bat ky bao cao nao cho be vang mat trong ngay
