@@ -377,16 +377,16 @@ PARENT_SPECS: list[tuple[int, str, str, str, str, str]] = [
 CHILD_SPECS: list[tuple[int, int, uuid.UUID, str, str, date, str, str, str | None]] = [
     # --- Lop Mam A (12 be goc) ---
     (1, 1, CLASS_MAM_A, "Trần Gia Bảo", "Bảo Bảo", date(2021, 3, 15), "male", "Không có", "Bé thích đọc truyện tranh trước giờ ngủ trưa"),
-    (2, 2, CLASS_MAM_A, "Lê Ngọc Ánh", "Bống", date(2021, 5, 20), "female", "Dị ứng đậu phộng", "Tránh tuyệt đối các món có lạc, bơ đậu phộng"),
-    (3, 3, CLASS_MAM_A, "Phạm Minh Khang", "Khang Khang", date(2021, 7, 10), "male", "Dị ứng tôm cua, hải sản", "Thay khẩu phần tôm cua bằng thịt nạc/cá đồng"),
-    (4, 4, CLASS_MAM_A, "Vũ Thùy Chi", "Bé Thỏ", date(2021, 9, 12), "female", "Không có", None),
+    (2, 2, CLASS_MAM_A, "Lê Ngọc Ánh", "Mèo", date(2021, 5, 20), "female", "Dị ứng đậu phộng", "Tránh tuyệt đối các món có lạc, bơ đậu phộng"),
+    (3, 3, CLASS_MAM_A, "Phạm Minh Khang", "Nhím", date(2021, 7, 10), "male", "Dị ứng tôm cua, hải sản", "Thay khẩu phần tôm cua bằng thịt nạc/cá đồng"),
+    (4, 4, CLASS_MAM_A, "Vũ Thùy Chi", "Thỏ", date(2021, 9, 12), "female", "Không có", None),
     (5, 5, CLASS_MAM_A, "Đỗ Đức Anh", "Mít", date(2021, 11, 5), "male", "Viêm mũi dị ứng thời tiết", "Nhắc bé đeo khẩu trang khi trời trở gió"),
     (11, 11, CLASS_MAM_A, "Võ Thiên Ân", "Sóc Nâu", date(2021, 2, 11), "male", "Không có", None),
     (12, 12, CLASS_MAM_A, "Trương Bảo Trâm", "Bắp", date(2021, 4, 3), "female", "Dị ứng sữa bò tươi", "Dùng sữa hạt do gia đình gửi kèm"),
     (13, 13, CLASS_MAM_A, "Huỳnh Gia Hưng", "Ken", date(2021, 6, 18), "male", "Không có", None),
     (14, 14, CLASS_MAM_A, "Phan Tuệ Nhi", "Mây", date(2021, 8, 22), "female", "Không có", "Bé ăn chậm, cần động viên nhẹ nhàng"),
     (15, 15, CLASS_MAM_A, "Lý Minh Quân", "Bin", date(2021, 10, 9), "male", "Dị ứng trứng gà", "Không ăn trứng trong bữa sáng và bữa xế"),
-    (16, 16, CLASS_MAM_A, "Đinh Hà Vy", "Cherry", date(2021, 12, 1), "female", "Không có", None),
+    (16, 16, CLASS_MAM_A, "Đinh Hà Liên", "Thốt", date(2021, 12, 1), "female", "Không có", None),
     (17, 17, CLASS_MAM_A, "Mai Đăng Khôi", "Coca", date(2021, 1, 27), "male", "Không có", None),
     # --- Lop Mam B (12 be goc) ---
     (6, 6, CLASS_MAM_B, "Nguyễn Gia Huy", "Bơ", date(2021, 2, 18), "male", "Không có", None),
@@ -487,6 +487,15 @@ _ALLERGY_PROFILES: list[tuple[str, str | None]] = [
     ("Dị ứng sữa bò tươi", "Gia đình gửi sữa hạt riêng hàng ngày"),
 ]
 
+# Biet danh rieng cho 5 be lop Mam A (tranh trung ten/biet danh khi test STT)
+_EXTRA_CHILD_NICKNAME_OVERRIDES: dict[int, str] = {
+    64: "Mimi",     # Vũ Hà Vy
+    66: "Gấu Nhỏ",  # Hà Quỳnh Anh
+    68: "Gege",     # Đinh Minh Anh
+    71: "Béo",      # Đinh Yến Nhi
+    72: "Bún",      # Hà Ngọc Hân
+}
+
 
 def _generate_extra_families(
     class_grades: dict[uuid.UUID, str],
@@ -536,6 +545,7 @@ def _generate_extra_families(
 
             # Phan biet biet danh trung nhe de goi trong lop khong nham
             nickname = nick_base if c_idx % 3 != 0 else f"{nick_base} Nhỏ"
+            nickname = _EXTRA_CHILD_NICKNAME_OVERRIDES.get(c_idx, nickname)
             month = ((c_idx * 5 + slot) % 12) + 1
             day = ((c_idx * 7 + slot * 3) % 27) + 1
             dob = date(birth_year, month, day)
@@ -833,7 +843,7 @@ def _build_leave_requests(
     # (idx, child_idx, ltype, from_off, to_off, eta, status, reason, after_cutoff, reviewer_uid, reject_reason)
     specs: list[tuple[int, int, LeaveType, int, int, time | None, LeaveStatus, str, bool, uuid.UUID | None, str | None]] = [
         # --- 2 DON PENDING HOM NAY CHO LOP MAM A (MOI CHO KICH BAN LIVE) ---
-        (1, 2, LeaveType.SINGLE_DAY, 0, 0, None, LeaveStatus.PENDING, "Bé Bống sáng nay hơi mệt, gia đình xin cho bé nghỉ 1 ngày đi khám tổng quát.", False, None, None),
+        (1, 2, LeaveType.SINGLE_DAY, 0, 0, None, LeaveStatus.PENDING, "Bé Mèo sáng nay hơi mệt, gia đình xin cho bé nghỉ 1 ngày đi khám tổng quát.", False, None, None),
         (2, 3, LeaveType.LATE, 0, 0, time(8, 30), LeaveStatus.PENDING, "Sáng nay ba đưa Khang đi lấy kết quả xét nghiệm dị ứng, 8h30 đến lớp ạ.", False, None, None),
         # --- Cac don da duyet / tu choi / huy & don lop khac ---
         (3, 14, LeaveType.SINGLE_DAY, -3, -3, None, LeaveStatus.APPROVED, "Xin cho bé Mây nghỉ đi khám răng định kỳ.", False, USER_MAI, None),
@@ -1495,8 +1505,8 @@ def _build_reports_and_responses(
     report_specs: list[tuple[int, int, DailyReportStatus, str, str, str, str, tuple[ActivityCategory, str, str, str] | None]] = [
         # --- T-6 (10 bao cao) ---
         (1, 6, DailyReportStatus.READ, "Bé Bảo Bảo hôm nay ngoan, ăn hết suất và vui vẻ cùng bạn.", "Ăn hết suất cơm trưa và 1 hộp sữa chua bữa xế.", "Ngủ sâu từ 11h45 đến 13h50.", "Tham gia ghép chữ cái và trả lời đúng câu hỏi của cô.", (ActivityCategory.BEHAVIOR, "Thái độ học", "Tập trung, biết chia sẻ đồ chơi với bạn.", "smile")),
-        (2, 6, DailyReportStatus.READ, "Bé Bống vui chơi hào hứng, thực đơn đã đổi sang suất không đậu phộng.", "Ăn hết 2/3 bát cơm, dùng suất riêng an toàn dị ứng.", "Ngủ ngoan 120 phút.", "Tô màu bức tranh hoa hướng dương rất khéo.", None),
-        (3, 6, DailyReportStatus.READ, "Bé Khang Khang ăn ngon miệng, chạy nhảy ngoài sân rất khỏe.", "Ăn hết suất thịt bằm bí đỏ, uống đủ nước.", "Ngủ trưa đúng giờ.", "Chơi cầu trượt và đá bóng cùng nhóm bạn.", (ActivityCategory.PLAY, "Ngoài trời", "Chơi đá bóng phối hợp tốt với các bạn.", "play")),
+        (2, 6, DailyReportStatus.READ, "Bé Mèo vui chơi hào hứng, thực đơn đã đổi sang suất không đậu phộng.", "Ăn hết 2/3 bát cơm, dùng suất riêng an toàn dị ứng.", "Ngủ ngoan 120 phút.", "Tô màu bức tranh hoa hướng dương rất khéo.", None),
+        (3, 6, DailyReportStatus.READ, "Bé Nhím ăn ngon miệng, chạy nhảy ngoài sân rất khỏe.", "Ăn hết suất thịt bằm bí đỏ, uống đủ nước.", "Ngủ trưa đúng giờ.", "Chơi cầu trượt và đá bóng cùng nhóm bạn.", (ActivityCategory.PLAY, "Ngoài trời", "Chơi đá bóng phối hợp tốt với các bạn.", "play")),
         (6, 6, DailyReportStatus.READ, "Bé Bơ tích cực phát biểu trong giờ kể chuyện buổi sáng.", "Ăn hết suất cơm và canh rau ngót.", "Ngủ trưa ngon giấc.", "Nhớ tên các nhân vật trong truyện Chú Gà Trống.", None),
         (7, 6, DailyReportStatus.READ, "Bé Bông ngoan, hạn chế chơi gần bồn hoa nên không bị hắt hơi.", "Ăn tốt bữa sáng và bữa trưa.", "Ngủ đủ giấc.", "Hát theo nhịp bài Cháu Yêu Bà rất tự tin.", None),
         (25, 6, DailyReportStatus.READ, "Bé Gia Hân chăm chỉ, biết giúp cô thu dọn bút màu sau giờ học.", "Ăn sạch khẩu phần cơm trưa và canh chua.", "Ngủ trưa 2 tiếng.", "Cắt dán hình ngôi nhà nhiều màu sắc.", (ActivityCategory.BEHAVIOR, "Kỹ năng tự phục vụ", "Tự cất khay cơm và gấp khăn gọn gàng.", "star")),
@@ -1506,7 +1516,7 @@ def _build_reports_and_responses(
         (50, 6, DailyReportStatus.READ, "Bé An An hòa đồng, thích chơi góc xây dựng cùng các bạn.", "Ăn tốt, uống hết sữa buổi xế.", "Ngủ ngoan 120 phút.", "Xây mô hình công viên xanh cùng tổ.", None),
         # --- T-5 (10 bao cao) ---
         (1, 5, DailyReportStatus.READ, "Bé Bảo Bảo tích cực tham gia trò chơi dân gian ngoài sân cỏ.", "Ăn hết 1 bát cơm đầy và trái cây tráng miệng.", "Ngủ từ 11h40 đến 13h50.", "Nhận biết 5 hình khối cơ bản.", None),
-        (4, 5, DailyReportStatus.READ, "Bé Thỏ hôm nay vẽ tranh rất đẹp và biết nhường bạn bút sáp.", "Ăn ngoan, không bỏ thừa thức ăn.", "Ngủ trưa ngoan.", "Vẽ đàn cá nhiều màu sắc.", (ActivityCategory.PLAY, "Vui chơi góc", "Chơi bác sĩ rất nhập vai cùng bạn Bống.", "play")),
+        (4, 5, DailyReportStatus.READ, "Bé Thỏ hôm nay vẽ tranh rất đẹp và biết nhường bạn bút sáp.", "Ăn ngoan, không bỏ thừa thức ăn.", "Ngủ trưa ngoan.", "Vẽ đàn cá nhiều màu sắc.", (ActivityCategory.PLAY, "Vui chơi góc", "Chơi bác sĩ rất nhập vai cùng bạn Mèo.", "play")),
         (5, 5, DailyReportStatus.READ, "Bé Mít sức khỏe ổn định, mũi khô ráo, ăn ngủ tốt.", "Ăn hết suất súp gà và cơm trưa.", "Ngủ ngoan 115 phút.", "Xếp hàng trật tự khi đi rửa tay.", (ActivityCategory.HEALTH, "Sức khỏe", "Không còn sổ mũi, thân nhiệt 36.6°C bình thường.", "heart")),
         (8, 5, DailyReportStatus.READ, "Bé Sushi dùng sữa không lactose buổi xế, bụng êm, chơi vui.", "Ăn hết cơm cá hồi áp chảo và rau củ.", "Ngủ trưa ngoan.", "Hát vang bài Con Cò Bé Bé.", None),
         (9, 5, DailyReportStatus.READ, "Bé Sóc chạy nhảy khỏe, tự xúc ăn gọn gàng.", "Ăn hết suất ăn.", "Ngủ sâu giấc.", "Chơi ném vòng vào đích chính xác.", None),
@@ -1517,7 +1527,7 @@ def _build_reports_and_responses(
         (52, 5, DailyReportStatus.READ, "Bé Suri ngoan ngoãn, thích hoạt động tạo hình xé dán.", "Ăn sạch suất trưa.", "Ngủ đủ 2 giờ.", "Hoàn thành bức tranh cây xanh.", None),
         # --- T-4 (10 bao cao) ---
         (1, 4, DailyReportStatus.READ, "Bé Bảo Bảo thích thú giờ âm nhạc, hát rõ lời và đúng nhịp.", "Ăn hết cháo thịt bằm sáng và cơm trưa.", "Ngủ ngoan từ 11h45 đến 13h55.", "Hát bài Một Con Vịt và múa minh họa.", None),
-        (2, 4, DailyReportStatus.READ, "Bé Bống vui vẻ, tự xúc hết phần súp buổi sáng.", "Ăn hết súp gà và cơm trưa không đậu phộng.", "Ngủ sâu giấc.", "Làm quen bài hát Chú Voi Con Ở Bản Đôn.", None),
+        (2, 4, DailyReportStatus.READ, "Bé Mèo vui vẻ, tự xúc hết phần súp buổi sáng.", "Ăn hết súp gà và cơm trưa không đậu phộng.", "Ngủ sâu giấc.", "Làm quen bài hát Chú Voi Con Ở Bản Đôn.", None),
         (11, 4, DailyReportStatus.READ, "Bé Sóc Nâu năng động, chơi hòa đồng với cả lớp.", "Ăn hết cơm trưa và sữa chua.", "Ngủ ngoan.", "Chơi xếp hình khối gỗ sáng tạo.", None),
         (12, 4, DailyReportStatus.READ, "Bé Bắp uống sữa hạt gia đình gửi vào bữa xế, tiêu hóa tốt.", "Ăn hết khẩu phần thịt kho trứng cút.", "Ngủ sâu 120 phút.", "Nghe kể chuyện Cây Khế rất chăm chú.", None),
         (10, 4, DailyReportStatus.READ, "Bé Na vui vẻ, biết tự mang gối vào chỗ ngủ.", "Ăn ngoan, hết suất xế.", "Ngủ trưa ngoan.", "Tập nặn quả cam bằng đất nặn.", None),
@@ -1528,7 +1538,7 @@ def _build_reports_and_responses(
         (54, 4, DailyReportStatus.READ, "Bé Kẹo tự giác hoàn thành phiếu bài tập tô nét.", "Ăn sạch phần ăn.", "Ngủ ngoan.", "Tô nét móc xuôi gọn gàng.", None),
         # --- T-3 (10 bao cao) ---
         (1, 3, DailyReportStatus.READ, "Bé Bảo Bảo học kỹ năng rửa tay 6 bước rất chuẩn.", "Ăn hết suất cơm gà xé và canh rau.", "Ngủ trưa ngoan.", "Thực hành rửa tay bằng xà phòng trước khi ăn.", None),
-        (3, 3, DailyReportStatus.READ, "Bé Khang Khang ngoan, tự xếp dép ngay ngắn lên kệ.", "Ăn suất thay thế thịt heo bằm hết sạch.", "Ngủ trưa 120 phút.", "Xếp hàng trật tự khi di chuyển ra sân.", None),
+        (3, 3, DailyReportStatus.READ, "Bé Nhím ngoan, tự xếp dép ngay ngắn lên kệ.", "Ăn suất thay thế thịt heo bằm hết sạch.", "Ngủ trưa 120 phút.", "Xếp hàng trật tự khi di chuyển ra sân.", None),
         (4, 3, DailyReportStatus.READ, "Bé Thỏ vui tươi, biết giúp bạn cài nút áo sau giờ ngủ.", "Ăn hết cơm và bánh flan xế.", "Ngủ ngon giấc.", "Thực hành kỹ năng tự mặc áo khoác.", None),
         (13, 3, DailyReportStatus.READ, "Bé Ken hào hứng với trò chơi vận động ném bóng.", "Ăn hết suất cơm trưa.", "Ngủ sâu.", "Ném bóng trúng đích 4/5 lần.", None),
         (18, 3, DailyReportStatus.READ, "Bé Sữa hôm nay ăn rất nhanh và sạch sẽ.", "Ăn hết 1 bát cơm và uống hết hộp sữa.", "Ngủ ngoan.", "Chơi góc bán hàng cùng bạn Bơ.", None),
@@ -1538,7 +1548,7 @@ def _build_reports_and_responses(
         (55, 3, DailyReportStatus.READ, "Bé Quang Tèo nhanh nhẹn, hoàn thành tốt bài tập đếm số.", "Ăn hết khẩu phần.", "Ngủ sâu.", "Đếm đúng từ 1 đến 20 và nhận mặt số.", None),
         (56, 3, DailyReportStatus.READ, "Bé Bánh Mì chăm chỉ luyện viết và biết chia sẻ đồ dùng.", "Ăn hết suất cơm và trái cây.", "Ngủ đúng giờ.", "Tập viết các chữ cái nhóm tròn.", None),
         # --- T-2 (10 bao cao) ---
-        (2, 2, DailyReportStatus.READ, "Bé Bống vui vẻ suốt buổi, biết tự uống nước đầy đủ.", "Ăn hết suất cơm trưa an toàn không đậu phộng.", "Ngủ ngon 125 phút.", "Nghe đọc truyện cổ tích Tấm Cám.", None),
+        (2, 2, DailyReportStatus.READ, "Bé Mèo vui vẻ suốt buổi, biết tự uống nước đầy đủ.", "Ăn hết suất cơm trưa an toàn không đậu phộng.", "Ngủ ngon 125 phút.", "Nghe đọc truyện cổ tích Tấm Cám.", None),
         (5, 2, DailyReportStatus.READ, "Bé Mít hắt hơi nhẹ buổi sáng nhưng chiều đã hoàn toàn khỏe.", "Ăn hết 3/4 bát cơm và uống hết sữa xế.", "Ngủ sâu giấc.", "Tham gia đọc thơ cùng lớp.", (ActivityCategory.HEALTH, "Theo dõi mũi họng", "Uống nhiều nước ấm, không sốt.", "heart")),
         (14, 2, DailyReportStatus.READ, "Bé Mây tiến bộ rõ rệt, hôm nay tự xúc ăn hết suất.", "Tự xúc hết suất cơm và tráng miệng dưa hấu.", "Ngủ trưa ngoan.", "Kể lại tình tiết truyện theo tranh.", None),
         (15, 2, DailyReportStatus.READ, "Bé Bin ăn suất không trứng, chơi đùa vui vẻ.", "Ăn hết cơm sườn non và canh bí đỏ.", "Ngủ đủ giấc.", "Tập tô màu bức tranh gia đình.", None),
@@ -1550,8 +1560,8 @@ def _build_reports_and_responses(
         (58, 2, DailyReportStatus.SENT, "Bé Sò năng nổ tham gia trò chơi tập thể cuối buổi.", "Ăn ngon miệng.", "Ngủ ngoan.", "Phối hợp tốt trong trò chơi truyền bóng.", None),
         # --- T-1 (10 bao cao) ---
         (1, 1, DailyReportStatus.SENT, "Bé Bảo Bảo chơi rất ngoan, giúp cô phát hộp sữa cho các bạn.", "Ăn hết suất phở gà sáng, cơm trưa và sữa xế.", "Ngủ ngon từ 11h45 đến 13h50.", "Nhận biết chữ cái và đọc thơ lưu loát.", (ActivityCategory.BEHAVIOR, "Tích cực giúp cô", "Chủ động phụ cô chia thìa và khăn cho bạn.", "star")),
-        (2, 1, DailyReportStatus.SENT, "Bé Bống vui khỏe, cuối giờ hơi mệt nhẹ do chạy nhảy nhiều.", "Ăn hết suất cơm trưa, ăn xế hết bánh flan.", "Ngủ được 90 phút.", "Kể chuyện theo tranh cùng cô Mai.", (ActivityCategory.HEALTH, "Theo dõi cuối ngày", "Bé hơi mệt nhẹ lúc 16h, đã cho nghỉ ngơi và uống nước.", "heart")),
-        (3, 1, DailyReportStatus.READ, "Bé Khang Khang ngoan, thích nhất hoạt động ngoài trời.", "Ăn suất thay thế thịt heo kho tàu hết sạch.", "Ngủ sâu giấc.", "Tham gia trò chơi kéo co cùng các bạn Mầm A.", None),
+        (2, 1, DailyReportStatus.SENT, "Bé Mèo vui khỏe, cuối giờ hơi mệt nhẹ do chạy nhảy nhiều.", "Ăn hết suất cơm trưa, ăn xế hết bánh flan.", "Ngủ được 90 phút.", "Kể chuyện theo tranh cùng cô Mai.", (ActivityCategory.HEALTH, "Theo dõi cuối ngày", "Bé hơi mệt nhẹ lúc 16h, đã cho nghỉ ngơi và uống nước.", "heart")),
+        (3, 1, DailyReportStatus.READ, "Bé Nhím ngoan, thích nhất hoạt động ngoài trời.", "Ăn suất thay thế thịt heo kho tàu hết sạch.", "Ngủ sâu giấc.", "Tham gia trò chơi kéo co cùng các bạn Mầm A.", None),
         (4, 1, DailyReportStatus.SENT, "Bé Thỏ tự tin đứng lên hát tặng cả lớp bài Cháu Lên Ba.", "Ăn hết cơm trưa và uống hết sữa.", "Ngủ ngoan 120 phút.", "Tập hát và múa minh họa.", None),
         (5, 1, DailyReportStatus.SENT, "Bé Mít mũi đã hết chảy, ăn ngủ rất tốt.", "Ăn ngon miệng, hết khẩu phần.", "Ngủ sâu giấc.", "Tập xếp khối gỗ thành tháp cao.", None),
         (6, 1, DailyReportStatus.READ, "Bé Bơ hào hứng tham gia hoạt động ngoài trời ở sân cỏ.", "Ăn hết cơm và canh mồng tơi.", "Ngủ trưa ngon.", "Chơi trò chơi Rồng rắn lên mây.", None),
@@ -1818,7 +1828,7 @@ def _build_reports_and_responses(
     response_specs: list[tuple[int, int, int, uuid.UUID, str, str, bool, bool, int]] = [
         (1, 1, 6, _parent_user_id(1), ResponseAuthorRole.PARENT.value, "Cảm ơn cô Mai, ở nhà Bảo cũng nhắc chuyện kể trên lớp suốt ạ.", True, True, 18),
         (2, 1, 6, USER_MAI, ResponseAuthorRole.TEACHER.value, "Dạ Bảo ngoan và tiếp thu nhanh lắm ạ, ba yên tâm nhé!", True, True, 19),
-        (3, 2, 6, _parent_user_id(2), ResponseAuthorRole.PARENT.value, "Cảm ơn cô đã đổi phần ăn không đậu phộng giúp bé Bống.", True, True, 19),
+        (3, 2, 6, _parent_user_id(2), ResponseAuthorRole.PARENT.value, "Cảm ơn cô đã đổi phần ăn không đậu phộng giúp bé Mèo.", True, True, 19),
         (4, 2, 6, USER_MAI, ResponseAuthorRole.TEACHER.value, "Dạ nhà trường luôn ghi chú kỹ dị ứng của bé ạ.", True, True, 20),
         (5, 3, 6, _parent_user_id(3), ResponseAuthorRole.PARENT.value, "Cuối tuần này bé có lịch tiêm nhắc lại, đầu tuần em báo cô sau ạ.", True, True, 20),
         (6, 5, 5, _parent_user_id(5), ResponseAuthorRole.PARENT.value, "Mừng quá mũi bé Mít đã đỡ hẳn, cảm ơn cô Mai chăm bé.", True, True, 19),
@@ -1828,7 +1838,7 @@ def _build_reports_and_responses(
         (10, 14, 2, _parent_user_id(14), ResponseAuthorRole.PARENT.value, "Mẹ mừng quá vì hôm nay bé Mây tự xúc hết cơm rồi!", True, True, 18),
         # 2 phan hoi chua doc (is_read=False) de hien badge cho co Mai
         (11, 1, 1, _parent_user_id(1), ResponseAuthorRole.PARENT.value, "Cô ơi ngày mai cho em dặn mang thêm áo khoác mỏng trong cặp cho Bảo nhé.", False, False, 19),
-        (12, 2, 1, _parent_user_id(2), ResponseAuthorRole.PARENT.value, "Cô Mai ơi tối nay bé Bống ngủ ngon, mai bé xin nghỉ một hôm đi khám tổng quát ạ.", False, False, 20),
+        (12, 2, 1, _parent_user_id(2), ResponseAuthorRole.PARENT.value, "Cô Mai ơi tối nay bé Mèo ngủ ngon, mai bé xin nghỉ một hôm đi khám tổng quát ạ.", False, False, 20),
     ]
 
     responses: list[ReportResponse] = []

@@ -477,6 +477,29 @@ def test_apply_seed_reset_and_upsert_on_sqlite():
         assert mam_a_reset.room_number == "Room 101"
 
 
+def test_mam_a_children_names_and_unique_nicknames():
+    ds = build_dataset(start_date=FIXED_START, today=FIXED_END, now=FIXED_NOW)
+    child_by_id = {c.child_id: c for c in ds.children}
+    expected_mam_a_updates = {
+        2: ("Lê Ngọc Ánh", "Mèo"),
+        3: ("Phạm Minh Khang", "Nhím"),
+        4: ("Vũ Thùy Chi", "Thỏ"),
+        16: ("Đinh Hà Liên", "Thốt"),
+        64: ("Vũ Hà Vy", "Mimi"),
+        66: ("Hà Quỳnh Anh", "Gấu Nhỏ"),
+        68: ("Đinh Minh Anh", "Gege"),
+        71: ("Đinh Yến Nhi", "Béo"),
+        72: ("Hà Ngọc Hân", "Bún"),
+    }
+    for idx, (exp_name, exp_nick) in expected_mam_a_updates.items():
+        c = child_by_id[uuid.UUID(f"dddddddd-0000-0000-0000-{idx:012d}")]
+        assert (c.full_name, c.nickname) == (exp_name, exp_nick)
+
+    mam_a_children = [c for c in ds.children if c.class_id == CLASS_MAM_A]
+    assert len(mam_a_children) == 26
+    assert len({c.nickname for c in mam_a_children}) == 26
+
+
 def test_cli_dry_run_exits_zero(capsys):
     exit_code = main(["--dry-run", "--start-date", "2026-09-01"])
     assert exit_code == 0
