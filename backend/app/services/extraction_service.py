@@ -676,6 +676,11 @@ def extract_multi_person(
     ambiguous_count = 0
     unmatched_count = 0
     class_wide_count = 0
+    # Danh sách chi tiết các đoạn không gắn được với bé nào (để FE hiển thị
+    # thẻ "Chưa xác định bé" + nút "Gán đoạn này" cho giáo viên tự chọn bé).
+    # Trước đây chỉ trả về số đếm nên FE không có gì để gán → tính năng gán thủ
+    # công không bao giờ hiện ra.
+    unmatched_segments_detail: list[dict] = []
 
     # Track context từ segment trước để inherit cho orphan segments.
     # Smart split giảm orphan gần hết, nhưng vẫn còn edge case (transcript
@@ -683,6 +688,9 @@ def extract_multi_person(
     # safety net: orphan → inherit subject của segment trước.
     prev_subject_type: str | None = None  # "child" | "class_wide" | None
     prev_child_id: str | None = None
+    # Khi 1 câu khớp nhiều bé cùng tên (ambiguous), câu kế tiếp không có tên
+    # phải kế thừa cho TẤT CẢ các bé đó, không chỉ bé đầu tiên.
+    prev_child_ids: list[str] = []
 
     for segment_text in segments_text:
         # 1. Match children names in this segment
@@ -710,6 +718,16 @@ def extract_multi_person(
         #     gọi model cũng ra toàn None → drop luôn để tránh báo cáo ảo.
         if all(v is None for v in extraction.values()):
             unmatched_count += 1
+            unmatched_segments_detail.append(
+                {
+                    "text": segment_text,
+                    "extraction": {},
+                    "child_matches": [
+                        {"child_id": m.child_id, "full_name": m.full_name}
+                        for m in matches
+                    ],
+                }
+            )
             continue
 
         # 3. Check if this is a class-wide segment
@@ -759,6 +777,7 @@ def extract_multi_person(
             # Cập nhật context cho segment kế tiếp
             prev_subject_type = "class_wide"
             prev_child_id = None
+            prev_child_ids = []
 
         elif matches:
             # Child-specific: MERGE vào bucket 2 cho từng matched child
@@ -783,37 +802,58 @@ def extract_multi_person(
                             value,
                             key,
                         )
-            # Cập nhật context cho segment kế tiếp (lấy match đầu tiên,
-            # thường là match có confidence cao nhất)
+            # Cập nhật context cho segment kế tiếp: giữ TẤT CẢ bé vừa khớp
+            # (vd "Khang ăn ngon" khớp 2 bé Khang → câu sau "ngủ ngon" áp cho cả 2).
             prev_subject_type = "child"
             prev_child_id = matches[0].child_id
+            prev_child_ids = [m.child_id for m in matches]
         else:
             # Orphan: không match được child nào và không class-wide.
             # Safety net: inherit context từ segment trước để không mất info.
             # Ví dụ: "Bé Lan ăn ngon" (match Lan) → "Ho nhẹ" (orphan, inherit Lan).
             inherited = False
-            if prev_subject_type == "child" and prev_child_id is not None:
-                # Gán extraction cho child trước đó (xử lý đối nghịch)
-                if prev_child_id not in child_overrides_lists:
-                    child_overrides_lists[prev_child_id] = {
-                        "meals": [],
-                        "sleeping": [],
-                        "health": [],
-                        "activities": [],
-                        "mood": [],
-                    }
-                for key in child_overrides_lists[prev_child_id]:
-                    value = extraction.get(key)
-                    if value:
-                        child_overrides_lists[prev_child_id][key] = (
-                            merge_category_phrases(
-                                child_overrides_lists[prev_child_id][key],
-                                value,
-                                key,
+            # Nếu đoạn mở đầu bằng chủ ngữ mới ("Bé ...", "Em ...", "Bạn ...")
+            # mà không match được ai → đây là bé KHÁC, không được inherit sang
+            # bé trước đó (tránh gán nhầm thông tin). Trả về unmatched để giáo
+            # viên tự gán.
+            starts_new_subject = bool(
+                re.match(
+                    r"^\s*(?:bé|em|bạn|cháu|con)\b",
+                    segment_text.lower(),
+                )
+            )
+            allow_inherit = not (
+                starts_new_subject and prev_subject_type is not None
+            )
+            if (
+                allow_inherit
+                and prev_subject_type == "child"
+                and prev_child_id is not None
+            ):
+                # Gán extraction cho (các) child trước đó (xử lý đối nghịch).
+                # Nếu câu trước khớp nhiều bé cùng tên → áp cho tất cả.
+                inherit_targets = prev_child_ids or [prev_child_id]
+                for target_id in inherit_targets:
+                    if target_id not in child_overrides_lists:
+                        child_overrides_lists[target_id] = {
+                            "meals": [],
+                            "sleeping": [],
+                            "health": [],
+                            "activities": [],
+                            "mood": [],
+                        }
+                    for key in child_overrides_lists[target_id]:
+                        value = extraction.get(key)
+                        if value:
+                            child_overrides_lists[target_id][key] = (
+                                merge_category_phrases(
+                                    child_overrides_lists[target_id][key],
+                                    value,
+                                    key,
+                                )
                             )
-                        )
                 inherited = True
-            elif prev_subject_type == "class_wide":
+            elif allow_inherit and prev_subject_type == "class_wide":
                 # Merge vào class-wide bucket (xử lý đối nghịch)
                 for key in CLASS_WIDE_FIELDS:
                     value = extraction.get(key)
@@ -832,8 +872,17 @@ def extract_multi_person(
                 }
             else:
                 # Thực sự không có context (segment đầu tiên hoặc transcript
-                # không có anchor nào) → chỉ đếm
+                # không có anchor nào) → đếm + ghi chi tiết để FE cho gán tay
                 unmatched_count += 1
+                unmatched_segments_detail.append(
+                    {
+                        "text": segment_text,
+                        "extraction": {
+                            k: v for k, v in extraction.items() if v
+                        },
+                        "child_matches": [],
+                    }
+                )
 
         result_segments.append(segment_result)
 
@@ -859,6 +908,9 @@ def extract_multi_person(
         "child_extractions": child_extractions,
         "ambiguous_segments": ambiguous_count,
         "unmatched_segments": unmatched_count,
+        # Danh sách chi tiết (text + extraction đã trích được + các bé match
+        # mờ nếu có) để FE render thẻ "Chưa xác định bé" và cho gán thủ công.
+        "unmatched_segments_detail": unmatched_segments_detail,
         "class_wide_segments": class_wide_count,
     }
 

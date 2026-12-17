@@ -307,7 +307,16 @@ class _ReviewScreenState extends State<ReviewScreen> {
         });
       }
 
-      final rawUnmatched = ext?.rawJson?['unmatched_segments'];
+      // Backend mới trả danh sách chi tiết ở `unmatched_segments_detail`
+      // (`unmatched_segments` giờ chỉ là số đếm). Chỉ fallback về cách đọc
+      // `segments` cũ khi payload THẬT SỰ không có key mới, tránh việc các
+      // đoạn đã được backend gán ngữ cảnh lại bị hiện nhầm là "Chưa xác định".
+      final hasDetailKey = ext?.rawJson?.containsKey(
+              'unmatched_segments_detail') ==
+          true;
+      final rawUnmatched = hasDetailKey
+          ? ext?.rawJson?['unmatched_segments_detail']
+          : ext?.rawJson?['unmatched_segments'];
 
       if (rawUnmatched is List && rawUnmatched.isNotEmpty) {
         for (var i = 0; i < rawUnmatched.length; i++) {
@@ -329,7 +338,7 @@ class _ReviewScreenState extends State<ReviewScreen> {
             ));
           }
         }
-      } else if (ext?.segments != null) {
+      } else if (!hasDetailKey && ext?.segments != null) {
         var uIdx = 0;
         for (final seg in ext!.segments!) {
           if (seg is Map) {
