@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'package:adark_frontend/core/localization/locale_controller.dart';
+import 'package:adark_frontend/core/notifications/chat_notification_monitor.dart';
 import 'package:adark_frontend/features/kindergarten_dashboard/widgets/garden_voice_navigation_scroll.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:adark_frontend/data/repositories/http_attendance_repository.dart';
@@ -389,6 +391,31 @@ class ChildActionsScreen extends StatelessWidget {
   final VoidCallback onRecord;
   final VoidCallback onEdit;
 
+  Future<void> _callParent(BuildContext context, String phone) async {
+    final cleaned = phone.replaceAll(RegExp(r'[\s\-\.\(\)]'), '');
+    if (cleaned.isEmpty) return;
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final launched = await launchUrl(
+        Uri(scheme: 'tel', path: cleaned),
+        mode: LaunchMode.externalApplication,
+      );
+      if (!launched) {
+        messenger.showSnackBar(
+          const SnackBar(
+            content: Text('Không thể mở ứng dụng gọi điện trên thiết bị này.'),
+          ),
+        );
+      }
+    } catch (_) {
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text('Không thể mở ứng dụng gọi điện trên thiết bị này.'),
+        ),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) => GardenVoiceScope(
         child: Builder(
@@ -435,7 +462,58 @@ class ChildActionsScreen extends StatelessWidget {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              l10n?.dailyRecordTitle ?? 'Ghi nhận trong ngày',
+                              LocaleController.instance.isEnglish
+                                  ? 'Parent Information'
+                                  : 'Thông tin phụ huynh',
+                              style: TextStyle(
+                                color: k.brandStrong,
+                                fontSize: 14,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            if (child.parents.isEmpty)
+                              Text(
+                                LocaleController.instance.isEnglish
+                                    ? 'No parent information linked yet.'
+                                    : 'Chưa có thông tin phụ huynh.',
+                                style: TextStyle(
+                                  color: k.inkSoft,
+                                  fontSize: 14.5,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              )
+                            else
+                              for (var i = 0; i < child.parents.length; i++) ...[
+                                if (i > 0)
+                                  Divider(height: 18, color: k.line),
+                                _ParentContactRow(
+                                  parent: child.parents[i],
+                                  onCall: child.parents[i].phone.isNotEmpty
+                                      ? () => _callParent(
+                                            context,
+                                            child.parents[i].phone,
+                                          )
+                                      : null,
+                                ),
+                              ],
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      Container(
+                        padding: const EdgeInsets.all(15),
+                        decoration: BoxDecoration(
+                          color: k.surfaceSunken,
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              LocaleController.instance.isEnglish
+                                  ? 'Notes'
+                                  : 'Ghi nhận',
                               style: TextStyle(
                                 color: k.brandStrong,
                                 fontSize: 14,
@@ -488,6 +566,111 @@ class ChildActionsScreen extends StatelessWidget {
           },
         ),
       );
+}
+
+class _ParentContactRow extends StatelessWidget {
+  const _ParentContactRow({
+    required this.parent,
+    this.onCall,
+  });
+
+  final ChildParentInfo parent;
+  final VoidCallback? onCall;
+
+  @override
+  Widget build(BuildContext context) {
+    final k = context.k;
+    final rel = (parent.relationship ?? '').trim();
+    final nameText = parent.fullName.isNotEmpty
+        ? parent.fullName
+        : (LocaleController.instance.isEnglish ? 'Parent' : 'Phụ huynh');
+    final phoneText = parent.phone.trim();
+
+    return Row(
+      children: [
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Flexible(
+                    child: Text(
+                      nameText,
+                      style: TextStyle(
+                        color: k.ink,
+                        fontSize: 15.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  if (rel.isNotEmpty) ...[
+                    const SizedBox(width: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: k.brand.withValues(alpha: 0.12),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        rel,
+                        style: TextStyle(
+                          color: k.brandStrong,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+              if (phoneText.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                InkWell(
+                  onTap: onCall,
+                  borderRadius: BorderRadius.circular(6),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 2),
+                    child: Text(
+                      phoneText,
+                      style: TextStyle(
+                        color: k.brandStrong,
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        if (onCall != null) ...[
+          const SizedBox(width: 12),
+          Material(
+            color: k.brand.withValues(alpha: 0.12),
+            shape: const CircleBorder(),
+            child: InkWell(
+              customBorder: const CircleBorder(),
+              onTap: onCall,
+              child: SizedBox(
+                width: 44,
+                height: 44,
+                child: Icon(
+                  Icons.phone_rounded,
+                  color: k.brandStrong,
+                  size: 20,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
 }
 
 class _ChildRow extends StatelessWidget {
@@ -590,14 +773,27 @@ typedef _HistoryResult = ({List<_HistoryRow> rows, List<Child> failed});
 class _HistoryScreenState extends State<HistoryScreen> {
   String query = '';
   HistoryReportFilter filter = HistoryReportFilter.all;
-  final Set<String> _readResponseReportIds = <String>{};
   late final HttpDashboardRepository repository =
       widget.repository ?? HttpDashboardRepository();
   late Future<_HistoryResult> future;
+
+  void _onUnreadChatChanged() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void initState() {
     super.initState();
+    ChatNotificationMonitor.instance.latestUnreadNotifier
+        .addListener(_onUnreadChatChanged);
     future = _load();
+  }
+
+  @override
+  void dispose() {
+    ChatNotificationMonitor.instance.latestUnreadNotifier
+        .removeListener(_onUnreadChatChanged);
+    super.dispose();
   }
 
   // Loads the latest report history for each roster child.
@@ -877,12 +1073,6 @@ class _HistoryScreenState extends State<HistoryScreen> {
                                         onTap: () {
                                           final row = groups[groupIndex]
                                               .value[index];
-                                          if (row.report.hasUnreadResponses) {
-                                            setState(() {
-                                              _readResponseReportIds
-                                                  .add(row.report.dailyReportId);
-                                            });
-                                          }
                                           widget.onOpenReport(
                                             row.child,
                                             row.report,
@@ -952,17 +1142,22 @@ class _HistoryScreenState extends State<HistoryScreen> {
                                                       mainAxisSize:
                                                           MainAxisSize.min,
                                                       children: [
-                                                        if (groups[groupIndex]
+                                                        if (ChatNotificationMonitor
+                                                                .instance
+                                                                .hasPolled
+                                                            ? ChatNotificationMonitor
+                                                                .instance
+                                                                .hasUnreadForReport(
+                                                                groups[groupIndex]
+                                                                    .value[
+                                                                        index]
+                                                                    .report
+                                                                    .dailyReportId,
+                                                              )
+                                                            : groups[groupIndex]
                                                                 .value[index]
                                                                 .report
-                                                                .hasUnreadResponses &&
-                                                            !_readResponseReportIds
-                                                                .contains(
-                                                              groups[groupIndex]
-                                                                  .value[index]
-                                                                  .report
-                                                                  .dailyReportId,
-                                                            )) ...[
+                                                                .hasUnreadResponses) ...[
                                                           Container(
                                                             key: const ValueKey(
                                                                 'teacher-unread-response-dot'),

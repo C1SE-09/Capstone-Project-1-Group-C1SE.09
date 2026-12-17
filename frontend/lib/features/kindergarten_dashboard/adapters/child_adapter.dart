@@ -16,6 +16,7 @@ ui.Child uiChildFromDomain({
       nickname: child.nickname,
       allergy: child.medicalAllergies,
       careNotes: child.careNotes,
+      parents: child.parents,
       status: reportStatus,
       severity: severity,
       present: true,

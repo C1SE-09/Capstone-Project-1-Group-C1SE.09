@@ -84,10 +84,16 @@ class _ParentFlowState extends State<ParentFlow> {
   Parent? _cachedParent;
   _ParentData? _lastData;
 
+  void _onUnreadChatChanged() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void initState() {
     super.initState();
     if (widget.repository == null) {
+      ChatNotificationMonitor.instance.latestUnreadNotifier
+          .addListener(_onUnreadChatChanged);
       ChatNotificationMonitor.instance.start();
     }
     _reload();
@@ -96,6 +102,8 @@ class _ParentFlowState extends State<ParentFlow> {
   @override
   void dispose() {
     if (widget.repository == null) {
+      ChatNotificationMonitor.instance.latestUnreadNotifier
+          .removeListener(_onUnreadChatChanged);
       ChatNotificationMonitor.instance.stop();
     }
     super.dispose();
@@ -265,15 +273,6 @@ class _ParentFlowState extends State<ParentFlow> {
   }
 
   void _openReport(_ParentData data, DailyReport report, {bool openChat = false}) {
-    if (report.hasUnreadResponses) {
-      final cleared = report.copyWith(unreadResponseCount: 0);
-      if (_lastData != null) {
-        _lastData = _lastData!.withReport(cleared);
-      }
-      setState(() {
-        future = future.then((current) => current.withReport(cleared));
-      });
-    }
     final allChildrenList = data.overview.allChildren.isNotEmpty
         ? data.overview.allChildren
         : [data.overview];
@@ -467,11 +466,17 @@ class _ParentFlowState extends State<ParentFlow> {
 
   /// Báo cáo chưa đọc (đã gửi nhưng phụ huynh chưa mở hoặc có phản hồi mới).
   int _unreadCount(_ParentData data) {
-    return data.notificationReports
-        .where((r) =>
-            r.status != domain_status.ReportStatus.read ||
-            r.hasUnreadResponses)
+    final unreadReports = data.notificationReports
+        .where((r) => r.status != domain_status.ReportStatus.read)
         .length;
+    final monitor = ChatNotificationMonitor.instance;
+    final unreadChatMessages = monitor.hasPolled
+        ? monitor.unreadCountNotifier.value
+        : data.notificationReports.fold<int>(
+            0,
+            (sum, r) => sum + r.unreadResponseCount,
+          );
+    return unreadReports + unreadChatMessages;
   }
 
   void _openRequests(_ParentData data) {
@@ -663,6 +668,41 @@ class _ParentFlowState extends State<ParentFlow> {
               ? ParentNotifications(
                   reports: data.notificationReports,
                   children: data.overview.allChildren,
+                  unreadChats: ChatNotificationMonitor
+                      .instance.latestUnreadNotifier.value,
+                  onOpenChat: (chat) async {
+                    final messenger = ScaffoldMessenger.of(context);
+                    DailyReport? target;
+                    for (final r in data.notificationReports) {
+                      if (r.dailyReportId == chat.reportId) {
+                        target = r;
+                        break;
+                      }
+                    }
+                    if (target == null) {
+                      try {
+                        final fetched =
+                            await repository.getParentReport(chat.reportId);
+                        if (!mounted) return;
+                        if (fetched.status != domain_status.ReportStatus.draft) {
+                          target = fetched;
+                        }
+                      } catch (_) {
+                        if (!mounted) return;
+                        messenger.showSnackBar(
+                          const SnackBar(
+                            content: Text(
+                              'Không thể mở cuộc trò chuyện này. Vui lòng thử lại sau.',
+                            ),
+                          ),
+                        );
+                        return;
+                      }
+                    }
+                    if (target != null && mounted) {
+                      _openReport(data, target, openChat: true);
+                    }
+                  },
                   childName: data.overview.child.fullNameWithNickname,
                   teacherName: data.overview
                           .formattedTeacherNames(

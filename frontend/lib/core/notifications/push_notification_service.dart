@@ -211,8 +211,11 @@ class PushNotificationService {
               'Đã gửi tin nhắn mới')
           .toString()
           .trim();
-      final messageType =
-          (message.data['message_type'] ?? 'text').toString().trim();
+      final messageType = (message.data['chat_message_type'] ??
+              message.data['message_type'] ??
+              'text')
+          .toString()
+          .trim();
 
       if (reportId.isNotEmpty) {
         showChatNotification(

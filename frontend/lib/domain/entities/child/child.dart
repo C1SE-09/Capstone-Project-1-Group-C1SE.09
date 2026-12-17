@@ -4,6 +4,32 @@
 
 import 'package:adark_frontend/domain/entities/base_entity.dart';
 
+class ChildParentInfo {
+  const ChildParentInfo({
+    required this.fullName,
+    required this.phone,
+    this.parentId,
+    this.relationship,
+    this.isPrimary = false,
+  });
+
+  final String? parentId;
+  final String fullName;
+  final String phone;
+  final String? relationship;
+  final bool isPrimary;
+
+  factory ChildParentInfo.fromJson(Map<String, dynamic> json) {
+    return ChildParentInfo(
+      parentId: json['parent_id']?.toString(),
+      fullName: (json['full_name'] ?? '').toString().trim(),
+      phone: (json['phone'] ?? '').toString().trim(),
+      relationship: json['relationship']?.toString().trim(),
+      isPrimary: json['is_primary'] == true,
+    );
+  }
+}
+
 class Child extends BaseEntity {
   const Child({
     required this.childId,
@@ -21,6 +47,7 @@ class Child extends BaseEntity {
     this.healthUpdatedByUserId,
     this.healthUpdateSource,
     this.healthVersion = 1,
+    this.parents = const [],
   });
 
   final String childId;
@@ -38,6 +65,7 @@ class Child extends BaseEntity {
   final String? healthUpdatedByUserId;
   final String? healthUpdateSource; // parent | admin | legacy
   final int healthVersion;
+  final List<ChildParentInfo> parents;
 
   /// Tên hiển thị: ưu tiên tên đầy đủ kèm biệt danh nếu có (vd "Lê Ngọc Ánh (Bống)")
   String get displayName => fullNameWithNickname;
@@ -89,6 +117,11 @@ class Child extends BaseEntity {
       healthUpdatedByUserId: json['health_updated_by_user_id'] as String?,
       healthUpdateSource: json['health_update_source'] as String?,
       healthVersion: json['health_version'] as int? ?? 1,
+      parents: (json['parents'] as List<dynamic>?)
+              ?.whereType<Map>()
+              .map((e) => ChildParentInfo.fromJson(Map<String, dynamic>.from(e)))
+              .toList(growable: false) ??
+          const [],
     );
   }
 
@@ -102,6 +135,7 @@ class Child extends BaseEntity {
     String? gender,
     String? avatarUrl,
     String? medicalAllergies,
+    List<ChildParentInfo>? parents,
   }) {
     return Child(
       childId: childId ?? this.childId,
@@ -113,6 +147,7 @@ class Child extends BaseEntity {
       gender: gender ?? this.gender,
       avatarUrl: avatarUrl ?? this.avatarUrl,
       medicalAllergies: medicalAllergies ?? this.medicalAllergies,
+      parents: parents ?? this.parents,
     );
   }
 }

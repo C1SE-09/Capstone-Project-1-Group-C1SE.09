@@ -149,6 +149,8 @@ def test_parent_response_notifies_teacher(env):
     assert payload["data"]["child_id"] == str(env.child.child_id)
     assert payload["data"]["open_chat"] == "true"
     assert payload["data"]["sender_name"] == "Mẹ An"
+    assert "message_type" not in payload["data"]
+    assert payload["data"]["chat_message_type"] == "text"
 
 
 def test_teacher_reply_notifies_parent(env):
@@ -163,6 +165,8 @@ def test_teacher_reply_notifies_parent(env):
     assert payload["data"]["type"] == "report_response_reply"
     assert payload["data"]["open_chat"] == "true"
     assert payload["data"]["sender_name"] == "Cô Mai"
+    assert "message_type" not in payload["data"]
+    assert payload["data"]["chat_message_type"] == "text"
 
 
 def test_messenger_preview_formats_image_and_audio_and_notifies_two_teachers(env):
@@ -219,13 +223,15 @@ def test_messenger_preview_formats_image_and_audio_and_notifies_two_teachers(env
     assert res_img["sent"] == 2
     assert {item["token"] for item in env.sent} == {"teacher-token", "teacher-2-token"}
     assert env.sent[0]["body"] == "📷 Hình bữa sáng của bé"
-    assert env.sent[0]["data"]["message_type"] == "image"
+    assert "message_type" not in env.sent[0]["data"]
+    assert env.sent[0]["data"]["chat_message_type"] == "image"
 
     env.sent.clear()
     res_audio = tasks._deliver_response_to_teacher(env.db, audio_id)
     assert res_audio["sent"] == 2
     assert env.sent[0]["body"] == "🎤 Tin nhắn thoại (12s)"
-    assert env.sent[0]["data"]["message_type"] == "audio"
+    assert "message_type" not in env.sent[0]["data"]
+    assert env.sent[0]["data"]["chat_message_type"] == "audio"
 
 
 def test_invalid_response_id_is_handled(env):
@@ -288,3 +294,65 @@ def test_invalid_token_is_removed_from_db(env, monkeypatch):
         assert db.query(DeviceToken).filter(
             DeviceToken.token == "teacher-token"
         ).first() is None
+
+
+def test_report_dict_unread_response_count_respects_role_and_unsent(env):
+    from app.api.dashboard import _report_dict
+
+    with env.factory() as db:
+        parent_unread = ReportResponse(
+            daily_report_id=env.report.daily_report_id,
+            child_id=env.child.child_id,
+            author_user_id=env.parent_user.user_id,
+            author_role="parent",
+            content="Phụ huynh hỏi 1",
+            is_read=False,
+            is_unsent=False,
+        )
+        parent_unsent = ReportResponse(
+            daily_report_id=env.report.daily_report_id,
+            child_id=env.child.child_id,
+            author_user_id=env.parent_user.user_id,
+            author_role="parent",
+            content="",
+            is_read=False,
+            is_unsent=True,
+        )
+        teacher_unread = ReportResponse(
+            daily_report_id=env.report.daily_report_id,
+            child_id=env.child.child_id,
+            author_user_id=env.teacher_user.user_id,
+            author_role="teacher",
+            content="Cô trả lời 1",
+            is_read=False,
+            is_unsent=False,
+        )
+        teacher_unread_2 = ReportResponse(
+            daily_report_id=env.report.daily_report_id,
+            child_id=env.child.child_id,
+            author_user_id=env.teacher_user.user_id,
+            author_role="teacher",
+            content="Cô trả lời 2",
+            is_read=False,
+            is_unsent=False,
+        )
+        db.add_all([parent_unread, parent_unsent, teacher_unread, teacher_unread_2])
+        db.commit()
+        report = (
+            db.query(DailyReport)
+            .filter(DailyReport.daily_report_id == env.report.daily_report_id)
+            .first()
+        )
+        assert _report_dict(report, for_role="teacher")["unread_response_count"] == 1
+        assert _report_dict(report, for_role="parent")["unread_response_count"] == 2
+
+
+def test_child_dict_includes_linked_parents(env):
+    from app.api.dashboard import _child_dict
+
+    with env.factory() as db:
+        child = db.query(Child).filter(Child.child_id == env.child.child_id).first()
+        payload = _child_dict(child)
+        assert len(payload["parents"]) == 1
+        assert payload["parents"][0]["full_name"] == "Mẹ An"
+        assert payload["parents"][0]["phone"] == "0900000000"

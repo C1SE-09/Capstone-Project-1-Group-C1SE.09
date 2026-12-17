@@ -7,6 +7,7 @@ import 'package:adark_frontend/core/notifications/push_notification_service.dart
 import 'package:adark_frontend/data/repositories/http_attendance_repository.dart';
 import 'package:adark_frontend/data/repositories/http_dashboard_repository.dart';
 import 'package:adark_frontend/data/repositories/http_leave_request_repository.dart';
+import 'package:adark_frontend/data/repositories/http_report_response_repository.dart';
 import 'package:adark_frontend/features/kindergarten_dashboard/adapters.dart';
 import 'package:adark_frontend/data/repositories/http_class_data_repository.dart';
 import 'package:adark_frontend/domain/entities/class/class_dashboard_summary.dart';
@@ -86,14 +87,40 @@ class _TeacherShellState extends State<TeacherShell> {
     return formatted.isEmpty ? null : formatted;
   }
   int? _pendingLeaveCount;
+  int _unreadChatCount = 0;
   bool _hasNoClass = false;
   bool _notificationOpened = false;
+
+  int? get _totalNotificationCount {
+    if (_pendingLeaveCount == null && _unreadChatCount == 0) return null;
+    return (_pendingLeaveCount ?? 0) + _unreadChatCount;
+  }
+
+  void _onUnreadChatChanged() {
+    if (!mounted) return;
+    final items = ChatNotificationMonitor.instance.latestUnreadNotifier.value;
+    final total = ChatNotificationMonitor.instance.unreadCountNotifier.value;
+    final activeClassId = _activeClassId;
+    final allMatchActive = activeClassId == null ||
+        activeClassId.isEmpty ||
+        items.every((e) => e.classId.isEmpty || e.classId == activeClassId);
+    final count = allMatchActive
+        ? total
+        : items
+            .where((e) => e.classId.isEmpty || e.classId == activeClassId)
+            .length;
+    if (count != _unreadChatCount) {
+      setState(() => _unreadChatCount = count);
+    }
+  }
 
   @override
   void initState() {
     super.initState();
     _activeClassId = widget.classId;
     if (widget.repository == null) {
+      ChatNotificationMonitor.instance.latestUnreadNotifier
+          .addListener(_onUnreadChatChanged);
       ChatNotificationMonitor.instance.start();
     }
     _initData();
@@ -102,6 +129,8 @@ class _TeacherShellState extends State<TeacherShell> {
   @override
   void dispose() {
     if (widget.repository == null) {
+      ChatNotificationMonitor.instance.latestUnreadNotifier
+          .removeListener(_onUnreadChatChanged);
       ChatNotificationMonitor.instance.stop();
     }
     super.dispose();
@@ -359,22 +388,29 @@ class _TeacherShellState extends State<TeacherShell> {
       ReportStatus.read,
       ReportStatus.attention
     }.contains(reportStatus);
-    Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => ReportEditorScreen(
-        classId: _activeClassId ?? '',
-        repository: repository,
-        classRepository: classRepository,
-        child: child,
-        initialReport: report,
-        readOnly: readOnly,
-        initialOpenChat: initialOpenChat,
-        onSent: () {
-          Navigator.of(context).pop();
-          ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text(context.l10n?.reportDraftSavedSnackBar ?? 'Đã lưu bản nháp báo cáo')));
-        },
-      ),
-    ));
+    Navigator.of(context)
+        .push(MaterialPageRoute(
+          builder: (_) => ReportEditorScreen(
+            classId: _activeClassId ?? '',
+            repository: repository,
+            classRepository: classRepository,
+            child: child,
+            initialReport: report,
+            readOnly: readOnly,
+            initialOpenChat: initialOpenChat,
+            onSent: () {
+              Navigator.of(context).pop();
+              ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                  content: Text(context.l10n?.reportDraftSavedSnackBar ??
+                      'Đã lưu bản nháp báo cáo')));
+            },
+          ),
+        ))
+        .then((_) {
+      if (widget.repository == null) {
+        unawaited(ChatNotificationMonitor.instance.refreshNow());
+      }
+    });
   }
 
   void openRecord(String className) {
@@ -427,6 +463,7 @@ class _TeacherShellState extends State<TeacherShell> {
           classId: _activeClassId ?? '',
           className: className,
           teacherName: _teacherName,
+          notificationCount: _totalNotificationCount,
           pendingLeaveCount: _pendingLeaveCount,
           isReadOnly: true,
           onNavigationSelected: (destination) => _selectTeacherDestination(
@@ -473,6 +510,7 @@ class _TeacherShellState extends State<TeacherShell> {
           date: dateStr,
           roster: children,
           teacherName: _teacherName,
+          notificationCount: _totalNotificationCount,
           pendingLeaveCount: _pendingLeaveCount,
           onNavigationSelected: (destination) => _selectTeacherDestination(
               destination, className,
@@ -497,6 +535,55 @@ class _TeacherShellState extends State<TeacherShell> {
     if (mounted) setState(() => _initData());
   }
 
+  Future<void> _openChatFromNotification(
+    UnreadChatItem chatItem,
+    List<Child> children,
+  ) async {
+    try {
+      final reports = await repository.getRecentReports(
+        chatItem.childId,
+        limit: 30,
+        includeDraft: true,
+      );
+      if (!mounted) return;
+      DailyReport? targetReport;
+      for (final r in reports) {
+        if (r.dailyReportId == chatItem.reportId) {
+          targetReport = r;
+          break;
+        }
+      }
+      if (targetReport == null) return;
+      Child? targetChild;
+      for (final c in children) {
+        if (c.id == chatItem.childId) {
+          targetChild = c;
+          break;
+        }
+      }
+      targetChild ??= Child(
+        id: chatItem.childId,
+        name: chatItem.childName.isNotEmpty
+            ? chatItem.childName
+            : (LocaleController.instance.isEnglish ? 'Student' : 'Học sinh'),
+        status: ReportStatus.submitted,
+        present: true,
+        time: '',
+        severity: Severity.none,
+      );
+      openReport(targetChild, targetReport, true);
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(LocaleController.instance.isEnglish
+              ? 'Unable to open this conversation right now.'
+              : 'Không thể mở cuộc trò chuyện lúc này. Vui lòng thử lại.'),
+        ),
+      );
+    }
+  }
+
   Future<void> openNotifications(String className, List<Child> children) async {
     await Navigator.of(context).push(MaterialPageRoute<void>(
         builder: (_) => TeacherNotificationsScreen(
@@ -510,8 +597,15 @@ class _TeacherShellState extends State<TeacherShell> {
                   popCurrentRoute: true),
               onOpenAttendance: () => openAttendance(className, children),
               onOpenTimetable: () => openTimetable(className, children),
+              onOpenChat: (chatItem) =>
+                  _openChatFromNotification(chatItem, children),
             )));
-    if (mounted) setState(() => _initData());
+    if (mounted) {
+      if (widget.repository == null) {
+        unawaited(ChatNotificationMonitor.instance.refreshNow());
+      }
+      setState(() => _initData());
+    }
   }
 
   Future<void> openLeaveRequests(String className, List<Child> children,
@@ -521,6 +615,7 @@ class _TeacherShellState extends State<TeacherShell> {
         classId: _activeClassId ?? '',
         className: className,
         teacherName: _teacherName,
+        notificationCount: _totalNotificationCount,
         onOpenNotifications: () => openNotifications(className, children),
         repository: leaveRequestRepository,
         onNavigationSelected: (destination) => _selectTeacherDestination(
@@ -641,6 +736,7 @@ class _TeacherShellState extends State<TeacherShell> {
                   final page = switch (tab) {
                     TeacherTab.overview => OverviewScreen(
                         classId: currentClassId,
+                        notificationCount: _totalNotificationCount,
                         repository: repository,
                         attendanceRepository: attendanceRepository,
                         onStartReport: () => openRecord(className),
@@ -672,6 +768,7 @@ class _TeacherShellState extends State<TeacherShell> {
                         classId: currentClassId,
                         className: className,
                         teacherName: _teacherName,
+                        notificationCount: _totalNotificationCount,
                         pendingLeaveCount: _pendingLeaveCount,
                         schoolName: context.l10n?.noSchoolInfo ?? 'Chưa có thông tin trường',
                         onRefresh: () async {
@@ -718,6 +815,7 @@ class _TeacherShellState extends State<TeacherShell> {
                     TeacherTab.account => AccountScreen(
                         onLogout: widget.onLogout,
                         classId: currentClassId,
+                        notificationCount: _totalNotificationCount,
                         repository: repository,
                         classRepository: classRepository,
                         onOpenNotifications: () =>

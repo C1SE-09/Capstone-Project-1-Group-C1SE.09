@@ -1,6 +1,7 @@
 import 'dart:ui' show PointerDeviceKind;
 
 import 'package:adark_frontend/core/localization/locale_controller.dart';
+import 'package:adark_frontend/core/notifications/chat_notification_monitor.dart';
 import 'package:adark_frontend/domain/entities/auth/parent.dart';
 import 'package:adark_frontend/domain/entities/child/child_overview.dart';
 import 'package:adark_frontend/domain/entities/report/daily_report.dart';
@@ -267,7 +268,11 @@ class _GardenVoiceParentOverviewState extends State<GardenVoiceParentOverview> {
                             color: k.ink,
                           ),
                         ),
-                        if (report != null && report.hasUnreadResponses) ...[
+                        if (report != null &&
+                            (ChatNotificationMonitor.instance.hasPolled
+                                ? ChatNotificationMonitor.instance
+                                    .hasUnreadForReport(report.dailyReportId)
+                                : report.hasUnreadResponses)) ...[
                           const SizedBox(width: 8),
                           Container(
                             key: const ValueKey('parent-report-unread-dot'),

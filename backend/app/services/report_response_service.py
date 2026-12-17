@@ -26,9 +26,11 @@ from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import HTTPException
+from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
 from app.core.access import role_of
+from app.core.security import get_redis_client
 from app.models.child import Child
 from app.models.report import DailyReport, DailyReportStatus
 from app.models.report_response import ReportResponse, ResponseAuthorRole
@@ -36,6 +38,23 @@ from app.models.user import User
 from app.services import report_response_attachments as attachments
 
 logger = logging.getLogger(__name__)
+
+
+def _invalidate_child_reports_cache(db: Session, child_id: uuid.UUID | None) -> None:
+    """Xóa cache dash:child_reports của bé khi có tin nhắn mới, đã đọc hoặc gỡ tin."""
+    if child_id is None:
+        return
+    bind = getattr(db, "bind", None)
+    if not (isinstance(bind, Engine) and bind.dialect.name == "postgresql"):
+        return
+    prefix = f"dash:child_reports:{child_id}:"
+    try:
+        client = get_redis_client()
+        keys = list(client.scan_iter(match=f"{prefix}*", count=50))
+        if keys:
+            client.delete(*keys)
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Invalidate child reports cache skipped for %s: %s", prefix, exc)
 
 #: Các trạng thái báo cáo mà phụ huynh đã nhận được → được phản hồi.
 RESPONSIBLE_REPORT_STATUSES = (
@@ -213,6 +232,7 @@ def mark_all_read(
         row.is_read = True
     if unread:
         db.commit()
+        _invalidate_child_reports_cache(db, unread[0].child_id)
     return len(unread)
 
 
@@ -277,6 +297,7 @@ def create_response(
     db.add(response)
     db.commit()
     db.refresh(response)
+    _invalidate_child_reports_cache(db, report.child_id)
     return response
 
 
@@ -330,6 +351,7 @@ def unsend_response(
 
     db.commit()
     db.refresh(response)
+    _invalidate_child_reports_cache(db, response.child_id)
 
     for old_path in (old_image_url, old_audio_url):
         if old_path:
