@@ -3241,7 +3241,7 @@ class AppLocalizationsVi extends AppLocalizations {
   String get aboutKeyFeatures => 'TÍNH NĂNG NỔI BẬT';
 
   @override
-  String get aboutFeatureVoiceTitle => 'Giọng nói AI rảnh tay';
+  String get aboutFeatureVoiceTitle => 'Giọng nói AI';
 
   @override
   String get aboutFeatureVoiceDesc =>

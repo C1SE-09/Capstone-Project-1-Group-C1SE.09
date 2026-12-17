@@ -3262,7 +3262,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get aboutKeyFeatures => 'KEY FEATURES';
 
   @override
-  String get aboutFeatureVoiceTitle => 'Hands-free AI Voice';
+  String get aboutFeatureVoiceTitle => 'AI Voice';
 
   @override
   String get aboutFeatureVoiceDesc =>
