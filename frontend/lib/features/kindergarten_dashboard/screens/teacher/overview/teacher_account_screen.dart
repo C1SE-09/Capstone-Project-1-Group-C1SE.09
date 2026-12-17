@@ -335,14 +335,15 @@ class _TeacherAccountScreenState extends State<TeacherAccountScreen> {
                     ),
                     Divider(height: 0.6, thickness: 0.6, color: k.line),
                     _AccountMenuRow(
-                      iconAsset: 'assets/garden_voice/account_settings.svg',
-                      iconTileColor: k.sleepRowTint,
+                      iconAsset: 'assets/garden_voice/account_lock.svg',
+                      iconTileColor: k.accentTint,
                       label: l10n?.accountChangePassword ?? 'Đổi mật khẩu',
                       onTap: () => context.push('/change-password'),
                     ),
                     Divider(height: 0.6, thickness: 0.6, color: k.line),
                     _AccountMenuRow(
-                      iconAsset: 'assets/garden_voice/account_settings.svg',
+                      iconData: Icons.language_rounded,
+                      iconColor: k.brandStrong,
                       iconTileColor: k.brandTint,
                       label: l10n?.accountLanguage ?? 'Ngôn ngữ / Language',
                       trailing: Text(
@@ -368,8 +369,9 @@ class _TeacherAccountScreenState extends State<TeacherAccountScreen> {
                     ),
                     Divider(height: 0.6, thickness: 0.6, color: k.line),
                     _AccountMenuRow(
-                      iconAsset: 'assets/garden_voice/account_settings.svg',
-                      iconTileColor: k.brandTint,
+                      iconData: Icons.system_update_rounded,
+                      iconColor: k.brandStrong,
+                      iconTileColor: k.infoTint,
                       label: 'Kiểm tra cập nhật',
                       onTap: () => AppUpdateService.instance.checkAndPrompt(context),
                     ),
@@ -488,14 +490,18 @@ class _AccountSectionCard extends StatelessWidget {
 
 class _AccountMenuRow extends StatelessWidget {
   const _AccountMenuRow({
-    required this.iconAsset,
+    this.iconAsset,
+    this.iconData,
+    this.iconColor,
     required this.iconTileColor,
     required this.label,
     this.trailing,
     this.onTap,
   });
 
-  final String iconAsset;
+  final String? iconAsset;
+  final IconData? iconData;
+  final Color? iconColor;
   final Color iconTileColor;
   final String label;
   final Widget? trailing;
@@ -518,11 +524,13 @@ class _AccountMenuRow extends StatelessWidget {
                 borderRadius: BorderRadius.circular(19),
               ),
               alignment: Alignment.center,
-              child: SvgPicture.asset(
-                iconAsset,
-                width: 22.8,
-                height: 22.8,
-              ),
+              child: iconData != null
+                  ? Icon(iconData, size: 21, color: iconColor ?? k.brandStrong)
+                  : SvgPicture.asset(
+                      iconAsset!,
+                      width: 22.8,
+                      height: 22.8,
+                    ),
             ),
             const SizedBox(width: 12),
             Expanded(

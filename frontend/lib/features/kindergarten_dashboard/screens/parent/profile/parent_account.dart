@@ -724,7 +724,9 @@ class _ParentAccountState extends State<ParentAccount> {
                 onTap: () => showChangePasswordBottomSheet(context),
               ),
               _accountMenuRow(
-                icon: 'assets/garden_voice/account_settings.svg',
+                iconData: Icons.language_rounded,
+                iconColor: k.brandStrong,
+                iconBgColor: k.brandTint,
                 label: context.l10n?.accountLanguage ?? 'Ngôn ngữ / Language',
                 trailing: Text(
                   LocaleController.instance.isVietnamese ? 'Tiếng Việt 🇻🇳' : 'English 🇬🇧',
@@ -742,7 +744,9 @@ class _ParentAccountState extends State<ParentAccount> {
                 onTap: () => showBugReportBottomSheet(context),
               ),
               _accountMenuRow(
-                icon: 'assets/garden_voice/account_settings.svg',
+                iconData: Icons.system_update_rounded,
+                iconColor: k.brandStrong,
+                iconBgColor: k.infoTint,
                 label: 'Kiểm tra cập nhật',
                 onTap: () => AppUpdateService.instance.checkAndPrompt(context),
               ),
@@ -788,20 +792,24 @@ class _ParentAccountState extends State<ParentAccount> {
 
   Widget _accountMenuRow({
     Key? key,
-    required String icon,
+    String? icon,
+    IconData? iconData,
+    Color? iconColor,
+    Color? iconBgColor,
     required String label,
     String? subtitle,
     Widget? trailing,
     VoidCallback? onTap,
   }) {
     final k = context.k;
-    final iconTint = switch (icon) {
-      'assets/garden_voice/account_heart.svg' => k.badTint,
-      'assets/garden_voice/account_moon.svg' => k.sleepRowTint,
-      'assets/garden_voice/account_lock.svg' => k.accentTint,
-      'assets/garden_voice/account_bug.svg' => k.badTint,
-      _ => k.brandTint,
-    };
+    final iconTint = iconBgColor ??
+        switch (icon) {
+          'assets/garden_voice/account_heart.svg' => k.badTint,
+          'assets/garden_voice/account_moon.svg' => k.sleepRowTint,
+          'assets/garden_voice/account_lock.svg' => k.accentTint,
+          'assets/garden_voice/account_bug.svg' => k.badTint,
+          _ => k.brandTint,
+        };
     final content = Padding(
       padding: const EdgeInsets.symmetric(vertical: 5),
       child: Row(
@@ -814,7 +822,9 @@ class _ParentAccountState extends State<ParentAccount> {
               color: iconTint,
               shape: BoxShape.circle,
             ),
-            child: SvgPicture.asset(icon, width: 20, height: 20),
+            child: iconData != null
+                ? Icon(iconData, size: 20, color: iconColor ?? k.brandStrong)
+                : SvgPicture.asset(icon!, width: 20, height: 20),
           ),
           const SizedBox(width: 14),
           Expanded(

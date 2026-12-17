@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import time
 from typing import Any
 
@@ -32,6 +33,51 @@ def _github_headers(accept: str = "application/vnd.github+json") -> dict[str, st
     return headers
 
 
+def _simplify_release_notes(raw_body: str, max_items: int = 4) -> str:
+    """Rút gọn ghi chú phát hành tự động từ GitHub cho dễ đọc trên điện thoại."""
+    bullets: list[str] = []
+    seen: set[str] = set()
+    for raw_line in (raw_body or "").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        lowered = line.lower()
+        if lowered.startswith("## new contributors") or lowered.startswith("**full changelog**"):
+            break
+        if line.startswith("#"):
+            continue
+
+        line = re.sub(r"^[\*\-\u2022]\s+", "", line)
+        line = re.sub(r"\s+by\s+@\S+\s+in\s+https?://\S+", "", line, flags=re.IGNORECASE)
+        line = re.sub(r"https?://\S+", "", line).strip()
+        line = re.sub(
+            r"^(feat|fix|chore|refactor|style|perf|docs|ci|test)(\([^)]*\))?:\s*",
+            "",
+            line,
+            flags=re.IGNORECASE,
+        ).strip()
+        if not line:
+            continue
+
+        low_clean = line.lower()
+        if low_clean.startswith(("merge pull request", "merge branch", "bump ", "ci ")):
+            continue
+
+        if len(line) > 95:
+            line = line[:92].rstrip() + "..."
+        line = line[0].upper() + line[1:]
+        if line.lower() in seen:
+            continue
+        seen.add(line.lower())
+        bullets.append(f"• {line}")
+        if len(bullets) >= max_items:
+            break
+
+    if not bullets:
+        return "Cải thiện hiệu năng và sửa một số lỗi nhỏ giúp ứng dụng hoạt động ổn định hơn."
+    return "\n".join(bullets)
+
+
 def _parse_latest_release(raw: dict[str, Any]) -> dict[str, Any]:
     tag_name = str(raw.get("tag_name") or "").strip()
     version = tag_name.lstrip("vV").strip()
@@ -54,7 +100,7 @@ def _parse_latest_release(raw: dict[str, Any]) -> dict[str, Any]:
     return {
         "version": version,
         "tag_name": tag_name,
-        "release_notes": str(raw.get("body") or "").strip(),
+        "release_notes": _simplify_release_notes(str(raw.get("body") or "")),
         "asset_id": asset_id,
         "file_name": str(apk_asset.get("name") or "KinderLog.apk"),
         "file_size": int(apk_asset.get("size") or 0),
