@@ -7,6 +7,8 @@ import 'package:adark_frontend/domain/entities/class/class_dashboard_summary.dar
 import 'package:adark_frontend/domain/entities/class/class_info.dart';
 import 'package:adark_frontend/domain/entities/timetable/class_schedule.dart';
 import 'package:adark_frontend/features/kindergarten_dashboard/models.dart'
+    as ui;
+import 'package:adark_frontend/features/kindergarten_dashboard/models.dart'
     show AttendanceStatus;
 import 'package:adark_frontend/features/kindergarten_dashboard/screens/teacher/overview/teacher_tabs.dart';
 import 'package:adark_frontend/features/kindergarten_dashboard/theme.dart';
@@ -212,6 +214,66 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Ghi lại một ngày\ncủa bé'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'ChildActionsScreen hiện Thông tin phụ huynh với nút gọi ở trên Ghi nhận',
+      (tester) async {
+    const child = ui.Child(
+      id: 'child-1',
+      name: 'Hà Thùy Dương',
+      nickname: 'Cún Nhỏ',
+      status: ui.ReportStatus.none,
+      present: true,
+      time: '',
+      severity: ui.Severity.none,
+      careNotes: 'Không dùng trứng trong khẩu phần bữa sáng và bữa xế',
+      parents: [
+        ui.ChildParentInfo(
+          parentId: 'p-1',
+          fullName: 'Nguyễn Thị Hoa',
+          relationship: 'Mẹ',
+          phone: '0901234567',
+          isPrimary: true,
+        ),
+        ui.ChildParentInfo(
+          parentId: 'p-2',
+          fullName: 'Hà Văn Nam',
+          relationship: 'Bố',
+          phone: '0912345678',
+        ),
+      ],
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: kinderTheme(),
+        home: ChildActionsScreen(
+          child: child,
+          className: 'Mầm A',
+          onRecord: () {},
+          onEdit: () {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Thông tin phụ huynh'), findsOneWidget);
+    expect(find.text('Ghi nhận'), findsOneWidget);
+    expect(find.text('Ghi nhận trong ngày'), findsNothing);
+    expect(find.text('Nguyễn Thị Hoa'), findsOneWidget);
+    expect(find.text('Mẹ'), findsOneWidget);
+    expect(find.text('0901234567'), findsOneWidget);
+    expect(find.text('Hà Văn Nam'), findsOneWidget);
+    expect(find.text('Bố'), findsOneWidget);
+    expect(find.text('0912345678'), findsOneWidget);
+    expect(find.byIcon(Icons.phone_rounded), findsNWidgets(2));
+
+    expect(
+      tester.getTopLeft(find.text('Thông tin phụ huynh')).dy,
+      lessThan(tester.getTopLeft(find.text('Ghi nhận')).dy),
+    );
     expect(tester.takeException(), isNull);
   });
 }

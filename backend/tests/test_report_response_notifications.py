@@ -294,3 +294,65 @@ def test_invalid_token_is_removed_from_db(env, monkeypatch):
         assert db.query(DeviceToken).filter(
             DeviceToken.token == "teacher-token"
         ).first() is None
+
+
+def test_report_dict_unread_response_count_respects_role_and_unsent(env):
+    from app.api.dashboard import _report_dict
+
+    with env.factory() as db:
+        parent_unread = ReportResponse(
+            daily_report_id=env.report.daily_report_id,
+            child_id=env.child.child_id,
+            author_user_id=env.parent_user.user_id,
+            author_role="parent",
+            content="Phụ huynh hỏi 1",
+            is_read=False,
+            is_unsent=False,
+        )
+        parent_unsent = ReportResponse(
+            daily_report_id=env.report.daily_report_id,
+            child_id=env.child.child_id,
+            author_user_id=env.parent_user.user_id,
+            author_role="parent",
+            content="",
+            is_read=False,
+            is_unsent=True,
+        )
+        teacher_unread = ReportResponse(
+            daily_report_id=env.report.daily_report_id,
+            child_id=env.child.child_id,
+            author_user_id=env.teacher_user.user_id,
+            author_role="teacher",
+            content="Cô trả lời 1",
+            is_read=False,
+            is_unsent=False,
+        )
+        teacher_unread_2 = ReportResponse(
+            daily_report_id=env.report.daily_report_id,
+            child_id=env.child.child_id,
+            author_user_id=env.teacher_user.user_id,
+            author_role="teacher",
+            content="Cô trả lời 2",
+            is_read=False,
+            is_unsent=False,
+        )
+        db.add_all([parent_unread, parent_unsent, teacher_unread, teacher_unread_2])
+        db.commit()
+        report = (
+            db.query(DailyReport)
+            .filter(DailyReport.daily_report_id == env.report.daily_report_id)
+            .first()
+        )
+        assert _report_dict(report, for_role="teacher")["unread_response_count"] == 1
+        assert _report_dict(report, for_role="parent")["unread_response_count"] == 2
+
+
+def test_child_dict_includes_linked_parents(env):
+    from app.api.dashboard import _child_dict
+
+    with env.factory() as db:
+        child = db.query(Child).filter(Child.child_id == env.child.child_id).first()
+        payload = _child_dict(child)
+        assert len(payload["parents"]) == 1
+        assert payload["parents"][0]["full_name"] == "Mẹ An"
+        assert payload["parents"][0]["phone"] == "0900000000"

@@ -1,4 +1,9 @@
 // UI model declarations for the kindergarten dashboard feature.
+import 'package:adark_frontend/domain/entities/child/child.dart'
+    show ChildParentInfo;
+export 'package:adark_frontend/domain/entities/child/child.dart'
+    show ChildParentInfo;
+
 enum ReportStatus { none, draft, submitted, read, attention, processing }
 enum Severity { none, mild, moderate }
 enum AttendanceStatus { arrived, absent, excusedAbsent, late }
@@ -42,6 +47,7 @@ class Child {
     this.nickname,
     this.allergy,
     this.careNotes,
+    this.parents = const [],
   });
 
   final String id;
@@ -53,6 +59,7 @@ class Child {
   final String? allergy;
   final String? careNotes;
   final Severity severity;
+  final List<ChildParentInfo> parents;
 
   /// Tên đầy đủ kèm biệt danh (nếu có): vd "Lê Ngọc Ánh (Bống)", không có nickname thì "Lê Ngọc Ánh"
   String get fullNameWithNickname {

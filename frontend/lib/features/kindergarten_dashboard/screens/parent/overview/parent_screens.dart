@@ -273,15 +273,6 @@ class _ParentFlowState extends State<ParentFlow> {
   }
 
   void _openReport(_ParentData data, DailyReport report, {bool openChat = false}) {
-    if (report.hasUnreadResponses) {
-      final cleared = report.copyWith(unreadResponseCount: 0);
-      if (_lastData != null) {
-        _lastData = _lastData!.withReport(cleared);
-      }
-      setState(() {
-        future = future.then((current) => current.withReport(cleared));
-      });
-    }
     final allChildrenList = data.overview.allChildren.isNotEmpty
         ? data.overview.allChildren
         : [data.overview];
@@ -475,15 +466,17 @@ class _ParentFlowState extends State<ParentFlow> {
 
   /// Báo cáo chưa đọc (đã gửi nhưng phụ huynh chưa mở hoặc có phản hồi mới).
   int _unreadCount(_ParentData data) {
-    final reportIdsWithUnread = {
-      for (final r in data.notificationReports)
-        if (r.status != domain_status.ReportStatus.read || r.hasUnreadResponses)
-          r.dailyReportId,
-    };
-    final extraChats = ChatNotificationMonitor.instance.latestUnreadNotifier.value
-        .where((c) => !reportIdsWithUnread.contains(c.reportId))
+    final unreadReports = data.notificationReports
+        .where((r) => r.status != domain_status.ReportStatus.read)
         .length;
-    return reportIdsWithUnread.length + extraChats;
+    final monitor = ChatNotificationMonitor.instance;
+    final unreadChatMessages = monitor.hasPolled
+        ? monitor.unreadCountNotifier.value
+        : data.notificationReports.fold<int>(
+            0,
+            (sum, r) => sum + r.unreadResponseCount,
+          );
+    return unreadReports + unreadChatMessages;
   }
 
   void _openRequests(_ParentData data) {

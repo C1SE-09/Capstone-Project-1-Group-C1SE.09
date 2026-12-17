@@ -24,6 +24,23 @@ class ChatNotificationMonitor {
       ValueNotifier<List<UnreadChatItem>>(<UnreadChatItem>[]);
 
   bool get isRunning => _timer != null;
+  bool get hasPolled => _initializedBaseline;
+
+  bool hasUnreadForReport(String reportId) =>
+      latestUnreadNotifier.value.any((e) => e.reportId == reportId);
+
+  void markReportReadLocally(String reportId) {
+    if (reportId.isEmpty) return;
+    final current = latestUnreadNotifier.value;
+    final removedCount = current.where((e) => e.reportId == reportId).length;
+    if (removedCount > 0) {
+      final next = unreadCountNotifier.value - removedCount;
+      unreadCountNotifier.value = next < 0 ? 0 : next;
+      latestUnreadNotifier.value =
+          current.where((e) => e.reportId != reportId).toList(growable: false);
+    }
+    unawaited(refreshNow());
+  }
 
   Future<void> refreshNow() => _poll();
 

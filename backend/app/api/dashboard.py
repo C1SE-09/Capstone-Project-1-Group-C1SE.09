@@ -23,7 +23,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import func, text
 from sqlalchemy.engine import Engine, Row
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.config import get_today
 from app.core.access import (
@@ -35,7 +35,7 @@ from app.core.access import (
 )
 from app.core.database import get_db
 from app.core.security import get_redis_client, require_any_role
-from app.models.child import Child, ChildStatus, Parent
+from app.models.child import Child, ChildStatus, Parent, ParentChild
 from app.models.report import DailyReport, DailyReportStatus, VoiceRecord
 from app.models.report_response import ReportResponse
 from app.models.user import Class_, Teacher, User
@@ -145,6 +145,59 @@ def _class_teacher_payload(teachers: list[Teacher]) -> list[dict[str, Any]]:
     ]
 
 
+def _child_parents_payload(child: Child) -> list[dict[str, Any]]:
+    """Danh sách phụ huynh liên kết với bé (ưu tiên primary, không trùng lặp)."""
+    results: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+
+    raw_links = getattr(child, "parent_links", None) or []
+    sorted_links = sorted(
+        raw_links,
+        key=lambda link: (
+            not bool(getattr(link, "is_primary", False)),
+            (getattr(getattr(link, "parent", None), "full_name", "") or "").lower(),
+        ),
+    )
+    for link in sorted_links:
+        parent = getattr(link, "parent", None)
+        if parent is None:
+            continue
+        pid = str(parent.parent_id)
+        if pid in seen_ids:
+            continue
+        seen_ids.add(pid)
+        rel = (
+            getattr(link, "relationship", None)
+            or getattr(parent, "relationship", None)
+        )
+        results.append(
+            {
+                "parent_id": pid,
+                "full_name": parent.full_name,
+                "relationship": rel,
+                "phone": parent.phone,
+                "is_primary": bool(getattr(link, "is_primary", False)),
+            }
+        )
+
+    direct_parent = getattr(child, "parent", None)
+    if direct_parent is not None:
+        pid = str(direct_parent.parent_id)
+        if pid not in seen_ids:
+            seen_ids.add(pid)
+            results.append(
+                {
+                    "parent_id": pid,
+                    "full_name": direct_parent.full_name,
+                    "relationship": getattr(direct_parent, "relationship", None),
+                    "phone": direct_parent.phone,
+                    "is_primary": len(results) == 0,
+                }
+            )
+
+    return results
+
+
 def _child_dict(child: Child) -> dict[str, Any]:
     """Chuyển 1 Child → dict khớp entity Child (frontend)."""
     return {
@@ -171,6 +224,7 @@ def _child_dict(child: Child) -> dict[str, Any]:
         ),
         "health_update_source": child.health_update_source,
         "health_version": child.health_version or 1,
+        "parents": _child_parents_payload(child),
     }
 
 
@@ -193,11 +247,27 @@ def _report_dict(report: DailyReport, for_role: str | None = None) -> dict[str, 
         )
     ]
     if for_role == "parent":
-        unread_count = sum(1 for r in all_responses if r.author_role != "parent" and not r.is_read)
+        unread_count = sum(
+            1
+            for r in all_responses
+            if r.author_role != "parent"
+            and not r.is_read
+            and not getattr(r, "is_unsent", False)
+        )
     elif for_role == "teacher":
-        unread_count = sum(1 for r in all_responses if r.author_role == "parent" and not r.is_read)
+        unread_count = sum(
+            1
+            for r in all_responses
+            if r.author_role == "parent"
+            and not r.is_read
+            and not getattr(r, "is_unsent", False)
+        )
     else:
-        unread_count = sum(1 for r in all_responses if not r.is_read)
+        unread_count = sum(
+            1
+            for r in all_responses
+            if not r.is_read and not getattr(r, "is_unsent", False)
+        )
 
     return {
         "daily_report_id": str(report.daily_report_id),
@@ -443,12 +513,15 @@ def get_class_dashboard(
 
     target_date = date_param or get_today()
 
-    children = (
-        db.query(Child)
-        .filter(Child.class_id == class_id, Child.status == ChildStatus.ENROLLED)
-        .order_by(Child.full_name)
-        .all()
+    children_query = db.query(Child).filter(
+        Child.class_id == class_id, Child.status == ChildStatus.ENROLLED
     )
+    if isinstance(getattr(db, "bind", None), Engine):
+        children_query = children_query.options(
+            selectinload(Child.parent_links).joinedload(ParentChild.parent),
+            joinedload(Child.parent),
+        )
+    children = children_query.order_by(Child.full_name).all()
     total = len(children)
     child_ids = [c.child_id for c in children]
 
@@ -999,12 +1072,13 @@ def get_child_reports(
     khớp nhu cầu của ParentHomeController và Teacher History.
     """
     resolve_child_for_actor(db, child_id, current_user)
-    if role_of(current_user) == "parent":
+    viewer_role = "parent" if role_of(current_user) == "parent" else "teacher"
+    if viewer_role == "parent":
         include_draft = False
 
     target_date = date_param or get_today()
     cache_key = (
-        f"dash:child_reports:{child_id}:{target_date.isoformat()}:{limit}:{int(include_draft)}"
+        f"dash:child_reports:{child_id}:{viewer_role}:{target_date.isoformat()}:{limit}:{int(include_draft)}"
     )
     cached_resp = _cache_get_raw_response(db, cache_key)
     if cached_resp is not None:
@@ -1056,8 +1130,10 @@ def get_child_reports(
         today_report = today_query.order_by(DailyReport.created_at.desc()).first()
 
     payload = {
-        "today_report": _report_dict(today_report, for_role="parent") if today_report else None,
-        "recent_reports": [_report_dict(r, for_role="parent") for r in recent],
+        "today_report": (
+            _report_dict(today_report, for_role=viewer_role) if today_report else None
+        ),
+        "recent_reports": [_report_dict(r, for_role=viewer_role) for r in recent],
     }
     _cache_set_json(db, cache_key, payload)
     return payload

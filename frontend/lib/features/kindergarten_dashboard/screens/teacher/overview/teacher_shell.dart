@@ -99,12 +99,16 @@ class _TeacherShellState extends State<TeacherShell> {
   void _onUnreadChatChanged() {
     if (!mounted) return;
     final items = ChatNotificationMonitor.instance.latestUnreadNotifier.value;
+    final total = ChatNotificationMonitor.instance.unreadCountNotifier.value;
     final activeClassId = _activeClassId;
-    final count = (activeClassId != null && activeClassId.isNotEmpty)
-        ? items
+    final allMatchActive = activeClassId == null ||
+        activeClassId.isEmpty ||
+        items.every((e) => e.classId.isEmpty || e.classId == activeClassId);
+    final count = allMatchActive
+        ? total
+        : items
             .where((e) => e.classId.isEmpty || e.classId == activeClassId)
-            .length
-        : ChatNotificationMonitor.instance.unreadCountNotifier.value;
+            .length;
     if (count != _unreadChatCount) {
       setState(() => _unreadChatCount = count);
     }

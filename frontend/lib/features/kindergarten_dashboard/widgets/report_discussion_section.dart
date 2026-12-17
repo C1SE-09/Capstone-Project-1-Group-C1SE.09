@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:adark_frontend/core/localization/locale_controller.dart';
+import 'package:adark_frontend/core/notifications/chat_notification_monitor.dart';
 import 'package:adark_frontend/core/notifications/push_notification_service.dart';
 import 'package:image_picker/image_picker.dart';
 
@@ -113,6 +114,7 @@ class _ReportDiscussionSectionState extends State<ReportDiscussionSection> {
         setState(() {
           _responses = list;
         });
+        ChatNotificationMonitor.instance.markReportReadLocally(widget.reportId);
         widget.onDiscussionUpdated?.call();
         if (wasNearBottom) {
           _scrollToBottom();
@@ -169,6 +171,7 @@ class _ReportDiscussionSectionState extends State<ReportDiscussionSection> {
         _responses = list;
         _isLoading = false;
       });
+      ChatNotificationMonitor.instance.markReportReadLocally(widget.reportId);
       widget.onDiscussionUpdated?.call();
       _scrollToBottom();
     } catch (e) {
