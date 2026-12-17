@@ -49,7 +49,12 @@ export HF_HOME="$NV_ROOT/.hf-cache"
 # Key pod→VPS: /root/.ssh/vps_tunnel (pub key đã thêm vào authorized_keys trên VPS).
 # VPS_TAILNET_IP = IP Tailscale của VPS (nơi Redis/Postgres/MinIO đang nghe).
 VPS_IP="$(cat "$NV_ROOT/vps_ip" 2>/dev/null || true)"
-TUNNEL_KEY="${TUNNEL_KEY:-/root/.ssh/vps_tunnel}"
+# Key nên nằm trên Network Volume để sống qua mỗi lần migrate pod.
+# Fallback /root/.ssh/vps_tunnel cho các pod cũ đã tạo key ở đó.
+TUNNEL_KEY="${TUNNEL_KEY:-$NV_ROOT/.ssh/vps_tunnel}"
+if [[ ! -f "$TUNNEL_KEY" && -f /root/.ssh/vps_tunnel ]]; then
+  TUNNEL_KEY=/root/.ssh/vps_tunnel
+fi
 VPS_TAILNET_IP="${VPS_TAILNET_IP:-100.81.43.3}"
 
 ports_listening() {
@@ -76,6 +81,9 @@ if [[ -n "$VPS_IP" && -f "$TUNNEL_KEY" ]]; then
       "root@${VPS_IP}" || echo "⚠️  Không mở được SSH tunnel"
     sleep 1
   fi
+elif [[ -n "$VPS_IP" ]]; then
+  echo "⚠️  Không thấy SSH key $TUNNEL_KEY → không mở được tunnel." >&2
+  echo "   Tạo key trên Network Volume rồi thêm public key vào VPS (xem runpod/README.md)." >&2
 fi
 
 # ── Tự phục hồi nếu thiếu venv ──────────────────────────────────────────────
