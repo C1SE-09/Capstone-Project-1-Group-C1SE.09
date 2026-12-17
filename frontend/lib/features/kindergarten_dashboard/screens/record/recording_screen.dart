@@ -53,6 +53,7 @@ class RecordingScreen extends StatefulWidget {
     required VoiceRecordingSession session,
     String? editedMergedTranscript,
     Uint8List? previewAudioBytes,
+    List<Uint8List>? previewAudioClips,
   })? onSubmitSession;
 
   @override
@@ -556,10 +557,13 @@ class _RecordingScreenState extends State<RecordingScreen>
     } catch (_) {}
 
     final mergedParts = <String>[];
-    Uint8List? firstPreviewBytes;
+    final previewClips = <Uint8List>[];
     for (final clip in session.clips) {
       if (!clip.isCompleted) continue;
-      firstPreviewBytes ??= _clipLocalBytes[clip.voiceRecordId];
+      final bytes = _clipLocalBytes[clip.voiceRecordId];
+      if (bytes != null && bytes.isNotEmpty) {
+        previewClips.add(bytes);
+      }
       var text =
           (_editedClipTranscripts[clip.voiceRecordId] ?? clip.transcript ?? '')
               .trim();
@@ -575,7 +579,8 @@ class _RecordingScreenState extends State<RecordingScreen>
       session: session,
       editedMergedTranscript:
           mergedParts.isNotEmpty ? mergedParts.join(' ') : null,
-      previewAudioBytes: firstPreviewBytes,
+      previewAudioBytes: previewClips.isNotEmpty ? previewClips.first : null,
+      previewAudioClips: previewClips,
     );
   }
 

@@ -42,6 +42,7 @@ class ReviewScreen extends StatefulWidget {
     this.transcript,
     this.voiceRecord,
     this.recordedBytes,
+    this.recordedClips,
     this.audioPlayerFactory,
   });
 
@@ -59,6 +60,7 @@ class ReviewScreen extends StatefulWidget {
 
   /// Bytes của file ghi âm gốc, dùng để phát lại ở màn hình done.
   final Uint8List? recordedBytes;
+  final List<Uint8List>? recordedClips;
   final AudioPlayerFactory? audioPlayerFactory;
 
   @override
@@ -91,6 +93,8 @@ class _ReviewScreenState extends State<ReviewScreen> {
 
   /// Số bé vắng bị bỏ qua khi duyệt báo cáo cả lớp.
   int classwideSkippedAbsentCount = 0;
+
+  bool _showAllAudioClips = false;
 
   ExtractionData? currentExtraction;
   String? editedTranscript;
@@ -1266,6 +1270,17 @@ class _ReviewScreenState extends State<ReviewScreen> {
     return '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
   }
 
+  List<Uint8List> get _effectiveAudioClips {
+    final clips = widget.recordedClips
+        ?.where((bytes) => bytes.isNotEmpty)
+        .toList(growable: false);
+    if (clips != null && clips.isNotEmpty) return clips;
+    if (widget.recordedBytes != null && widget.recordedBytes!.isNotEmpty) {
+      return [widget.recordedBytes!];
+    }
+    return const [];
+  }
+
   String _extractGivenName(String fullName) {
     final parts = fullName
         .trim()
@@ -1381,6 +1396,7 @@ class _ReviewScreenState extends State<ReviewScreen> {
         healthRecordsCount: savedHealthCount,
         recordingTime: _timeNow(),
         recordedBytes: widget.recordedBytes,
+        recordedClips: _effectiveAudioClips,
         onBack: widget.onCompleted,
       );
     }
@@ -1721,12 +1737,64 @@ class _ReviewScreenState extends State<ReviewScreen> {
                         ] else
                           const SizedBox(height: 17),
                         if (!hasUnmatchedActive) ...[
-                          if (widget.recordedBytes != null &&
-                              widget.recordedBytes!.isNotEmpty)
+                          for (var clipIndex = 0;
+                              clipIndex <
+                                  (_showAllAudioClips
+                                      ? _effectiveAudioClips.length
+                                      : (_effectiveAudioClips.isNotEmpty
+                                          ? 1
+                                          : 0));
+                              clipIndex++)
                             contentWidth(
                               _AudioPlayerCard(
-                                recordedBytes: widget.recordedBytes!,
+                                key: ValueKey('review-audio-clip-$clipIndex'),
+                                recordedBytes: _effectiveAudioClips[clipIndex],
+                                label: _effectiveAudioClips.length > 1
+                                    ? (isEn
+                                        ? 'Clip ${clipIndex + 1}'
+                                        : 'Đoạn ${clipIndex + 1}')
+                                    : null,
                                 audioPlayerFactory: widget.audioPlayerFactory,
+                              ),
+                            ),
+                          if (_effectiveAudioClips.length > 1)
+                            contentWidth(
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 12),
+                                child: Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: TextButton.icon(
+                                    key: const ValueKey(
+                                        'review-audio-clips-toggle'),
+                                    onPressed: () => setState(() =>
+                                        _showAllAudioClips =
+                                            !_showAllAudioClips),
+                                    icon: Icon(
+                                      _showAllAudioClips
+                                          ? Icons.keyboard_arrow_up_rounded
+                                          : Icons.keyboard_arrow_down_rounded,
+                                      size: 18,
+                                      color: context.k.brand,
+                                    ),
+                                    label: Text(
+                                      _showAllAudioClips
+                                          ? (isEn ? 'Collapse' : 'Thu gọn')
+                                          : (isEn
+                                              ? 'Show more (${_effectiveAudioClips.length - 1} more ${_effectiveAudioClips.length - 1 == 1 ? 'clip' : 'clips'})'
+                                              : 'Xem thêm (${_effectiveAudioClips.length - 1} đoạn khác)'),
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                        color: context.k.brand,
+                                      ),
+                                    ),
+                                    style: TextButton.styleFrom(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 8, vertical: 4),
+                                      visualDensity: VisualDensity.compact,
+                                    ),
+                                  ),
+                                ),
                               ),
                             ),
                           if (effectiveTranscript.isNotEmpty)

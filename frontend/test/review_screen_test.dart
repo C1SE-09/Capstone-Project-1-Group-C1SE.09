@@ -1124,4 +1124,58 @@ void _singleChildFlowRegressionTests() {
 
     expect(mockTeacher.lastClassWideExtraction?['activities'], 'Vẽ tranh');
   });
+
+  testWidgets(
+      'ReviewScreen displays multiple audio player cards when recordedClips has 2 clips',
+      (WidgetTester tester) async {
+    const extraction = ExtractionData(
+      transcript: 'Đoạn 1 và đoạn 2.',
+      childExtractions: {
+        'child-1': {'meals': 'Ăn hết cơm'},
+      },
+    );
+
+    final clip1 = Uint8List.fromList([1, 2, 3, 4]);
+    final clip2 = Uint8List.fromList([5, 6, 7, 8]);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ReviewScreen(
+          classId: 'class-1',
+          className: 'Lớp Mầm A',
+          extraction: extraction,
+          recordedClips: [clip1, clip2],
+          repository: MockDashboardRepository(),
+          teacherRepository: MockTeacherRepo(),
+          onBack: () {},
+          onCompleted: () {},
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    expect(find.byKey(const ValueKey('review-audio-clip-0')), findsOneWidget);
+    expect(find.byKey(const ValueKey('review-audio-clip-1')), findsNothing);
+    expect(find.text('Đoạn 1'), findsOneWidget);
+    expect(find.text('Đoạn 2'), findsNothing);
+    final toggleButton = find.byKey(const ValueKey('review-audio-clips-toggle'));
+    expect(toggleButton, findsOneWidget);
+    expect(find.text('Xem thêm (1 đoạn khác)'), findsOneWidget);
+
+    await tester.tap(toggleButton);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    expect(find.byKey(const ValueKey('review-audio-clip-1')), findsOneWidget);
+    expect(find.text('Đoạn 2'), findsOneWidget);
+    expect(find.text('Thu gọn'), findsOneWidget);
+
+    await tester.tap(toggleButton);
+    await tester.pump();
+
+    expect(find.byKey(const ValueKey('review-audio-clip-1')), findsNothing);
+    expect(find.text('Xem thêm (1 đoạn khác)'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 }

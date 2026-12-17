@@ -12,10 +12,13 @@ class ChatNotificationMonitor {
   static final ChatNotificationMonitor instance = ChatNotificationMonitor._();
 
   Timer? _timer;
+  int _activeListeners = 0;
   bool _initializedBaseline = false;
   bool _isPolling = false;
   final Set<String> _seenResponseIds = <String>{};
   HttpReportResponseRepository? _repo;
+
+  bool get isRunning => _timer != null;
 
   void start({HttpReportResponseRepository? repository}) {
     if (repository == null &&
@@ -23,13 +26,21 @@ class ChatNotificationMonitor {
       return;
     }
     _repo = repository ?? _repo ?? HttpReportResponseRepository();
+    _activeListeners += 1;
     if (_timer != null) return;
     _initializedBaseline = false;
     _poll();
     _timer = Timer.periodic(const Duration(seconds: 8), (_) => _poll());
   }
 
-  void stop() {
+  void stop({bool force = false}) {
+    if (!force) {
+      if (_activeListeners > 0) {
+        _activeListeners -= 1;
+      }
+      if (_activeListeners > 0) return;
+    }
+    _activeListeners = 0;
     _timer?.cancel();
     _timer = null;
     _initializedBaseline = false;
