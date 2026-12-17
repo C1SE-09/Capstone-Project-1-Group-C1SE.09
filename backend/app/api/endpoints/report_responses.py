@@ -95,7 +95,11 @@ def _safe_dispatch(dispatch_fn, *args, **kwargs) -> None:
     Chạy trong thread daemon (fire-and-forget): request trả về ngay, lỗi
     Redis/broker chỉ được log — không ảnh hưởng thao tác của người dùng.
     """
-    task_name = getattr(dispatch_fn, "name", dispatch_fn.__name__)
+    task_name = (
+        getattr(getattr(dispatch_fn, "__self__", None), "name", None)
+        or getattr(dispatch_fn, "name", None)
+        or getattr(dispatch_fn, "__name__", "unknown")
+    )
 
     def _run():
         try:
@@ -375,7 +379,7 @@ def create_report_response(
     )
 
     # Thông báo SAU commit — lỗi provider không được làm hỏng thao tác.
-    _safe_dispatch(notify_teacher_report_response, str(response.response_id))
+    _safe_dispatch(notify_teacher_report_response.delay, str(response.response_id))
 
     return ReportResponseCreateResponse(
         response=ReportResponseOut(**to_dict(response)),
@@ -443,9 +447,11 @@ def create_report_response_with_image(
     )
 
     if author_role == ResponseAuthorRole.PARENT.value:
-        _safe_dispatch(notify_teacher_report_response, str(response.response_id))
+        _safe_dispatch(notify_teacher_report_response.delay, str(response.response_id))
     else:
-        _safe_dispatch(notify_parent_report_response_reply, str(response.response_id))
+        _safe_dispatch(
+            notify_parent_report_response_reply.delay, str(response.response_id)
+        )
 
     return ReportResponseCreateResponse(
         response=ReportResponseOut(**to_dict(response)),
@@ -503,7 +509,9 @@ def reply_report_response(
         ),
     )
 
-    _safe_dispatch(notify_parent_report_response_reply, str(response.response_id))
+    _safe_dispatch(
+        notify_parent_report_response_reply.delay, str(response.response_id)
+    )
 
     return ReportResponseCreateResponse(
         response=ReportResponseOut(**to_dict(response)),
@@ -598,9 +606,11 @@ def create_report_response_with_audio(
     )
 
     if author_role == ResponseAuthorRole.PARENT.value:
-        _safe_dispatch(notify_teacher_report_response, str(response.response_id))
+        _safe_dispatch(notify_teacher_report_response.delay, str(response.response_id))
     else:
-        _safe_dispatch(notify_parent_report_response_reply, str(response.response_id))
+        _safe_dispatch(
+            notify_parent_report_response_reply.delay, str(response.response_id)
+        )
 
     return ReportResponseCreateResponse(
         response=ReportResponseOut(**to_dict(response)),

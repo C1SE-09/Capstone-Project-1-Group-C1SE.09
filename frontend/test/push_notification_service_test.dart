@@ -1,7 +1,9 @@
 import 'package:adark_frontend/core/notifications/chat_heads_up_banner.dart';
+import 'package:adark_frontend/core/notifications/chat_notification_monitor.dart';
 import 'package:adark_frontend/core/notifications/push_notification_service.dart';
 import 'package:adark_frontend/core/routing/app_router.dart';
 import 'package:adark_frontend/core/services/session_management_service.dart';
+import 'package:adark_frontend/data/repositories/http_report_response_repository.dart';
 import 'package:adark_frontend/features/kindergarten_dashboard/screens/parent/overview/parent_screens.dart';
 import 'package:adark_frontend/features/kindergarten_dashboard/screens/teacher/attendance/attendance_screen.dart';
 import 'package:adark_frontend/features/kindergarten_dashboard/screens/teacher/overview/teacher_shell.dart';
@@ -389,4 +391,30 @@ void main() {
     expect(tapped, isTrue);
     expect(find.byKey(const ValueKey('chat-heads-up-banner')), findsNothing);
   });
+
+  test('ChatNotificationMonitor giữ polling khi start nhiều lần và chỉ dừng khi stop đủ số lần',
+      () async {
+    final monitor = ChatNotificationMonitor.instance;
+    addTearDown(() => monitor.stop(force: true));
+    final fakeRepo = _FakeUnreadChatRepository();
+
+    monitor.start(repository: fakeRepo);
+    expect(monitor.isRunning, isTrue);
+
+    monitor.start(repository: fakeRepo);
+    expect(monitor.isRunning, isTrue);
+
+    monitor.stop();
+    expect(monitor.isRunning, isTrue);
+
+    monitor.stop();
+    expect(monitor.isRunning, isFalse);
+  });
+}
+
+class _FakeUnreadChatRepository extends HttpReportResponseRepository {
+  @override
+  Future<UnreadChatSummary> getUnreadSummary() async {
+    return const UnreadChatSummary(totalUnread: 0, latest: []);
+  }
 }
