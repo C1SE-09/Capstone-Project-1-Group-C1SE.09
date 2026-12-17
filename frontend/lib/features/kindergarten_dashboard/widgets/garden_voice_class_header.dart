@@ -16,6 +16,7 @@ class GardenVoiceClassHeader extends StatelessWidget {
     this.pendingLeaveCount,
     this.onSelectClass,
     this.onOpenNotifications,
+    this.showNotifications = true,
   });
 
   final String className;
@@ -26,6 +27,7 @@ class GardenVoiceClassHeader extends StatelessWidget {
   final int? pendingLeaveCount;
   final VoidCallback? onSelectClass;
   final VoidCallback? onOpenNotifications;
+  final bool showNotifications;
 
   @override
   Widget build(BuildContext context) {
@@ -93,14 +95,15 @@ class GardenVoiceClassHeader extends StatelessWidget {
                     ],
                   ),
                 ),
-                Positioned(
-                  right: 26,
-                  top: 29,
-                  child: _ClassNotifications(
-                    count: notificationCount,
-                    onTap: onOpenNotifications,
+                if (showNotifications)
+                  Positioned(
+                    right: 26,
+                    top: 29,
+                    child: _ClassNotifications(
+                      count: notificationCount,
+                      onTap: onOpenNotifications,
+                    ),
                   ),
-                ),
               ],
             ),
           ),

@@ -13,6 +13,7 @@ import 'package:adark_frontend/domain/entities/auth/teacher.dart';
 import 'package:adark_frontend/domain/entities/class/class_info.dart'
     as domain_class;
 import 'package:adark_frontend/core/localization/locale_controller.dart';
+import 'package:adark_frontend/core/services/app_update_service.dart';
 import 'package:adark_frontend/features/kindergarten_dashboard/screens/about_kinderlog_screen.dart';
 import 'package:adark_frontend/features/kindergarten_dashboard/screens/common/bug_report_sheet.dart';
 import 'package:adark_frontend/features/kindergarten_dashboard/theme.dart';
@@ -364,6 +365,13 @@ class _TeacherAccountScreenState extends State<TeacherAccountScreen> {
                       iconTileColor: k.okTint,
                       label: l10n?.teacherAccountQuickBug ?? 'Trợ giúp & Báo lỗi',
                       onTap: () => showBugReportBottomSheet(context),
+                    ),
+                    Divider(height: 0.6, thickness: 0.6, color: k.line),
+                    _AccountMenuRow(
+                      iconAsset: 'assets/garden_voice/account_settings.svg',
+                      iconTileColor: k.brandTint,
+                      label: 'Kiểm tra cập nhật',
+                      onTap: () => AppUpdateService.instance.checkAndPrompt(context),
                     ),
                     Divider(height: 0.6, thickness: 0.6, color: k.line),
                     _AccountMenuRow(

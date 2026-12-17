@@ -8,6 +8,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
+from app.api.app_updates import router as app_updates_router
 from app.api.class_data import router as class_router
 from app.api.child_health import router as child_health_router
 from app.api.dashboard import router as dashboard_router
@@ -137,6 +138,7 @@ app.include_router(leave_requests_router, prefix="/api")
 app.include_router(health_exam_router, prefix="/api")
 app.include_router(health_incident_router, prefix="/api")
 app.include_router(report_responses_router)
+app.include_router(app_updates_router)
 
 
 @app.get("/")

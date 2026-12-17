@@ -337,6 +337,7 @@ void main() {
       ),
     ));
     await tester.pumpAndSettle();
+    expect(find.bySemanticsLabel(RegExp('Thông báo')), findsNothing);
     expect(
       tester.widget<Text>(find.text('Nguyễn Minh An')).style?.fontWeight,
       FontWeight.w800,
@@ -344,7 +345,7 @@ void main() {
     await tester.tap(find.text('Nguyễn Minh An'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Ghi nhận trong ngày'), findsOneWidget);
+    expect(find.text('Ghi nhận'), findsOneWidget);
     expect(find.text('Dị ứng đậu phộng'), findsOneWidget);
     expect(find.text('Ghi âm cho bé'), findsOneWidget);
     expect(find.text('Soạn báo cáo'), findsOneWidget);

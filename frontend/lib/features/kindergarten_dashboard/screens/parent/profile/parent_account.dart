@@ -12,6 +12,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:adark_frontend/core/localization/locale_controller.dart';
 import 'package:adark_frontend/core/notifications/push_notification_service.dart';
+import 'package:adark_frontend/core/services/app_update_service.dart';
 import 'package:adark_frontend/data/repositories/http_dashboard_repository.dart';
 import 'package:adark_frontend/domain/entities/auth/parent.dart';
 import 'package:adark_frontend/domain/entities/child/child.dart';
@@ -705,6 +706,11 @@ class _ParentAccountState extends State<ParentAccount> {
                 icon: 'assets/garden_voice/account_bug.svg',
                 label: context.l10n?.accountBugReport ?? 'Báo lỗi & góp ý',
                 onTap: () => showBugReportBottomSheet(context),
+              ),
+              _accountMenuRow(
+                icon: 'assets/garden_voice/account_settings.svg',
+                label: 'Kiểm tra cập nhật',
+                onTap: () => AppUpdateService.instance.checkAndPrompt(context),
               ),
               _accountMenuRow(
                 icon: 'assets/garden_voice/account_info.svg',

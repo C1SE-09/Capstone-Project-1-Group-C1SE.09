@@ -222,6 +222,7 @@ class _ClassListScreenState extends State<ClassListScreen> {
                 selectedTab: GardenVoiceClassTab.roster,
                 notificationCount: widget.notificationCount,
                 pendingLeaveCount: widget.pendingLeaveCount,
+                showNotifications: false,
                 onSelectClass: widget.onSelectClass,
                 onOpenNotifications: widget.onOpenNotifications,
                 onTabSelected: (tab) {
