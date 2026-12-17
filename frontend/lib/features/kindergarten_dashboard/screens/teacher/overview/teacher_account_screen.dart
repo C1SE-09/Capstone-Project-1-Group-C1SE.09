@@ -224,7 +224,7 @@ class _TeacherAccountScreenState extends State<TeacherAccountScreen> {
                         ),
                       ),
                       Positioned(
-                        right: 26,
+                        right: 24,
                         top: 24,
                         child: _AccountNotificationButton(
                           count: widget.notificationCount,
