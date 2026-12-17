@@ -3,15 +3,21 @@ Service quản lý mô hình Speech-to-Text PhoWhisper (Fast-Whisper / CTranslat
 Tự động chọn GPU CUDA hoặc CPU fallback, hỗ trợ Singleton Lazy-Loading.
 """
 
+import array
 import logging
+import math
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import threading
+import wave
+from collections import Counter
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import ctranslate2
 from faster_whisper import WhisperModel
@@ -167,6 +173,113 @@ def _convert_to_wav(src_path: str) -> str | None:
         return None
 
 
+_NO_SPEECH_THRESHOLD = 0.6
+_LOG_PROB_THRESHOLD = -1.0
+_COMPRESSION_RATIO_THRESHOLD = 2.4
+_MIN_AUDIO_DURATION_SEC = 0.35
+_MIN_WAV_RMS_DB = -50.0
+
+_HALLUCINATION_PHRASES: tuple[str, ...] = (
+    "hãy subscribe cho kênh",
+    "subscribe cho kênh",
+    "đăng ký kênh",
+    "bấm chuông",
+    "cảm ơn các bạn đã theo dõi",
+    "cảm ơn các bạn đã xem",
+    "cảm ơn đã theo dõi",
+    "cảm ơn đã xem",
+    "ghiền mì gõ",
+    "la la school",
+    "hẹn gặp lại các bạn",
+    "chào mừng các bạn đến với kênh",
+    "phụ đề được thực hiện bởi",
+    "subtitles by",
+    "thank you for watching",
+    "thanks for watching",
+)
+
+
+def _is_hallucination_text(text: str) -> bool:
+    """Nhận diện câu ảo giác hoặc chuỗi lặp từ vô nghĩa khi bản ghi không có tiếng nói."""
+    cleaned = re.sub(r"\s+", " ", (text or "").strip())
+    if not cleaned or not re.search(r"[^\W_]", cleaned):
+        return True
+
+    lowered = cleaned.lower()
+    if any(phrase in lowered for phrase in _HALLUCINATION_PHRASES):
+        return True
+
+    tokens = re.findall(r"[^\W_]+", lowered)
+    if not tokens:
+        return True
+
+    consecutive = 1
+    for i in range(1, len(tokens)):
+        if tokens[i] == tokens[i - 1]:
+            consecutive += 1
+            if consecutive >= 4:
+                return True
+        else:
+            consecutive = 1
+
+    if len(tokens) >= 6:
+        top_count = Counter(tokens).most_common(1)[0][1]
+        if top_count / len(tokens) >= 0.6:
+            return True
+
+    return False
+
+
+def _filter_reliable_segments(segments: Iterable[Any]) -> str:
+    """Lọc bỏ các segment không đáng tin cậy hoặc mang dấu hiệu ảo giác."""
+    kept: list[str] = []
+    for seg in segments:
+        if getattr(seg, "no_speech_prob", 0.0) > _NO_SPEECH_THRESHOLD:
+            continue
+        if getattr(seg, "avg_logprob", 0.0) < _LOG_PROB_THRESHOLD:
+            continue
+        if getattr(seg, "compression_ratio", 0.0) > _COMPRESSION_RATIO_THRESHOLD:
+            continue
+        seg_text = re.sub(r"\s+", " ", (getattr(seg, "text", "") or "").strip())
+        if not seg_text or _is_hallucination_text(seg_text):
+            continue
+        kept.append(seg_text)
+
+    joined = re.sub(r"\s+", " ", " ".join(kept)).strip()
+    if not joined or _is_hallucination_text(joined):
+        return ""
+    return joined
+
+
+def _inspect_wav_energy(path: str) -> tuple[float, float] | None:
+    """Đọc nhanh thời lượng (giây) và mức năng lượng RMS (dB) của file WAV PCM 16-bit."""
+    if not path.lower().endswith(".wav") or not os.path.isfile(path):
+        return None
+    try:
+        with wave.open(path, "rb") as wf:
+            sampwidth = wf.getsampwidth()
+            framerate = wf.getframerate()
+            nframes = wf.getnframes()
+            if sampwidth != 2 or framerate <= 0:
+                return None
+            duration_sec = nframes / float(framerate)
+            raw = wf.readframes(nframes)
+    except (wave.Error, OSError):
+        return None
+
+    samples = array.array("h")
+    samples.frombytes(raw)
+    if sys.byteorder == "big":
+        samples.byteswap()
+    if not samples:
+        return duration_sec, -120.0
+
+    mean_sq = sum(s * s for s in samples) / len(samples)
+    rms = math.sqrt(mean_sq) / 32768.0
+    rms_db = 20.0 * math.log10(rms) if rms > 0.0 else -120.0
+    return duration_sec, rms_db
+
+
 class STTService:
     """Lớp dịch vụ nạp model PhoWhisper và nhận dạng giọng nói."""
 
@@ -224,6 +337,32 @@ class STTService:
 
     def _transcribe_path(self, audio_path: str) -> str:
         """Chạy model PhoWhisper trên một file audio đã đọc được."""
+        wav_stats = _inspect_wav_energy(audio_path)
+        if wav_stats is not None:
+            duration_sec, rms_db = wav_stats
+            if duration_sec < _MIN_AUDIO_DURATION_SEC:
+                logger.warning(
+                    "[STT] Bản ghi âm quá ngắn (%.2fs < %.2fs): %s",
+                    duration_sec,
+                    _MIN_AUDIO_DURATION_SEC,
+                    audio_path,
+                )
+                raise ValueError(
+                    "Bản ghi âm quá ngắn hoặc không có tiếng nói. "
+                    "Vui lòng nói to, rõ ràng hơn và thử lại."
+                )
+            if rms_db < _MIN_WAV_RMS_DB:
+                logger.warning(
+                    "[STT] Năng lượng WAV quá thấp (rms=%.1fdB < %.1fdB): %s",
+                    rms_db,
+                    _MIN_WAV_RMS_DB,
+                    audio_path,
+                )
+                raise ValueError(
+                    "Micro không thu được âm thanh (bị tắt tiếng hoặc quá nhỏ). "
+                    "Vui lòng kiểm tra lại micro trong Cài đặt và nói to rõ ràng hơn."
+                )
+
         vol = _detect_audio_volume(audio_path)
         if vol:
             max_v = vol.get("max_volume", 0.0)
@@ -244,32 +383,26 @@ class STTService:
                 audio_path,
                 language="vi",
                 vad_filter=True,
-                vad_parameters={"min_silence_duration_ms": 500},
-                beam_size=1,
+                vad_parameters={
+                    "min_silence_duration_ms": 500,
+                    "min_speech_duration_ms": 250,
+                    "speech_pad_ms": 200,
+                    "threshold": 0.5,
+                },
+                no_speech_threshold=_NO_SPEECH_THRESHOLD,
+                log_prob_threshold=_LOG_PROB_THRESHOLD,
+                compression_ratio_threshold=_COMPRESSION_RATIO_THRESHOLD,
+                temperature=0.0,
+                repetition_penalty=1.1,
+                no_repeat_ngram_size=3,
+                beam_size=2 if self.device == "cuda" else 1,
                 condition_on_previous_text=False,
             )
-            transcript = "".join(seg.text for seg in segments).strip()
-            if not transcript:
-                if vol and (vol.get("max_volume", 0.0) < -28.0 or vol.get("mean_volume", 0.0) < -50.0):
-                    raise ValueError(
-                        "Không nhận diện được nội dung giọng nói từ file âm thanh. Vui lòng nói to, rõ ràng hơn hoặc thử lại."
-                    )
-                logger.info(
-                    "[STT] VAD filter trả về rỗng, thử lại không dùng vad_filter cho %s...",
-                    audio_path,
-                )
-                segments, _ = self.model.transcribe(
-                    audio_path,
-                    language="vi",
-                    vad_filter=False,
-                    beam_size=1,
-                    condition_on_previous_text=False,
-                )
-                transcript = "".join(seg.text for seg in segments).strip()
-
+            transcript = _filter_reliable_segments(segments)
             if not transcript:
                 raise ValueError(
-                    "Không nhận diện được nội dung giọng nói từ file âm thanh. Vui lòng nói to, rõ ràng hơn hoặc thử lại."
+                    "Không phát hiện giọng nói trong bản ghi âm. "
+                    "Vui lòng nói to, rõ ràng hơn và thử lại."
                 )
             return transcript
         except RuntimeError as exc:
