@@ -1,3 +1,4 @@
+import 'package:adark_frontend/data/repositories/http_report_response_repository.dart';
 import 'package:adark_frontend/domain/entities/child/child_overview.dart';
 import 'package:adark_frontend/domain/entities/report/daily_report.dart';
 import 'package:adark_frontend/domain/entities/report/report_status.dart';
@@ -15,7 +16,8 @@ enum _NotificationFilter {
   all('Tất cả', 'Chưa có thông báo.'),
   reports('Báo cáo', 'Chưa có báo cáo mới.'),
   health('Sức khỏe', 'Chưa có thông báo sức khỏe.'),
-  leave('Đơn nghỉ', 'Chưa có đơn nghỉ mới.');
+  leave('Đơn nghỉ', 'Chưa có đơn nghỉ mới.'),
+  chat('Tin nhắn', 'Chưa có tin nhắn mới.');
 
   const _NotificationFilter(this.label, this.emptyMessage);
   final String label;
@@ -25,6 +27,8 @@ enum _NotificationFilter {
     final l10n = context.l10n;
     return switch (this) {
       _NotificationFilter.all => l10n?.commonAll ?? label,
+      _NotificationFilter.chat =>
+        LocaleController.instance.isEnglish ? 'Messages' : label,
       _NotificationFilter.reports => l10n?.parentTodayReport ?? label,
       _NotificationFilter.health => l10n?.categoryHealth ?? label,
       _NotificationFilter.leave => l10n?.parentNavRequests ?? label,
@@ -35,6 +39,8 @@ enum _NotificationFilter {
     final l10n = context.l10n;
     return switch (this) {
       _NotificationFilter.all => l10n?.notificationsEmptyAll ?? emptyMessage,
+      _NotificationFilter.chat =>
+        LocaleController.instance.isEnglish ? 'No new messages.' : emptyMessage,
       _NotificationFilter.reports => l10n?.notificationsEmptyReports ?? emptyMessage,
       _NotificationFilter.health => l10n?.notificationsEmptyHealth ?? emptyMessage,
       _NotificationFilter.leave => l10n?.notificationsEmptyLeave ?? emptyMessage,
@@ -52,6 +58,8 @@ class ParentNotifications extends StatefulWidget {
     required this.onOpenReport,
     required this.onMarkAllRead,
     this.children = const [],
+    this.unreadChats = const [],
+    this.onOpenChat,
   });
 
   final List<DailyReport> reports;
@@ -60,6 +68,8 @@ class ParentNotifications extends StatefulWidget {
   final ValueChanged<DailyReport> onOpenReport;
   final VoidCallback onMarkAllRead;
   final List<ChildOverview> children;
+  final List<UnreadChatItem> unreadChats;
+  final ValueChanged<UnreadChatItem>? onOpenChat;
 
   @override
   State<ParentNotifications> createState() => _ParentNotificationsState();
@@ -111,13 +121,26 @@ class _ParentNotificationsState extends State<ParentNotifications> {
         ? widget.reports
         : widget.reports.where((r) => r.childId == _selectedChildId).toList();
 
-    // shortcut: API chỉ có lịch sử báo cáo, nối hai nhóm còn lại khi có inbox backend.
+    // shortcut: API chỉ có lịch sử báo cáo, nối tin nhắn chat realtime vào inbox.
     final reports = switch (_filter) {
       _NotificationFilter.all || _NotificationFilter.reports => filteredByChild,
       _ => const <DailyReport>[],
     };
-    final unread = reports.where((r) => r.status != ReportStatus.read).toList();
-    final read = reports.where((r) => r.status == ReportStatus.read).toList();
+    final chats = switch (_filter) {
+      _NotificationFilter.all || _NotificationFilter.chat =>
+        _selectedChildId == null
+            ? widget.unreadChats
+            : widget.unreadChats
+                .where((c) => c.childId == _selectedChildId)
+                .toList(),
+      _ => const <UnreadChatItem>[],
+    };
+    final unread = reports
+        .where((r) => r.status != ReportStatus.read || r.hasUnreadResponses)
+        .toList();
+    final read = reports
+        .where((r) => r.status == ReportStatus.read && !r.hasUnreadResponses)
+        .toList();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -276,7 +299,7 @@ class _ParentNotificationsState extends State<ParentNotifications> {
                 KSpace.x6 +
                     GardenVoiceNavigationFrame.bottomPaddingOf(context)),
             children: [
-              if (reports.isEmpty)
+              if (reports.isEmpty && chats.isEmpty)
                 Padding(
                   padding: const EdgeInsets.symmetric(vertical: KSpace.x8),
                   child: Text(
@@ -285,9 +308,17 @@ class _ParentNotificationsState extends State<ParentNotifications> {
                     style: TextStyle(color: k.inkSoft),
                   ),
                 ),
-              if (unread.isNotEmpty) ...[
+              if (unread.isNotEmpty || chats.isNotEmpty) ...[
                 _SectionTitle(context.l10n?.notificationsSectionNew ?? 'Mới'),
                 const SizedBox(height: KSpace.x2),
+                for (final chat in chats) ...[
+                  _ChatNotification(
+                    chat: chat,
+                    showChildBadge: widget.children.length > 1,
+                    onTap: () => widget.onOpenChat?.call(chat),
+                  ),
+                  const SizedBox(height: KSpace.x3),
+                ],
                 for (final report in unread) ...[
                   _ReportNotification(
                     report: report,
@@ -335,6 +366,144 @@ class _SectionTitle extends StatelessWidget {
           color: context.k.ink,
         ),
       );
+}
+
+class _ChatNotification extends StatelessWidget {
+  const _ChatNotification({
+    required this.chat,
+    required this.onTap,
+    this.showChildBadge = false,
+  });
+
+  final UnreadChatItem chat;
+  final VoidCallback onTap;
+  final bool showChildBadge;
+
+  @override
+  Widget build(BuildContext context) {
+    final k = context.k;
+    final isEn = LocaleController.instance.isEnglish;
+    final sender = chat.senderName.trim().isNotEmpty
+        ? chat.senderName.trim()
+        : (isEn ? 'Teacher' : 'Giáo viên');
+    final shape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(16),
+      side: BorderSide(color: k.lineStrong),
+    );
+    return Semantics(
+      label: isEn ? 'Unread message' : 'Tin nhắn chưa đọc',
+      child: Material(
+        color: k.reviewSurface,
+        shape: shape,
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          customBorder: shape,
+          onTap: onTap,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 88),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 40,
+                    height: 40,
+                    child: Center(
+                      child: Icon(Icons.chat_bubble_rounded,
+                          color: k.brand, size: 24),
+                    ),
+                  ),
+                  const SizedBox(width: KSpace.x3),
+                  Expanded(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Wrap(
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: KSpace.x2,
+                          runSpacing: KSpace.x1,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: KSpace.x2, vertical: KSpace.x1),
+                              decoration: BoxDecoration(
+                                color: k.infoTint,
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Text(
+                                isEn ? 'MESSAGE' : 'TIN NHẮN',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  height: 1.4,
+                                  fontWeight: FontWeight.w700,
+                                  color: k.info,
+                                ),
+                              ),
+                            ),
+                            if (showChildBadge && chat.childName.isNotEmpty)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 8, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: k.brandTint,
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                                child: Text(
+                                  chat.childName,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                    color: k.brand,
+                                  ),
+                                ),
+                              ),
+                            if (chat.createdAt != null)
+                              Text(
+                                DateFormat('HH:mm').format(chat.createdAt!
+                                    .toUtc()
+                                    .add(const Duration(hours: 7))),
+                                style:
+                                    TextStyle(fontSize: 12, color: k.inkSoft),
+                              ),
+                            SvgPicture.asset(
+                                'assets/notifications/unread_dot.svg'),
+                          ],
+                        ),
+                        const SizedBox(height: KSpace.x1),
+                        Text(
+                          isEn
+                              ? '$sender messaged about ${chat.childName}'
+                              : '$sender nhắn tin về bé ${chat.childName}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                              fontSize: 14,
+                              height: 1.4,
+                              fontWeight: FontWeight.w700,
+                              color: k.ink),
+                        ),
+                        const SizedBox(height: KSpace.x1),
+                        Text(
+                          chat.preview.isNotEmpty
+                              ? chat.preview
+                              : (isEn ? 'New message' : 'Có tin nhắn mới'),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                              fontSize: 12, height: 1.4, color: k.inkSoft),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _ReportNotification extends StatelessWidget {

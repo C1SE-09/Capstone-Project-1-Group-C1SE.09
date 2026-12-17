@@ -1,5 +1,7 @@
 import 'package:adark_frontend/core/localization/locale_controller.dart';
+import 'package:adark_frontend/core/notifications/chat_notification_monitor.dart';
 import 'package:adark_frontend/data/repositories/http_leave_request_repository.dart';
+import 'package:adark_frontend/data/repositories/http_report_response_repository.dart';
 import 'package:adark_frontend/domain/entities/leave_request.dart';
 import 'package:adark_frontend/data/repositories/http_health_incident_repository.dart';
 import 'package:adark_frontend/data/repositories/http_attendance_repository.dart';
@@ -17,9 +19,9 @@ import 'package:intl/intl.dart';
 import 'package:adark_frontend/features/kindergarten_dashboard/screens/teacher/attendance/leave_request_review_screen.dart';
 import 'package:adark_frontend/features/kindergarten_dashboard/screens/parent/requests/parent_requests_widgets.dart';
 
-enum NotificationFilter { all, leave, incident }
+enum NotificationFilter { all, chat, leave, incident }
 enum NotificationGroup { newItems, today, earlier }
-enum NoticeCategory { medication, incident, attendance, report, lateArrival, leaveRequest }
+enum NoticeCategory { chat, medication, incident, attendance, report, lateArrival, leaveRequest }
 
 DateTime _dateInVietnam(DateTime value) {
   final vn = value.toUtc().add(const Duration(hours: 7));
@@ -35,9 +37,11 @@ class TeacherNotificationsScreen extends StatefulWidget {
     this.healthIncidentRepository,
     this.attendanceRepository,
     this.dashboardRepository,
+    this.reportResponseRepository,
     this.onNavigationSelected,
     this.onOpenAttendance,
     this.onOpenTimetable,
+    this.onOpenChat,
   });
   final String classId;
   final String? className;
@@ -45,9 +49,11 @@ class TeacherNotificationsScreen extends StatefulWidget {
   final HttpHealthIncidentRepository? healthIncidentRepository;
   final HttpAttendanceRepository? attendanceRepository;
   final HttpDashboardRepository? dashboardRepository;
+  final HttpReportResponseRepository? reportResponseRepository;
   final ValueChanged<GardenVoiceTeacherDestination>? onNavigationSelected;
   final VoidCallback? onOpenAttendance;
   final VoidCallback? onOpenTimetable;
+  final Future<void> Function(UnreadChatItem item)? onOpenChat;
 
   @override
   State<TeacherNotificationsScreen> createState() =>
@@ -60,9 +66,11 @@ class _TeacherNotificationsScreenState
   late HttpHealthIncidentRepository _incidentRepository;
   late HttpAttendanceRepository _attendanceRepository;
   late HttpDashboardRepository _dashboardRepository;
+  late HttpReportResponseRepository _reportResponseRepository;
   final _read = <String>{};
   List<LeaveRequestEntity> _items = [];
   List<Map<String, dynamic>> _incidents = [];
+  List<UnreadChatItem> _chatItems = [];
   Map<String, AttendanceChildRecord> _attendance = {};
   ClassDashboardSummary? _reports;
   NotificationFilter _filter = NotificationFilter.all;
@@ -80,6 +88,8 @@ class _TeacherNotificationsScreenState
         widget.attendanceRepository ?? HttpAttendanceRepository();
     _dashboardRepository =
         widget.dashboardRepository ?? HttpDashboardRepository();
+    _reportResponseRepository =
+        widget.reportResponseRepository ?? HttpReportResponseRepository();
     _load();
   }
 
@@ -98,9 +108,12 @@ class _TeacherNotificationsScreenState
           widget.attendanceRepository ?? HttpAttendanceRepository();
       _dashboardRepository =
           widget.dashboardRepository ?? HttpDashboardRepository();
+      _reportResponseRepository =
+          widget.reportResponseRepository ?? HttpReportResponseRepository();
       _read.clear();
       _items = [];
       _incidents = [];
+      _chatItems = [];
       _attendance = {};
       _reports = null;
       _load();
@@ -124,6 +137,18 @@ class _TeacherNotificationsScreenState
           widget.classId, _dateInVietnam(DateTime.now()));
     } catch (_) {
       return null;
+    }
+  }
+
+  Future<List<UnreadChatItem>> _loadChatUnreadSafe() async {
+    try {
+      final summary = await _reportResponseRepository.getUnreadSummary();
+      return summary.latest
+          .where((item) =>
+              item.classId.isEmpty || item.classId == widget.classId)
+          .toList();
+    } catch (_) {
+      return const [];
     }
   }
 
@@ -154,11 +179,14 @@ class _TeacherNotificationsScreenState
               widget.classId, _dateInVietnam(DateTime.now()));
       final dashboardFuture =
           more ? Future.value(_reports) : _loadDashboardSafe();
+      final chatFuture =
+          more ? Future.value(_chatItems) : _loadChatUnreadSafe();
 
       final pages = await leaveFuture;
       final incidents = await incidentsFuture;
       final attendance = await attendanceFuture;
       final reports = await dashboardFuture;
+      final chats = await chatFuture;
 
       if (!mounted || version != _version) return;
       final fetched = pages.expand((page) => page.items).toList();
@@ -184,6 +212,7 @@ class _TeacherNotificationsScreenState
         }.values.toList()
           ..sort((a, b) => _eventTime(b).compareTo(_eventTime(a)));
         _incidents = incidents;
+        _chatItems = chats;
         _attendance = attendance;
         _reports = reports;
       });
@@ -199,6 +228,15 @@ class _TeacherNotificationsScreenState
   }
 
   Future<void> _open(_InboxNotice notice) async {
+    if (notice.chatItem != null) {
+      setState(() => _read.add(notice.key));
+      await widget.onOpenChat?.call(notice.chatItem!);
+      if (widget.reportResponseRepository == null) {
+        await ChatNotificationMonitor.instance.refreshNow();
+      }
+      if (mounted) await _load();
+      return;
+    }
     final item = notice.request!;
     setState(() => _read.add(notice.key));
     await Navigator.of(context).push(MaterialPageRoute<void>(
@@ -237,6 +275,31 @@ class _TeacherNotificationsScreenState
     final k = context.k;
     final l10n = context.l10n;
     final items = <_InboxNotice>[
+      if (_filter == NotificationFilter.all || _filter == NotificationFilter.chat)
+        ..._chatItems.map((chat) {
+          final isEn = LocaleController.instance.isEnglish;
+          final sender = chat.senderName.trim().isNotEmpty
+              ? chat.senderName.trim()
+              : (isEn ? 'Parent' : 'Phụ huynh');
+          final child = chat.childName.trim().isNotEmpty
+              ? chat.childName.trim()
+              : (isEn ? 'Student' : 'Bé');
+          return _InboxNotice(
+            key: 'chat:${chat.responseId}',
+            category: NoticeCategory.chat,
+            time: chat.createdAt,
+            title: isEn
+                ? '$sender messaged about $child'
+                : '$sender nhắn tin về bé $child',
+            detail: chat.preview.isNotEmpty
+                ? chat.preview
+                : (isEn ? 'New message' : 'Có tin nhắn mới'),
+            isToday: chat.createdAt == null ||
+                DateUtils.isSameDay(chat.createdAt!.toLocal(), DateTime.now()),
+            unread: true,
+            chatItem: chat,
+          );
+        }),
       if (_filter == NotificationFilter.all || _filter == NotificationFilter.leave)
         ..._items.map((item) {
           final late = item.requestType == LeaveRequestType.lateArrival;
@@ -400,13 +463,13 @@ class _TeacherNotificationsScreenState
                   },
                 ),
                 const SizedBox(height: 12),
-                 SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    spacing: 7,
-                    children: [
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
                       for (final filter in [
                         NotificationFilter.all,
+                        NotificationFilter.chat,
                         NotificationFilter.leave,
                         NotificationFilter.incident
                       ])
@@ -415,13 +478,14 @@ class _TeacherNotificationsScreenState
                           style: TextButton.styleFrom(
                             padding: EdgeInsets.zero,
                             minimumSize: const Size(44, 36),
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                           ),
                           child: Semantics(
                             selected: _filter == filter,
                             child: Container(
                               height: 36,
                               padding:
-                                  const EdgeInsets.symmetric(horizontal: 14),
+                                  const EdgeInsets.symmetric(horizontal: 11),
                               alignment: Alignment.center,
                               decoration: BoxDecoration(
                                 color: _filter == filter
@@ -436,6 +500,8 @@ class _TeacherNotificationsScreenState
                               child: Text(
                                 switch (filter) {
                                   NotificationFilter.all => l10n?.notificationsAll ?? 'Tất cả',
+                                  NotificationFilter.chat =>
+                                    LocaleController.instance.isEnglish ? 'Messages' : 'Tin nhắn',
                                   NotificationFilter.leave => l10n?.filterLeaveRequests ?? 'Đơn nghỉ',
                                   NotificationFilter.incident => l10n?.filterIncidents ?? 'Sự cố',
                                 },
@@ -452,8 +518,7 @@ class _TeacherNotificationsScreenState
                             ),
                           ),
                         ),
-                    ],
-                  ),
+                  ],
                 ),
                 for (final group in groups.entries
                     .where((group) => group.value.isNotEmpty)) ...[
@@ -478,7 +543,8 @@ class _TeacherNotificationsScreenState
                     _RequestNotice(
                         item: group.value[i],
                         unread: _unread(group.value[i]),
-                        onTap: group.value[i].request == null
+                        onTap: (group.value[i].request == null &&
+                                group.value[i].chatItem == null)
                             ? null
                             : () => _open(group.value[i])),
                     if (i < group.value.length - 1) const SizedBox(height: 12),
@@ -531,6 +597,7 @@ class _InboxNotice {
     this.isToday = false,
     this.unread = true,
     this.request,
+    this.chatItem,
   });
 
   final String key;
@@ -540,6 +607,7 @@ class _InboxNotice {
   final bool isToday;
   final bool unread;
   final LeaveRequestEntity? request;
+  final UnreadChatItem? chatItem;
 }
 
 class _RequestNotice extends StatelessWidget {
@@ -557,6 +625,7 @@ class _RequestNotice extends StatelessWidget {
     final k = context.k;
     final l10n = context.l10n;
     final (badgeBackground, badgeForeground) = switch (item.category) {
+      NoticeCategory.chat => (k.infoTint, k.info),
       NoticeCategory.medication => (k.warnTint, k.warnDeep),
       NoticeCategory.incident => (k.surface, k.badText),
       NoticeCategory.attendance => (k.okTint, k.ok),
@@ -564,6 +633,8 @@ class _RequestNotice extends StatelessWidget {
       NoticeCategory.lateArrival || NoticeCategory.leaveRequest => (k.brandTint, k.brand),
     };
     final categoryText = switch (item.category) {
+      NoticeCategory.chat =>
+        LocaleController.instance.isEnglish ? 'MESSAGE' : 'TIN NHẮN',
       NoticeCategory.medication => l10n?.badgeMedication ?? 'THUỐC',
       NoticeCategory.incident => l10n?.badgeIncident ?? 'SỰ CỐ',
       NoticeCategory.attendance => l10n?.badgeAttendance ?? 'ĐIỂM DANH',

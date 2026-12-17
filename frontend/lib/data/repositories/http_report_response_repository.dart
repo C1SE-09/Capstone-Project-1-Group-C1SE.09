@@ -16,6 +16,7 @@ class UnreadChatItem {
     required this.senderName,
     required this.preview,
     required this.messageType,
+    this.createdAt,
   });
 
   factory UnreadChatItem.fromJson(Map<String, dynamic> json) {
@@ -28,6 +29,7 @@ class UnreadChatItem {
       senderName: (json['sender_name'] ?? '').toString(),
       preview: (json['preview'] ?? '').toString(),
       messageType: (json['message_type'] ?? 'text').toString(),
+      createdAt: DateTime.tryParse((json['created_at'] ?? '').toString()),
     );
   }
 
@@ -39,6 +41,7 @@ class UnreadChatItem {
   final String senderName;
   final String preview;
   final String messageType;
+  final DateTime? createdAt;
 }
 
 class UnreadChatSummary {

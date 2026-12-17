@@ -246,7 +246,8 @@ def _deliver_response_to_teacher(db: Session, response_id: str) -> dict[str, Any
         "sender_name": author_name,
         "child_name": child_name,
         "preview": preview,
-        "message_type": message_type,
+        # "message_type" is a reserved FCM data key; use "chat_message_type".
+        "chat_message_type": message_type,
         "open_chat": "true",
     }
 
@@ -313,7 +314,8 @@ def _deliver_reply_to_parent(db: Session, response_id: str) -> dict[str, Any]:
         "sender_name": author_name,
         "child_name": child_name,
         "preview": preview,
-        "message_type": message_type,
+        # "message_type" is a reserved FCM data key; use "chat_message_type".
+        "chat_message_type": message_type,
         "open_chat": "true",
     }
 

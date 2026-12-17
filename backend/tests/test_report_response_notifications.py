@@ -149,6 +149,8 @@ def test_parent_response_notifies_teacher(env):
     assert payload["data"]["child_id"] == str(env.child.child_id)
     assert payload["data"]["open_chat"] == "true"
     assert payload["data"]["sender_name"] == "Mẹ An"
+    assert "message_type" not in payload["data"]
+    assert payload["data"]["chat_message_type"] == "text"
 
 
 def test_teacher_reply_notifies_parent(env):
@@ -163,6 +165,8 @@ def test_teacher_reply_notifies_parent(env):
     assert payload["data"]["type"] == "report_response_reply"
     assert payload["data"]["open_chat"] == "true"
     assert payload["data"]["sender_name"] == "Cô Mai"
+    assert "message_type" not in payload["data"]
+    assert payload["data"]["chat_message_type"] == "text"
 
 
 def test_messenger_preview_formats_image_and_audio_and_notifies_two_teachers(env):
@@ -219,13 +223,15 @@ def test_messenger_preview_formats_image_and_audio_and_notifies_two_teachers(env
     assert res_img["sent"] == 2
     assert {item["token"] for item in env.sent} == {"teacher-token", "teacher-2-token"}
     assert env.sent[0]["body"] == "📷 Hình bữa sáng của bé"
-    assert env.sent[0]["data"]["message_type"] == "image"
+    assert "message_type" not in env.sent[0]["data"]
+    assert env.sent[0]["data"]["chat_message_type"] == "image"
 
     env.sent.clear()
     res_audio = tasks._deliver_response_to_teacher(env.db, audio_id)
     assert res_audio["sent"] == 2
     assert env.sent[0]["body"] == "🎤 Tin nhắn thoại (12s)"
-    assert env.sent[0]["data"]["message_type"] == "audio"
+    assert "message_type" not in env.sent[0]["data"]
+    assert env.sent[0]["data"]["chat_message_type"] == "audio"
 
 
 def test_invalid_response_id_is_handled(env):

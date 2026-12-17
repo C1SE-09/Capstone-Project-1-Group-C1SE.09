@@ -18,7 +18,14 @@ class ChatNotificationMonitor {
   final Set<String> _seenResponseIds = <String>{};
   HttpReportResponseRepository? _repo;
 
+  /// Tổng số tin nhắn chưa đọc để đồng bộ badge chuông realtime.
+  final ValueNotifier<int> unreadCountNotifier = ValueNotifier<int>(0);
+  final ValueNotifier<List<UnreadChatItem>> latestUnreadNotifier =
+      ValueNotifier<List<UnreadChatItem>>(<UnreadChatItem>[]);
+
   bool get isRunning => _timer != null;
+
+  Future<void> refreshNow() => _poll();
 
   void start({HttpReportResponseRepository? repository}) {
     if (repository == null &&
@@ -46,6 +53,8 @@ class ChatNotificationMonitor {
     _initializedBaseline = false;
     _isPolling = false;
     _seenResponseIds.clear();
+    unreadCountNotifier.value = 0;
+    latestUnreadNotifier.value = const <UnreadChatItem>[];
   }
 
   Future<void> _poll() async {
@@ -59,6 +68,8 @@ class ChatNotificationMonitor {
     try {
       final summary =
           await (_repo ?? HttpReportResponseRepository()).getUnreadSummary();
+      unreadCountNotifier.value = summary.totalUnread;
+      latestUnreadNotifier.value = summary.latest;
       if (!_initializedBaseline) {
         _initializedBaseline = true;
         for (final item in summary.latest) {
