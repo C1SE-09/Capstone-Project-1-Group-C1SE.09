@@ -47,6 +47,7 @@ class _RecordFlowScreenState extends State<RecordFlowScreen> {
   VoiceRecordingSession? activeSession;
   String? editedMergedTranscript;
   Uint8List? previewAudioBytes;
+  List<Uint8List> previewAudioClips = const [];
   VoiceRecord? voiceRecord;
   ExtractionData? extractionData;
   String? transcript;
@@ -85,6 +86,7 @@ class _RecordFlowScreenState extends State<RecordFlowScreen> {
               transcript: transcript,
               voiceRecord: voiceRecord,
               recordedBytes: previewAudioBytes ?? uploadedFile?.bytes,
+              recordedClips: previewAudioClips,
               repository: widget.repository,
               teacherRepository: teacherRepository,
               onBack: () => setState(() => step = 'record'),
@@ -118,6 +120,10 @@ class _RecordFlowScreenState extends State<RecordFlowScreen> {
                   activeSession = null;
                   editedMergedTranscript = null;
                   previewAudioBytes = file?.bytes;
+                  previewAudioClips = (file?.bytes != null &&
+                          file!.bytes!.isNotEmpty)
+                      ? [file.bytes!]
+                      : const [];
                   step = 'processing';
                 });
               },
@@ -125,11 +131,19 @@ class _RecordFlowScreenState extends State<RecordFlowScreen> {
                 required session,
                 editedMergedTranscript,
                 previewAudioBytes,
+                previewAudioClips,
               }) {
                 setState(() {
                   activeSession = session;
                   this.editedMergedTranscript = editedMergedTranscript;
                   this.previewAudioBytes = previewAudioBytes;
+                  this.previewAudioClips = (previewAudioClips != null &&
+                          previewAudioClips.isNotEmpty)
+                      ? previewAudioClips
+                      : (previewAudioBytes != null &&
+                              previewAudioBytes.isNotEmpty
+                          ? [previewAudioBytes]
+                          : const []);
                   uploadedFile = null;
                   step = 'processing';
                 });

@@ -33,10 +33,12 @@ class AudioPlayerCard extends StatefulWidget {
   const AudioPlayerCard({
     super.key,
     required this.recordedBytes,
+    this.label,
     this.audioPlayerFactory,
   });
 
   final Uint8List recordedBytes;
+  final String? label;
   final AudioPlayerFactory? audioPlayerFactory;
 
   @override
@@ -251,7 +253,10 @@ class _AudioPlayerCardState extends State<AudioPlayerCard> {
             children: [
               Text(_formatDuration(_duration),
                   style: TextStyle(fontSize: 12, color: context.k.ink)),
-              Text(context.l10n?.sttOriginalAudio ?? 'Bản ghi gốc',
+              Text(
+                  widget.label ??
+                      context.l10n?.sttOriginalAudio ??
+                      'Bản ghi gốc',
                   style: TextStyle(fontSize: 12, color: context.k.inkSoft)),
             ],
           ),

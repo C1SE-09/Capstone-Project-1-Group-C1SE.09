@@ -258,6 +258,7 @@ void main() {
             required session,
             editedMergedTranscript,
             previewAudioBytes,
+            previewAudioClips,
           }) {
             submittedSession = session;
             submittedMergedText = editedMergedTranscript;
@@ -358,6 +359,7 @@ void main() {
             required session,
             editedMergedTranscript,
             previewAudioBytes,
+            previewAudioClips,
           }) {},
         ),
       ),
