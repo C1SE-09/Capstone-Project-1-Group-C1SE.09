@@ -57,6 +57,15 @@ if [[ ! -f "$TUNNEL_KEY" && -f /root/.ssh/vps_tunnel ]]; then
 fi
 VPS_TAILNET_IP="${VPS_TAILNET_IP:-100.81.43.3}"
 
+# /workspace là Network Volume (NFS) → chmod không có tác dụng, ssh từ chối key
+# có quyền 0666 ("bad permissions"). Copy key sang ổ local của container rồi
+# chmod 600 trước khi dùng.
+if [[ -f "$TUNNEL_KEY" ]]; then
+  LOCAL_KEY="/root/.ssh/kinderlog_tunnel_key"
+  mkdir -p /root/.ssh && chmod 700 /root/.ssh
+  cp "$TUNNEL_KEY" "$LOCAL_KEY" && chmod 600 "$LOCAL_KEY" && TUNNEL_KEY="$LOCAL_KEY"
+fi
+
 ports_listening() {
   ss -lnt 2>/dev/null | grep ":6379 " >/dev/null \
     && ss -lnt 2>/dev/null | grep ":5432 " >/dev/null \
