@@ -13,6 +13,7 @@ import 'package:adark_frontend/domain/entities/auth/teacher.dart';
 import 'package:adark_frontend/domain/entities/class/class_info.dart'
     as domain_class;
 import 'package:adark_frontend/core/localization/locale_controller.dart';
+import 'package:adark_frontend/core/services/app_update_service.dart';
 import 'package:adark_frontend/features/kindergarten_dashboard/screens/about_kinderlog_screen.dart';
 import 'package:adark_frontend/features/kindergarten_dashboard/screens/common/bug_report_sheet.dart';
 import 'package:adark_frontend/features/kindergarten_dashboard/theme.dart';
@@ -367,6 +368,13 @@ class _TeacherAccountScreenState extends State<TeacherAccountScreen> {
                     ),
                     Divider(height: 0.6, thickness: 0.6, color: k.line),
                     _AccountMenuRow(
+                      iconAsset: 'assets/garden_voice/account_settings.svg',
+                      iconTileColor: k.brandTint,
+                      label: 'Kiểm tra cập nhật',
+                      onTap: () => AppUpdateService.instance.checkAndPrompt(context),
+                    ),
+                    Divider(height: 0.6, thickness: 0.6, color: k.line),
+                    _AccountMenuRow(
                       iconAsset: 'assets/garden_voice/account_info.svg',
                       iconTileColor: k.activityRowTint,
                       label: l10n?.teacherAccountAbout ?? 'Về KinderLog',
@@ -560,51 +568,53 @@ class _AccountNotificationButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final k = context.k;
     final unread = count ?? 0;
-    return Material(
-      color: k.activityRowTint,
-      borderRadius: BorderRadius.circular(19),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(19),
-        child: SizedBox(
-          width: 46,
-          height: 46,
-          child: Stack(
-            clipBehavior: Clip.none,
-            alignment: Alignment.center,
-            children: [
-              SvgPicture.asset(
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        Material(
+          color: k.infoTint,
+          borderRadius: BorderRadius.circular(19),
+          child: IconButton(
+            tooltip: context.l10n?.notificationsNavLabel ?? 'Thông báo',
+            onPressed: onTap,
+            icon: ExcludeSemantics(
+              child: SvgPicture.asset(
                 'assets/garden_voice/bell.svg',
-                width: 27.6,
-                height: 27.6,
+                width: 28,
+                height: 28,
               ),
-              if (unread > 0)
-                Positioned(
-                  top: 6,
-                  right: 6,
-                  child: Container(
-                    constraints:
-                        const BoxConstraints(minWidth: 16, minHeight: 16),
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                    decoration: BoxDecoration(
-                      color: k.accent,
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    alignment: Alignment.center,
-                    child: Text(
-                      unread > 99 ? '99+' : '$unread',
-                      style: TextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.w800,
-                        color: k.ink,
-                      ),
-                    ),
-                  ),
-                ),
-            ],
+            ),
           ),
         ),
-      ),
+        if (unread > 0)
+          Positioned(
+            top: -3,
+            right: -5,
+            child: Semantics(
+              label: LocaleController.instance.isEnglish
+                  ? '$unread unread notifications'
+                  : '$unread thông báo chưa đọc',
+              child: Container(
+                constraints: const BoxConstraints(minWidth: 19, minHeight: 19),
+                alignment: Alignment.center,
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                decoration: BoxDecoration(
+                  color: k.accent,
+                  border: Border.all(color: k.surface, width: 1.3),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  unread > 99 ? '99+' : '$unread',
+                  style: TextStyle(
+                    color: k.surface,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
     );
   }
 }

@@ -6,6 +6,7 @@
 import 'package:flutter/material.dart';
 import 'package:adark_frontend/core/localization/locale_controller.dart';
 import 'package:adark_frontend/core/notifications/chat_notification_monitor.dart';
+import 'package:adark_frontend/core/services/app_update_service.dart';
 import 'package:adark_frontend/core/notifications/push_notification_service.dart';
 import 'package:adark_frontend/data/repositories/http_dashboard_repository.dart';
 import 'package:adark_frontend/data/repositories/http_leave_request_repository.dart';
@@ -95,6 +96,9 @@ class _ParentFlowState extends State<ParentFlow> {
       ChatNotificationMonitor.instance.latestUnreadNotifier
           .addListener(_onUnreadChatChanged);
       ChatNotificationMonitor.instance.start();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) AppUpdateService.instance.checkOnStartupOnce(context);
+      });
     }
     _reload();
   }
@@ -742,6 +746,7 @@ class _ParentFlowState extends State<ParentFlow> {
                       onChildUpdated: _onChildUpdated,
                       onLogout: widget.onLogout,
                       onSelectChild: _onSelectChild,
+                      unreadCount: unread,
                       onOpenNotifications: () =>
                           setState(() => _notificationsOpen = true),
                     );

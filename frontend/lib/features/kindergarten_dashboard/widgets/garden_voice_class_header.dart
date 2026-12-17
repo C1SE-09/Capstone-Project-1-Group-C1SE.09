@@ -16,6 +16,7 @@ class GardenVoiceClassHeader extends StatelessWidget {
     this.pendingLeaveCount,
     this.onSelectClass,
     this.onOpenNotifications,
+    this.showNotifications = true,
   });
 
   final String className;
@@ -26,6 +27,7 @@ class GardenVoiceClassHeader extends StatelessWidget {
   final int? pendingLeaveCount;
   final VoidCallback? onSelectClass;
   final VoidCallback? onOpenNotifications;
+  final bool showNotifications;
 
   @override
   Widget build(BuildContext context) {
@@ -93,14 +95,15 @@ class GardenVoiceClassHeader extends StatelessWidget {
                     ],
                   ),
                 ),
-                Positioned(
-                  right: 26,
-                  top: 29,
-                  child: _ClassNotifications(
-                    count: notificationCount,
-                    onTap: onOpenNotifications,
+                if (showNotifications)
+                  Positioned(
+                    right: 26,
+                    top: 29,
+                    child: _ClassNotifications(
+                      count: notificationCount,
+                      onTap: onOpenNotifications,
+                    ),
                   ),
-                ),
               ],
             ),
           ),
@@ -165,58 +168,53 @@ class _ClassNotifications extends StatelessWidget {
   Widget build(BuildContext context) {
     final k = context.k;
     final unread = count ?? 0;
-    return Semantics(
-      button: onTap != null,
-      label: unread > 0
-          ? (context.l10n?.notificationsWithUnreadCount(unread) ??
-              'Thông báo, $unread chưa đọc')
-          : (context.l10n?.navNotifications ?? 'Thông báo'),
-      child: Material(
-        color: k.activityRowTint,
-        borderRadius: BorderRadius.circular(19),
-        child: InkWell(
-          onTap: onTap,
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        Material(
+          color: k.infoTint,
           borderRadius: BorderRadius.circular(19),
-          child: SizedBox(
-            width: kMinInteractiveDimension,
-            height: kMinInteractiveDimension,
-            child: Stack(
-              clipBehavior: Clip.none,
-              alignment: Alignment.center,
-              children: [
-                SvgPicture.asset(
-                  'assets/garden_voice/bell.svg',
-                  width: 27.6,
-                  height: 27.6,
-                ),
-                if (unread > 0)
-                  Positioned(
-                    top: 6,
-                    right: 6,
-                    child: Container(
-                      constraints:
-                          const BoxConstraints(minWidth: 16, minHeight: 16),
-                      padding: const EdgeInsets.symmetric(horizontal: 4),
-                      decoration: BoxDecoration(
-                        color: k.accent,
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      alignment: Alignment.center,
-                      child: Text(
-                        unread > 99 ? '99+' : '$unread',
-                        style: TextStyle(
-                          fontSize: 10,
-                          fontWeight: FontWeight.w800,
-                          color: k.ink,
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
+          child: IconButton(
+            tooltip: context.l10n?.notificationsNavLabel ?? 'Thông báo',
+            onPressed: onTap,
+            icon: ExcludeSemantics(
+              child: SvgPicture.asset(
+                'assets/garden_voice/bell.svg',
+                width: 28,
+                height: 28,
+              ),
             ),
           ),
         ),
-      ),
+        if (unread > 0)
+          Positioned(
+            top: -3,
+            right: -5,
+            child: Semantics(
+              label: LocaleController.instance.isEnglish
+                  ? '$unread unread notifications'
+                  : '$unread thông báo chưa đọc',
+              child: Container(
+                constraints: const BoxConstraints(minWidth: 19, minHeight: 19),
+                alignment: Alignment.center,
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                decoration: BoxDecoration(
+                  color: k.accent,
+                  border: Border.all(color: k.surface, width: 1.3),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  unread > 99 ? '99+' : '$unread',
+                  style: TextStyle(
+                    color: k.surface,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
     );
   }
 }

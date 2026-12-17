@@ -52,6 +52,10 @@ class Settings(BaseSettings):
     # Nếu rỗng → sẽ tìm tất cả User.role=ADMIN và gửi tới email của họ (nếu có).
     bug_report_notify_email: str = ""
 
+    # GitHub Releases OTA Update (dành cho private repo)
+    github_token: str = ""
+    github_repo: str = "C1SE-09/Capstone-Project-1-Group-C1SE.09"
+
     # Cấu hình để Pydantic tự động đọc dữ liệu từ file .env
     model_config = SettingsConfigDict(
         env_file=(".env", "../.env"),
