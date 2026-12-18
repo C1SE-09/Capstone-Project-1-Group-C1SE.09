@@ -46,14 +46,16 @@ interface ReportTrend {
 }
 
 function fmtPercent(p: number) {
-  const val = p > 1 ? p : p * 100;
-  return `${val.toFixed(val < 100 && val % 1 !== 0 ? 1 : 0)}%`;
+  const val = Math.max(0, Math.min(100, Number(p) || 0));
+  if (val === 0 || val === 100 || Number.isInteger(val)) return `${val}%`;
+  if (val < 1) return `${Number(val.toFixed(2))}%`;
+  return `${Number(val.toFixed(1))}%`;
 }
 
 function toneFromRate(r: number): "ok" | "warn" | "bad" {
-  const normalized = r > 1 ? r / 100 : r;
-  if (normalized >= 0.8) return "ok";
-  if (normalized >= 0.4) return "warn";
+  const val = Math.max(0, Math.min(100, Number(r) || 0));
+  if (val >= 80) return "ok";
+  if (val >= 40) return "warn";
   return "bad";
 }
 
