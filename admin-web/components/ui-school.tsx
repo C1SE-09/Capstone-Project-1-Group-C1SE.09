@@ -150,12 +150,11 @@ export function ProgressBar({
   tone = "brand",
   height = 8,
 }: {
-  value: number; // 0..1 hoặc 0..100
+  value: number; // 0..100
   tone?: "brand" | "ok" | "warn" | "bad";
   height?: number;
 }) {
-  const normalized = value > 1 ? value / 100 : value;
-  const clamped = Math.max(0, Math.min(1, normalized));
+  const clamped = Math.max(0, Math.min(100, Number(value) || 0));
   const color = TONE_COLOR[tone === "ok" ? "ok" : tone === "warn" ? "warn" : tone === "bad" ? "bad" : "brand"].ring;
   return (
     <div
@@ -168,7 +167,7 @@ export function ProgressBar({
     >
       <div
         style={{
-          width: `${clamped * 100}%`,
+          width: `${clamped}%`,
           height: "100%",
           background: color,
           borderRadius: 99,

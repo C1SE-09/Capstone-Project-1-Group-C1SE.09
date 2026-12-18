@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import uuid
 from datetime import date
+from typing import Literal
 
 from app.core.admin_security import require_admin
 from app.core.database import get_db
@@ -93,7 +94,11 @@ def get_report_trends(
 def get_daily_reports(
     report_date: date | None = Query(None, description="Ngày cần xem báo cáo (YYYY-MM-DD, mặc định hôm nay)"),
     class_id: uuid.UUID | None = Query(None, description="Lọc theo lớp học"),
-    status_filter: str | None = Query(None, alias="status", description="Lọc trạng thái: sent | draft | missing"),
+    status_filter: Literal["sent", "read", "draft", "missing"] | None = Query(
+        None,
+        alias="status",
+        description="Lọc trạng thái: sent | read | draft | missing",
+    ),
     search: str | None = Query(None, description="Tìm theo tên hoặc biệt danh của bé"),
     db: Session = Depends(get_db),
     _: User | None = Depends(check_admin_access),

@@ -8,6 +8,7 @@ import { useEffect, useMemo, useState } from "react";
 import useSWR from "swr";
 import SchoolAdminLayout from "@/components/SchoolAdminLayout";
 import { Spinner } from "@/components/ui-school";
+import { getClasses, SchoolClass } from "@/lib/admin-api";
 import { ApiError, apiFetch, getStoredSchoolAdmin, getToken } from "@/lib/api";
 import { useLanguage } from "@/lib/language-context";
 import { formatClassName, formatTeacherName, formatTeacherNames } from "@/lib/locale-helper";
@@ -43,11 +44,6 @@ interface DailyReportListResponse {
   draft_count: number;
   missing_count: number;
   items: AdminDailyReportItem[];
-}
-
-interface ClassOption {
-  class_id: string;
-  class_name: string;
 }
 
 function getTodayIso(): string {
@@ -116,7 +112,15 @@ export default function SchoolAdminDailyReportsPage() {
   const [classId, setClassId] = useState<string>("");
   const [statusFilter, setStatusFilter] = useState<string>("");
   const [search, setSearch] = useState<string>("");
+  const [debouncedSearch, setDebouncedSearch] = useState<string>("");
   const [selected, setSelected] = useState<AdminDailyReportItem | null>(null);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(search);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [search]);
 
   useEffect(() => {
     const stored = getStoredSchoolAdmin();
@@ -127,18 +131,18 @@ export default function SchoolAdminDailyReportsPage() {
     setReady(true);
   }, []);
 
-  const { data: classes } = useSWR<ClassOption[]>(
-    ready ? "/api/admin/dashboard/classes-progress" : null,
-    (url: string) => apiFetch<ClassOption[]>(url, { account: "schoolAdmin" }),
+  const { data: classes } = useSWR<SchoolClass[]>(
+    ready ? "/api/admin/classes" : null,
+    () => getClasses(),
   );
 
   const queryParams = useMemo(() => {
     const q: Record<string, string> = { report_date: reportDate };
     if (classId) q.class_id = classId;
     if (statusFilter) q.status = statusFilter;
-    if (search.trim()) q.search = search.trim();
+    if (debouncedSearch.trim()) q.search = debouncedSearch.trim();
     return q;
-  }, [reportDate, classId, statusFilter, search]);
+  }, [reportDate, classId, statusFilter, debouncedSearch]);
 
   const { data, error, isLoading } = useSWR<DailyReportListResponse>(
     ready ? ["/api/admin/dashboard/daily-reports", queryParams] : null,
@@ -300,8 +304,8 @@ export default function SchoolAdminDailyReportsPage() {
             >
               <option value="">{lang === "en" ? "All classes" : "Tất cả các lớp"}</option>
               {(classes ?? []).map((c) => (
-                <option key={c.class_id} value={c.class_id}>
-                  {formatClassName(c.class_name, lang)}
+                <option key={c.id} value={c.id}>
+                  {formatClassName(c.name, lang)}
                 </option>
               ))}
             </select>
@@ -339,15 +343,19 @@ export default function SchoolAdminDailyReportsPage() {
 
         {error && (
           <div className="p-4 bg-[#FDEAE5] border border-[#A93832]/30 text-[#A93832] rounded-[16px] text-sm">
-            {error instanceof ApiError
+            {error instanceof ApiError &&
+            error.detail &&
+            !/^HTTP\s+\d{3}$/i.test(error.detail.trim())
               ? error.detail
               : lang === "en"
-              ? "Unable to load daily reports."
-              : "Không thể tải danh sách báo cáo hằng ngày."}
+              ? "Unable to load daily reports. Please try again later."
+              : "Không thể tải danh sách báo cáo hằng ngày. Vui lòng thử lại sau."}
           </div>
         )}
 
         {data &&
+          !search.trim() &&
+          !debouncedSearch.trim() &&
           data.sent_count === 0 &&
           data.draft_count === 0 &&
           data.latest_report_date &&

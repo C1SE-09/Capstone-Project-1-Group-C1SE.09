@@ -31,7 +31,7 @@ from app.schemas.admin_dashboard import (
 )
 from sqlalchemy import Date, cast, func, text
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, noload, selectinload
 
 logger = logging.getLogger(__name__)
 
@@ -48,14 +48,22 @@ def get_overview_stats(db: Session, target_date: date | None = None) -> AdminOve
 
     total_schools = db.query(func.count(School.school_id)).scalar() or 0
     total_classes = db.query(func.count(Class_.class_id)).scalar() or 0
-    total_children = db.query(func.count(Child.child_id)).scalar() or 0
+    total_children = (
+        db.query(func.count(Child.child_id))
+        .filter(Child.status == ChildStatus.ENROLLED)
+        .scalar()
+        or 0
+    )
     total_teachers = db.query(func.count(Teacher.teacher_id)).scalar() or 0
     total_parents = db.query(func.count(Parent.parent_id)).scalar() or 0
 
     # Báo cáo trong ngày
     today_reports = (
         db.query(DailyReport)
-        .filter(DailyReport.report_date == today)
+        .filter(
+            DailyReport.report_date == today,
+            DailyReport.status != DailyReportStatus.ARCHIVED,
+        )
         .all()
     )
     today_reports_count = len(today_reports)
@@ -100,7 +108,14 @@ def get_classes_progress(db: Session, target_date: date | None = None) -> list[C
     results: list[ClassProgressStat] = []
 
     for c in classes:
-        children = db.query(Child.child_id).filter(Child.class_id == c.class_id).all()
+        children = (
+            db.query(Child.child_id)
+            .filter(
+                Child.class_id == c.class_id,
+                Child.status == ChildStatus.ENROLLED,
+            )
+            .all()
+        )
         child_ids = [ch[0] for ch in children]
         total_children = len(child_ids)
 
@@ -253,10 +268,15 @@ def get_daily_reports_by_date(
     if child_ids:
         reports = (
             db.query(DailyReport)
-            .options(selectinload(DailyReport.activities))
+            .options(
+                selectinload(DailyReport.activities),
+                noload(DailyReport.child),
+                noload(DailyReport.voice_record),
+            )
             .filter(
                 DailyReport.report_date == target_date,
                 DailyReport.child_id.in_(child_ids),
+                DailyReport.status != DailyReportStatus.ARCHIVED,
             )
             .all()
         )
@@ -274,6 +294,8 @@ def get_daily_reports_by_date(
 
     for child, cls_name in rows:
         rep = reports_by_child.get(child.child_id)
+        if rep is not None and rep.status == DailyReportStatus.ARCHIVED:
+            rep = None
         if rep is None:
             norm_status = "missing"
             missing_count += 1
@@ -324,12 +346,18 @@ def get_daily_reports_by_date(
     status_priority = {"read": 0, "sent": 1, "draft": 2, "missing": 3}
     all_items.sort(key=lambda it: (status_priority.get(it.status, 9), it.class_name, it.child_name))
 
-    latest_q = db.query(func.max(DailyReport.report_date))
+    latest_filters = [
+        Child.status == ChildStatus.ENROLLED,
+        DailyReport.status != DailyReportStatus.ARCHIVED,
+    ]
     if class_id is not None:
-        latest_q = latest_q.join(Child, DailyReport.child_id == Child.child_id).filter(
-            Child.class_id == class_id
-        )
-    latest_date = latest_q.scalar()
+        latest_filters.append(Child.class_id == class_id)
+    latest_date = (
+        db.query(func.max(DailyReport.report_date))
+        .join(Child, DailyReport.child_id == Child.child_id)
+        .filter(*latest_filters)
+        .scalar()
+    )
 
     if status == "sent":
         filtered_items = [item for item in all_items if item.status in ("sent", "read")]
