@@ -40,8 +40,26 @@ backend/requirements-worker.txt
 
 kinderlog_firebase_service.json
 
-GEMINI.md
+# AI coding assistants
+.agent/
 .agents/
+.gemini/
+.claude/
+.cursor/
+.windsurf/
+.codex/
+.roo/
+.cline/
+.aider*
+.github/copilot-instructions.md
+GEMINI.md
+CLAUDE.md
+CLAUDE.local.md
+AGENTS.md
+.cursorrules
+.cursorignore
+.windsurfrules
+.clinerules
 
 # Bỏ qua toàn bộ thư mục docs trên GitHub (chỉ giữ cục bộ)
 /docs/
@@ -62,6 +80,3 @@ appendonlydir/
 
 # JMeter load test results & reports
 load-tests/results/
-
-# IDE local config
-.cursor/

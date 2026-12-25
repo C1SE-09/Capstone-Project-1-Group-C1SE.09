@@ -1,6 +1,6 @@
 # KinderLog — Capstone Project 1 (Group C1SE.09)
 
-Voice-driven daily reports and kindergarten management platform for Vietnamese kindergartens. A teacher speaks a short summary of a child's day; the system transcribes it with **PhoWhisper**, extracts structured activities with a custom **LSTM BIO** model after human confirmation, and delivers daily reports, attendance, leave requests, health records, and two-way report responses to parents and school administrators.
+Voice-driven daily reports and kindergarten management platform for Vietnamese kindergartens, with bilingual Vietnamese/English (`vi`/`en`) UI. A teacher speaks a short summary of a child's day; the system transcribes it with **PhoWhisper**, extracts structured activities with a custom **LSTM BIO** model after human confirmation, and delivers daily reports, attendance, leave requests, health records, and two-way voice/text report discussions (including message unsend) to parents and school administrators.
 
 **Tech Stack** — Flutter (Android / iOS / Web) · Next.js 15.5 (Admin Web) · FastAPI · PostgreSQL 16 · Redis 7 · MinIO · Celery & Celery Beat · PhoWhisper (STT) · LSTM BIO (Extraction) · Firebase FCM
 
@@ -10,13 +10,18 @@ Voice-driven daily reports and kindergarten management platform for Vietnamese k
 
 ```text
 .
-├── admin-web/        Next.js 15.5 Web Portal (School Admin & System/Bug-Report Admin)
-├── backend/          FastAPI API, SQLAlchemy 2.0, Alembic migrations, Celery workers & Beat, RunPod STT
-├── frontend/         Flutter mobile/web client for Teachers & Parents
-├── postman/          Postman API collections
+├── admin-web/         Next.js 15.5 Web Portal (School Admin & System/Bug-Report Admin)
+├── backend/           FastAPI API, SQLAlchemy 2.0, Alembic migrations, Celery workers & Beat, RunPod STT
+├── design-system/     UI design specifications & component/Figma mappings
+├── frontend/          Flutter mobile/web client for Teachers & Parents
+├── load-tests/        Locust load & stress test suites (School Admin & Mobile API)
+├── scripts/           VPS hardening & operational scripts
+├── training/          Model training notebooks (LSTM BIO extraction)
 ├── docker-compose.yml
-└── .github/workflows/ CI/CD pipelines (Backend, Flutter, Admin Web, VPS deploy)
+└── .github/workflows/ CI/CD pipelines (Backend, Flutter, Admin Web, VPS deploy, APK release)
 ```
+
+> Local-only files (such as `.env`, model weights, and `/docs/`) are excluded via `.gitignore`.
 
 ---
 
@@ -28,7 +33,7 @@ The live production environment is deployed across **Vercel** (Admin Web), an **
 
 | Service | URL / Host | Description |
 |---|---|---|
-| **Admin Web (Vercel)** | <https://web-kinderlog.vercel.app/> | Centralized web portal for **School Admin** (`/school-admin`: classes, teachers, students, parents, schedules, health exams) and **Web Admin** (`/`: system overview & bug-report triage) |
+| **Admin Web (Vercel)** | <https://web-kinderlog.vercel.app/> | Centralized web portal for **School Admin** (`/school-admin`: classes, teachers, students, parents, schedules, health exams) and **Web Admin** (`/`: system overview, system health (VPS/RunPod/AI), & bug-report triage) |
 | **Backend API (HTTPS)** | <https://160.191.87.202.sslip.io> | Production FastAPI service behind HTTPS (`GET /api/health` checks PostgreSQL & Redis) |
 
 ### Production Architecture Overview
@@ -36,7 +41,7 @@ The live production environment is deployed across **Vercel** (Admin Web), an **
 | Node | Services | Notes |
 |---|---|---|
 | **Vercel** | `admin-web` (Next.js 15.5, Pages Router) | Auto-deployed on push; requires `NEXT_PUBLIC_API_BASE_URL=https://160.191.87.202.sslip.io` |
-| **VPS (Ubuntu 24.04)** | `api` (Uvicorn, 2 workers), `worker` (Celery `notifications`), `beat` (Celery Beat `PersistentScheduler`), `db` (PostgreSQL 16), `redis` (Redis 7 AOF), `minio` | Managed via `docker-compose.yml` (`restart: unless-stopped`); MinIO Console is bound to `127.0.0.1:9001` only |
+| **VPS (Ubuntu 24.04)** | `api` (Uvicorn, 3 workers, `--limit-concurrency 120`), `worker` (Celery `notifications`), `beat` (Celery Beat `PersistentScheduler`), `db` (PostgreSQL 16), `redis` (Redis 7 AOF), `minio` | Managed via `docker-compose.yml` (`restart: unless-stopped`); MinIO Console is bound to `127.0.0.1:9001` only |
 | **RunPod GPU Pod** | Celery GPU worker (`-Q audio`) + PhoWhisper (`faster-whisper`) | Ephemeral CUDA compute; `redispatch_stuck_audio` on Celery Beat recovers queued jobs when the pod restarts |
 
 ### Running & Deploying Admin Web (`admin-web/`)
@@ -45,7 +50,7 @@ The live production environment is deployed across **Vercel** (Admin Web), an **
 cd admin-web
 npm install
 # Configure .env.local with NEXT_PUBLIC_API_BASE_URL=https://160.191.87.202.sslip.io (or http://localhost:8000)
-npm run dev      # local dev server at http://localhost:3000
+npm run dev      # local dev server at http://localhost:3001
 npm run build    # production build (verified by CI)
 ```
 
@@ -53,7 +58,8 @@ npm run build    # production build (verified by CI)
 
 Workflows in `.github/workflows/`:
 - **CI:** Backend (`ruff` + `pytest`), Frontend (`flutter analyze` + `flutter test`), Admin Web (`tsc` + `eslint` + `next build`).
-- **CD (`deploy.yml`):** On merge/push to `develop` or `main`, GitHub Actions deploys updates to the VPS, restarts `api`, `worker`, and `beat`, and verifies `/api/health`. All credentials and SSH keys are stored strictly in **GitHub Secrets** (never committed to Git).
+- **CD (`deploy.yml`):** On merge/push to `develop` or `main`, GitHub Actions deploys updates to the VPS, runs `alembic upgrade heads`, force-recreates `api`, `worker`, and `beat`, and verifies `/api/health`. All credentials and SSH keys are stored strictly in **GitHub Secrets** (never committed to Git).
+- **Release:** Automated Flutter APK GitHub Releases workflow with auto-incrementing version, retaining the latest 5 APK releases.
 
 ---
 
@@ -72,7 +78,7 @@ No local Python is required for running the backend stack; the API container shi
 ### Setup
 
 ```powershell
-git clone <repo-url>
+git clone https://github.com/C1SE-09/Capstone-Project-1-Group-C1SE.09.git
 cd Capstone-Project-1-Group-C1SE.09
 
 # Create your local env file from the template
@@ -114,7 +120,7 @@ Interactive API docs (non-production): <http://localhost:8000/docs>
 | Service | Purpose | Host address |
 |---|---|---|
 | `api` | FastAPI HTTP server (Uvicorn) | http://localhost:8000 |
-| `worker` | Celery background jobs (notifications, STT/AI) | — |
+| `worker` | Celery background jobs (`-Q notifications`; audio/STT runs on RunPod GPU Pod) | — |
 | `beat` | Celery Beat scheduler (07:40 reminders, stuck-audio redispatch) | — |
 | `db` | PostgreSQL 16 | localhost:5433 (`${POSTGRES_HOST_PORT}`) |
 | `redis` | Session store + Celery broker & result backend (AOF) | localhost:6379 |
@@ -138,7 +144,7 @@ docker compose down -v            # stop, DELETE database data
 docker compose config             # validate compose file + .env
 ```
 
-Code changes in `backend/` reload automatically — no rebuild. Changes to `requirements.txt` or `backend/Dockerfile` require `--build`.
+Code changes in `backend/` are volume-mounted — run `docker compose restart api` to apply (no rebuild needed). Changes to `requirements.txt` or `backend/Dockerfile` require `--build`.
 
 ### Troubleshooting
 
@@ -162,11 +168,7 @@ KinderLog has a built-in **bug reporting** feature that lets teachers, parents, 
 1. **From the app** — go to **Settings → Help & Support → Report a bug**.
 2. **From the admin dashboard** — log in as Web Admin → **Bug Reports** menu.
 
-See the [User Guide](docs/bug-report-user-guide.md) for end-user instructions and the [Admin Guide](docs/bug-report-admin-guide.md) for handling workflow.
-
 ### API
-
-REST API is documented in [docs/bug-report-api.md](docs/bug-report-api.md). A ready-to-use **Postman collection** is at `postman/collections/🏫 KinderLog API/🐛 Bug Reports/` — import it into Postman v10+.
 
 4 endpoints under `/api/bug-reports`:
 
