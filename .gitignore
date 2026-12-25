@@ -63,6 +63,7 @@ AGENTS.md
 
 # Bỏ qua toàn bộ thư mục docs trên GitHub (chỉ giữ cục bộ)
 /docs/
+/design-system/
 .vercel
 .env*
 node_modules/
