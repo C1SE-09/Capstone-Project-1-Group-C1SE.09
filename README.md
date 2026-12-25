@@ -80,10 +80,15 @@ No local Python is required for running the backend stack; the API container shi
 git clone https://github.com/C1SE-09/Capstone-Project-1-Group-C1SE.09.git
 cd Capstone-Project-1-Group-C1SE.09
 
-# Create your local .env file (obtain team credentials from the project lead)
+# Create your local env file from the template
+Copy-Item .env.example .env
 
 # Build and start all services
 docker compose up -d --build
+
+# Apply database migrations and load demo data
+docker compose exec api alembic upgrade heads
+docker compose exec api python -m scripts.seed_demo --start-date 2026-09-01
 ```
 
 First build takes 3–6 minutes (downloading Python, ffmpeg, dependencies). Later starts take a couple of seconds.
@@ -149,7 +154,7 @@ Code changes in `backend/` are volume-mounted — run `docker compose restart ap
 | Symptom | Fix |
 |---|---|
 | `error during connect` | Docker Desktop is not running |
-| `variable is not set` warnings | Missing `.env` — create `.env` in the repository root with required environment variables |
+| `variable is not set` warnings | Missing `.env` — copy it from `.env.example` in the repository root |
 | `port is already allocated` | Find the owner: `netstat -ano \| findstr :8000` |
 | `database "kinderlog" does not exist` | Volume was built with other credentials: `docker compose down -v` then `up` |
 | Worker runs but tasks never finish | On Windows, Celery needs `--pool=solo` |
