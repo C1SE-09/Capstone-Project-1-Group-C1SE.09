@@ -12,7 +12,6 @@ Voice-driven daily reports and kindergarten management platform for Vietnamese k
 .
 ├── admin-web/         Next.js 15.5 Web Portal (School Admin & System/Bug-Report Admin)
 ├── backend/           FastAPI API, SQLAlchemy 2.0, Alembic migrations, Celery workers & Beat, RunPod STT
-├── design-system/     UI design specifications & component/Figma mappings
 ├── frontend/          Flutter mobile/web client for Teachers & Parents
 ├── load-tests/        Locust load & stress test suites (School Admin & Mobile API)
 ├── scripts/           VPS hardening & operational scripts
@@ -21,7 +20,7 @@ Voice-driven daily reports and kindergarten management platform for Vietnamese k
 └── .github/workflows/ CI/CD pipelines (Backend, Flutter, Admin Web, VPS deploy, APK release)
 ```
 
-> Local-only files (such as `.env`, model weights, and `/docs/`) are excluded via `.gitignore`.
+> Local-only files (such as `.env`, model weights, `/docs/`, and `/design-system/`) are excluded via `.gitignore`.
 
 ---
 
@@ -81,8 +80,7 @@ No local Python is required for running the backend stack; the API container shi
 git clone https://github.com/C1SE-09/Capstone-Project-1-Group-C1SE.09.git
 cd Capstone-Project-1-Group-C1SE.09
 
-# Create your local env file from the template
-Copy-Item .env.example .env
+# Create your local .env file (obtain team credentials from the project lead)
 
 # Build and start all services
 docker compose up -d --build
@@ -151,7 +149,7 @@ Code changes in `backend/` are volume-mounted — run `docker compose restart ap
 | Symptom | Fix |
 |---|---|
 | `error during connect` | Docker Desktop is not running |
-| `variable is not set` warnings | Missing `.env` — copy it from `.env.example` in the repository root |
+| `variable is not set` warnings | Missing `.env` — create `.env` in the repository root with required environment variables |
 | `port is already allocated` | Find the owner: `netstat -ano \| findstr :8000` |
 | `database "kinderlog" does not exist` | Volume was built with other credentials: `docker compose down -v` then `up` |
 | Worker runs but tasks never finish | On Windows, Celery needs `--pool=solo` |

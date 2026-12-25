@@ -5,11 +5,6 @@ không đổi import/package chỉ để đổi tên sản phẩm hiển thị.
 
 ## Bắt đầu một task UI
 
-Đọc [AGENTS.md](AGENTS.md), [Figma → Flutter](../design-system/kinderlog/FIGMA-MAP.md),
-[component/asset](../design-system/kinderlog/COMPONENT-MAP.md) và
-[visual QA](../design-system/kinderlog/VISUAL-QA.md). [MASTER](../design-system/kinderlog/MASTER.md)
-mô tả baseline code và chênh lệch với Figma live, không phải cam kết app đã đồng bộ.
-
 CI dùng Flutter **3.47.5 stable**. Chạy các lệnh sau từ `frontend/`:
 
 ```powershell
@@ -46,7 +41,7 @@ flutter run --dart-define=API_BASE_URL=http://10.0.2.2:8000
 flutter run -d web-server --web-hostname=localhost --web-port=8080 --dart-define=API_BASE_URL=http://localhost:8000
 ```
 
-Backend local cần được chạy từ repo root theo AGENTS.md. Nếu không truyền
+Backend local cần được chạy từ repo root theo hướng dẫn trong README.md. Nếu không truyền
 `API_BASE_URL`, app dùng VPS cấu hình trong `lib/core/utils/api_config.dart`;
 chọn endpoint có chủ đích trước khi dùng luồng ghi dữ liệu. Không lưu tài khoản
 hoặc token thật trong tài liệu/fixture. Không có tài khoản demo mặc định được
@@ -54,7 +49,7 @@ ghi ở đây; lấy tài khoản test do nhóm cấp cho môi trường tương
 
 Đăng nhập teacher → chọn lớp → `/teacher`; parent → `/parent`. Màn đơn, thuốc,
 thông báo và sheet mở từ shell tương ứng, không phải frame nào cũng có URL route.
-Xem cột Entry trong FIGMA-MAP để vào đúng màn. Với UI chưa cần API, ưu tiên pump
+Với UI chưa cần API, ưu tiên pump
 widget bằng repository giả trong test thay vì thêm nút bỏ qua đăng nhập production.
 
 Ảnh review chuẩn dùng viewport theo frame (hiện 390×844), DPR 1, light, locale vi,
